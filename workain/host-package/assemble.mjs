@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+// Assemble an installed, self-contained dsh Host tree from packed tarballs.
+//
+//   node workain/host-package/assemble.mjs --version <v> --source-sha <sha> --before <iso date> \
+//     --from dist/npm --from dist/npm-vendor --from dist/npm-landlock --plugins dist/plugins --out <dir>
+//
+// The layout mirrors scripts/release/verify-packed-install.ts (every harness package comes from
+// its own tarball; only third-party dependencies come from the registry), except that the result is
+// kept: <out>/packages/*.tgz are the tarballs, <out>/package.json depends on them through relative
+// `file:` specs, and <out>/package-lock.json records the exact tree npm resolved. Third-party
+// resolution runs with `npm install --before <source commit date>`, so re-running the same source
+// commit resolves the same versions. Bundled plugin tarballs are copied to <out>/bundled-plugins/
+// with an index the gateway reads; nothing is published anywhere.
+//
+// Launcher: <out>/node_modules/@deepseek-ai/dsh/lib/bin.js
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+
+function run(cmd, args, cwd, env = process.env) {
+  console.log(`$ (${cwd}) ${cmd} ${args.join(' ')}`)
+  return execFileSync(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' })
+}
+
+function sha256(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex')
+}
+
+/** The package.json inside a .tgz, read with tar (always present on the runner and the box). */
+function packedManifest(tarball) {
+  return JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' }))
+}
+
+function accepts(list, value) {
+  if (!Array.isArray(list) || list.length === 0) return true
+  const denied = list.filter(item => item.startsWith('!')).map(item => item.slice(1))
+  if (denied.includes(value)) return false
+  const allowed = list.filter(item => !item.startsWith('!'))
+  return allowed.length === 0 || allowed.includes(value)
+}
+
+function main() {
+  const { values } = parseArgs({
+    options: {
+      version: { type: 'string' },
+      'source-sha': { type: 'string' },
+      before: { type: 'string' },
+      from: { type: 'string', multiple: true },
+      plugins: { type: 'string' },
+      out: { type: 'string' },
+    },
+  })
+  for (const key of ['version', 'source-sha', 'before', 'from', 'plugins', 'out']) {
+    if (values[key] === undefined) throw new Error(`missing --${key}`)
+  }
+  const out = resolve(values.out)
+  if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty`)
+  const packagesDir = join(out, 'packages')
+  mkdirSync(packagesDir, { recursive: true })
+
+  const dependencies = {}
+  const optionalDependencies = {}
+  const harnessPackages = []
+  for (const dir of values.from.map(d => resolve(d))) {
+    const tarballs = readdirSync(dir).filter(name => name.endsWith('.tgz')).sort()
+    if (tarballs.length === 0) throw new Error(`${dir} holds no tarball`)
+    for (const file of tarballs) {
+      const manifest = packedManifest(join(dir, file))
+      copyFileSync(join(dir, file), join(packagesDir, file))
+      const spec = `file:packages/${file}`
+      const compatible = accepts(manifest.os, process.platform) && accepts(manifest.cpu, process.arch)
+      ;(compatible ? dependencies : optionalDependencies)[manifest.name] = spec
+      harnessPackages.push({ name: manifest.name, version: manifest.version, tarball: file, sha256: sha256(join(packagesDir, file)) })
+    }
+  }
+  if (!dependencies['@deepseek-ai/dsh']) throw new Error('@deepseek-ai/dsh is not among the tarballs')
+
+  writeFileSync(join(out, 'package.json'), `${JSON.stringify({
+    name: 'workain-dsh-host',
+    version: values.version,
+    private: true,
+    description: 'dsh Host built from workain/deepseek-harness; installed tree, not for publishing',
+    dependencies,
+    optionalDependencies,
+  }, null, 2)}\n`)
+
+  const env = { ...process.env }
+  delete env.NODE_OPTIONS
+  delete env.npm_config_user_agent
+  run('npm', ['install', '--no-audit', '--no-fund', '--before', values.before, '--cache', join(out, '.npm-cache'), '--loglevel=http'], out, env)
+  run('rm', ['-rf', join(out, '.npm-cache')], out)
+
+  const bin = join(out, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+  const reported = run(process.execPath, [bin, '--version'], out, { ...env, DSH_HOME: join(out, '.verify-home'), DSH_TELEMETRY_DISABLED: '1' }).trim()
+  run('rm', ['-rf', join(out, '.verify-home')], out)
+  if (reported !== values.version) throw new Error(`installed dsh --version reported ${JSON.stringify(reported)}, expected ${values.version}`)
+
+  // Plugins: copy the tarballs and check each declared engines.dsh with the installed tree's own semver,
+  // using the same rule dsh applies (prereleases participate).
+  const pluginsIn = resolve(values.plugins)
+  const pluginLock = JSON.parse(readFileSync(join(pluginsIn, 'plugins.lock.json'), 'utf8'))
+  const bundledDir = join(out, 'bundled-plugins')
+  mkdirSync(bundledDir)
+  const requireFromTree = createRequire(join(out, 'node_modules', '@deepseek-ai', 'dsh-app-boot', 'package.json'))
+  const semver = requireFromTree('semver')
+  const satisfied = range => typeof range === 'string' && range.trim() !== '' && semver.satisfies(values.version, range, { includePrerelease: true })
+  const problems = []
+  for (const plugin of pluginLock.bundled) {
+    copyFileSync(join(pluginsIn, plugin.tarball), join(bundledDir, plugin.tarball))
+    if (sha256(join(bundledDir, plugin.tarball)) !== plugin.sha256) problems.push(`${plugin.name}: tarball changed while copying`)
+    if (plugin.engines_dsh !== null && !satisfied(plugin.engines_dsh)) problems.push(`${plugin.name}@${plugin.version}: engines.dsh ${plugin.engines_dsh} does not accept ${values.version}`)
+  }
+  const external = []
+  for (const ext of pluginLock.external) {
+    const answer = JSON.parse(run('npm', ['view', ext.spec, 'engines', '--json'], out, env) || '{}')
+    const range = answer?.dsh ?? null
+    external.push({ ...ext, engines_dsh: range })
+    if (range !== null && !satisfied(range)) problems.push(`${ext.spec}: engines.dsh ${range} does not accept ${values.version}`)
+  }
+  if (problems.length > 0) throw new Error(`plugin compatibility:\n  ${problems.join('\n  ')}`)
+  writeFileSync(join(bundledDir, 'index.json'), `${JSON.stringify({
+    dsh_version: values.version,
+    plugins: pluginLock.bundled.map(p => ({ name: p.name, version: p.version, file: p.tarball, sha256: p.sha256 })),
+  }, null, 2)}\n`)
+
+  const lockfile = join(out, 'package-lock.json')
+  writeFileSync(join(out, 'BUILD-MANIFEST.json'), `${JSON.stringify({
+    version: values.version,
+    source: { repo: 'workain/deepseek-harness', sha: values['source-sha'], npm_before: values.before },
+    toolchain: { node: process.version, npm: run('npm', ['--version'], out).trim(), platform: `${process.platform}-${process.arch}` },
+    launcher: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
+    package_lock_sha256: sha256(lockfile),
+    harness_packages: harnessPackages,
+    bundled_plugins: pluginLock.bundled,
+    pending_plugins: pluginLock.pending,
+    external_plugins: external,
+  }, null, 2)}\n`)
+  console.log(`assembled ${values.version} in ${out}: ${harnessPackages.length} harness tarballs, ${pluginLock.bundled.length} bundled plugin(s)`)
+}
+
+main()

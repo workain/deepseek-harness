@@ -1,0 +1,218 @@
+# Build the workain dsh Host package `<upstream version>-workain.<N>` (harness-control#2237).
+#
+# One dispatch = one immutable build. From the dispatched commit it:
+#   1. stamps every dsh manifest with `<root version>-workain.<N>` using upstream's own
+#      `release:dsh` bump, inside this runner's checkout only (nothing is pushed back);
+#   2. runs upstream's full official build and packs the dsh, vendor and Landlock tarballs;
+#   3. packs every plugin listed in workain/host-package/plugins.json from its pinned sha;
+#   4. assembles a self-contained installed tree (npm install from the tarballs, third-party
+#      resolution pinned with `--before <source commit date>`, package-lock.json kept);
+#   5. checks that no shipped profile mounts tenancy/frontdoor-identity, and smoke-boots a Host
+#      with every bundled plugin installed the way harness-control installs them;
+#   6. uploads `dsh-host-<version>-linux-x64.tar.gz` (+ .sha256, BUILD-MANIFEST.json) as a run
+#      artifact and, unless disabled, as assets of a GitHub prerelease `dsh-host-v<version>`
+#      tagged at the source commit.
+#
+# Triggers: push a tag `workain-host-build-<N>` at the source commit (works from any branch,
+# because a tag push runs the workflow file of the tagged commit), or workflow_dispatch with
+# build_number once this file is on the default branch (dispatch only sees default-branch files).
+#
+# Nothing is published to npm. Runs only on GitHub-hosted runners: the full build needs ~8 GiB.
+# ubuntu-24.04 and node 24.22.1 match the box that runs the Hosts (glibc 2.39, node 24.22.1), so
+# anything compiled during `npm install` loads there unchanged.
+name: workain host package
+
+on:
+  push:
+    tags: ['workain-host-build-*']
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "N in <upstream version>-workain.N. Positive integer; each N is built once."
+        required: true
+        type: string
+      publish_release:
+        description: "Create the GitHub prerelease dsh-host-v<version> with the package as assets."
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workain-host-package-${{ inputs.build_number || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24.22.1'
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  package:
+    name: Build, assemble, check and upload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          clean: true
+
+      - name: Resolve version and source
+        id: meta
+        env:
+          N_INPUT: ${{ inputs.build_number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ]; then N="${GITHUB_REF_NAME#workain-host-build-}"; else N="$N_INPUT"; fi
+          [[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "build_number must be a positive integer, got '$N'" >&2; exit 1; }
+          base="$(node -p 'require("./package.json").version')"
+          case "$base" in *workain*) echo "root version $base already carries a workain suffix" >&2; exit 1 ;; esac
+          version="${base}-workain.${N}"
+          if gh release view "dsh-host-v${version}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release dsh-host-v${version} already exists; builds are immutable, pick a new build_number" >&2
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "source_sha=$(git rev-parse HEAD)"
+            echo "source_date=$(git show -s --format=%cI HEAD)"
+            echo "source_epoch=$(git show -s --format=%ct HEAD)"
+          } >> "$GITHUB_OUTPUT"
+          echo "### dsh Host package \`$version\` from \`$(git rev-parse HEAD)\` (${GITHUB_REF_NAME})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure runner-private caches
+        run: |
+          {
+            echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache"
+            echo "npm_config_devdir=${{ runner.temp }}/node-gyp"
+            echo "TMPDIR=${{ runner.temp }}"
+          } >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+
+      # Upstream's bump writes the root, every dsh member and every private dsh manifest, refreshes
+      # the lockfile and commits -- here into this runner's checkout only.
+      - name: Stamp ${{ steps.meta.outputs.version }}
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "workain host package"
+          git config user.email "host-package@workain.invalid"
+          pnpm run release:dsh "$VERSION"
+          git --no-pager show --stat --format='%H %s' HEAD | sed -n '1,20p'
+          pnpm install --frozen-lockfile
+          [ "$(node -p 'require("./apps/cli/package.json").version')" = "$VERSION" ]
+          [ "$(node -p 'require("./packages/boot/app-boot/package.json").version')" = "$VERSION" ]
+
+      - name: Build (official)
+        run: pnpm run build:official
+
+      - name: Pack dsh, vendor and Landlock tarballs
+        run: |
+          set -euo pipefail
+          pnpm run release:pack --family dsh --out dist/npm --concurrency 8
+          pnpm run release:pack --family vendor --out dist/npm-vendor --concurrency 8
+          pnpm --dir native/system run build:ts
+          pnpm --dir native/system/packages/entry pack --pack-destination "$PWD/dist/npm-landlock"
+
+      - name: Verify packed install (upstream gate)
+        run: pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock
+
+      - name: Pack bundled plugins from pinned sources
+        env:
+          PLUGIN_REPO_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}
+        run: node workain/host-package/pack-plugins.mjs --out dist/plugins
+
+      - name: Assemble the installed tree
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
+          SOURCE_DATE: ${{ steps.meta.outputs.source_date }}
+        run: |
+          set -euo pipefail
+          TREE="$RUNNER_TEMP/out/dsh-host-$VERSION"
+          mkdir -p "$RUNNER_TEMP/out"
+          node workain/host-package/assemble.mjs --version "$VERSION" --source-sha "$SOURCE_SHA" --before "$SOURCE_DATE" \
+            --from dist/npm --from dist/npm-vendor --from dist/npm-landlock --plugins dist/plugins --out "$TREE"
+          echo "TREE=$TREE" >> "$GITHUB_ENV"
+
+      - name: No shipped profile mounts tenancy or frontdoor-identity
+        run: |
+          set -euo pipefail
+          node workain/host-package/check-shipped-profiles.mjs --self-test
+          node workain/host-package/check-shipped-profiles.mjs "$TREE" --with-plugins "$TREE/bundled-plugins"
+
+      - name: Smoke-boot a Host with the bundled plugins
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: bash workain/host-package/smoke.sh "$TREE" "$VERSION"
+
+      # Deterministic archive: sorted entries, fixed mtime/owner, gzip without a timestamp.
+      - name: Archive
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          SOURCE_EPOCH: ${{ steps.meta.outputs.source_epoch }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          NAME="dsh-host-$VERSION-linux-x64.tar.gz"
+          tar --sort=name --mtime="@$SOURCE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - "dsh-host-$VERSION" | gzip -n -9 > "$NAME"
+          sha256sum "$NAME" > "$NAME.sha256"
+          cp "dsh-host-$VERSION/BUILD-MANIFEST.json" BUILD-MANIFEST.json
+          ls -l
+          {
+            echo ""
+            echo "| asset | sha256 |"
+            echo "|---|---|"
+            echo "| \`$NAME\` | \`$(cut -d' ' -f1 "$NAME.sha256")\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "ASSET=$RUNNER_TEMP/out/$NAME" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dsh-host-${{ steps.meta.outputs.version }}
+          path: |
+            ${{ runner.temp }}/out/*.tar.gz
+            ${{ runner.temp }}/out/*.sha256
+            ${{ runner.temp }}/out/BUILD-MANIFEST.json
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+
+      - name: Publish GitHub prerelease
+        if: ${{ github.event_name == 'push' || inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          {
+            echo "dsh Host package \`$VERSION\`, built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} from \`$SOURCE_SHA\`."
+            echo
+            echo "Install on a box with harness-control's \`deploy/install-dsh-host-build.sh\`; launcher:"
+            echo "\`<install dir>/node_modules/@deepseek-ai/dsh/lib/bin.js\`. Not published to npm."
+            echo
+            echo '```json'
+            node -e 'const m=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(JSON.stringify({version:m.version,source:m.source,toolchain:m.toolchain,bundled_plugins:m.bundled_plugins.map(p=>({name:p.name,version:p.version,source:p.source,sha256:p.sha256})),pending_plugins:m.pending_plugins,external_plugins:m.external_plugins},null,2))' < BUILD-MANIFEST.json
+            echo '```'
+          } > notes.md
+          gh release create "dsh-host-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease \
+            --title "dsh Host $VERSION" --notes-file notes.md \
+            "dsh-host-$VERSION-linux-x64.tar.gz" "dsh-host-$VERSION-linux-x64.tar.gz.sha256" BUILD-MANIFEST.json
