@@ -83,7 +83,10 @@ export class TenantScopeStore implements TenantScopeFacts {
     }
   }
 
-  /** Replace one tenant's projection and notify listeners. */
+  /**
+   * Replace one tenant's projection and notify listeners.
+   * @param snapshot - the tenant's new projection; replaces any earlier one for `snapshot.tenantId`.
+   */
   put(snapshot: TenantScopeSnapshot): void {
     this.snapshots.set(snapshot.tenantId, snapshot)
     this.notify(snapshot.tenantId)
@@ -92,18 +95,28 @@ export class TenantScopeStore implements TenantScopeFacts {
   /**
    * Drop one tenant's projection. The next decision for that tenant denies, which is what a
    * revocation we could not refresh must look like.
+   * @param tenantId - tenant whose projection to drop; unknown ids are ignored without notifying.
    */
   drop(tenantId: string): void {
     if (this.snapshots.delete(tenantId)) this.notify(tenantId)
   }
 
-  /** Observe projection changes; the plugin wires `remoteAccess.invalidate()` to this. */
+  /**
+   * Observe projection changes; the plugin wires `remoteAccess.invalidate()` to this.
+   * @param listener - called with the tenant id after each `put()` or effective `drop()`.
+   * @returns disposer removing `listener`.
+   */
   onChange(listener: (tenantId: string) => void): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
 
-  /** The roles the control plane asserted for one subject, empty when unknown. */
+  /**
+   * The roles the control plane asserted for one subject.
+   * @param tenantId - tenant whose projection to read.
+   * @param subjectId - subject inside that tenant.
+   * @returns the asserted roles, empty when no projection or no entry for the subject exists.
+   */
   rolesOf(tenantId: string, subjectId: string): readonly TenantRole[] {
     return this.snapshots.get(tenantId)?.roles[subjectId] ?? []
   }

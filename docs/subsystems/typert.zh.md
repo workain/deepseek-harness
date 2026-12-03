@@ -589,6 +589,46 @@ snapshotFor(principal: Principal): RemoteAccessBaseline
 
 Source: [`packages/api/remote-access/src/index.ts`](../../packages/api/remote-access/src/index.ts)
 
+<a id="ctxtenantscope--tenantscopestore"></a>
+
+### `ctx.tenantScope` — `TenantScopeStore`
+
+In-memory store of per-tenant scope projections.
+
+Holds one snapshot per tenant. Deliberately has no fetch of its own: whoever owns the transport to the control plane calls `put()`, and `onChange` lets the plugin call `remoteAccess.invalidate()` so open snapshot streams recompute. Keeping the fetch out means this class can be unit-tested with no network and no clock.
+
+```ts cordis-catalog
+/**
+ * Replace one tenant's projection and notify listeners.
+ * @param snapshot - the tenant's new projection; replaces any earlier one for `snapshot.tenantId`.
+ */
+put(snapshot: TenantScopeSnapshot): void
+
+/**
+ * Drop one tenant's projection. The next decision for that tenant denies, which is what a
+ * revocation we could not refresh must look like.
+ * @param tenantId - tenant whose projection to drop; unknown ids are ignored without notifying.
+ */
+drop(tenantId: string): void
+
+/**
+ * Observe projection changes; the plugin wires `remoteAccess.invalidate()` to this.
+ * @param listener - called with the tenant id after each `put()` or effective `drop()`.
+ * @returns disposer removing `listener`.
+ */
+onChange(listener: (tenantId: string) => void): () => void
+
+/**
+ * The roles the control plane asserted for one subject.
+ * @param tenantId - tenant whose projection to read.
+ * @param subjectId - subject inside that tenant.
+ * @returns the asserted roles, empty when no projection or no entry for the subject exists.
+ */
+rolesOf(tenantId: string, subjectId: string): readonly TenantRole[]
+```
+
+Source: [`packages/experimental/tenancy/src/scope.ts`](../../packages/experimental/tenancy/src/scope.ts)
+
 <a id="ctxtypert--typertregistry"></a>
 
 ### `ctx.typert` — `TypertRegistry`
