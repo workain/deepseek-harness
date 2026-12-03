@@ -17,6 +17,10 @@
 # because a tag push runs the workflow file of the tagged commit), or workflow_dispatch with
 # build_number once this file is on the default branch (dispatch only sees default-branch files).
 #
+# Secret PLUGIN_REPO_TOKEN: a fine-grained token with Contents: read-only on the private plugin
+# repositories listed in plugins.json (`private_repos`, today workain/dsh-automation-plugins).
+# Without it the build stops at the plugin step with that message.
+#
 # Nothing is published to npm. Runs only on GitHub-hosted runners: the full build needs ~8 GiB.
 # ubuntu-24.04 and node 24.22.1 match the box that runs the Hosts (glibc 2.39, node 24.22.1), so
 # anything compiled during `npm install` loads there unchanged.

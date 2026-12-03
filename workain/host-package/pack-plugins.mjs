@@ -10,6 +10,7 @@
 //
 // A git repo is fetched over https; when PLUGIN_REPO_TOKEN is set it is sent as a basic-auth
 // header through GIT_CONFIG_* variables (never on argv), which is how a private repo is read.
+// A git source may name `path`, the package directory inside that repository.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -47,11 +48,19 @@ function sourceDir(entry) {
   const env = gitEnv()
   run('git', ['init', '-q'], dir, env)
   run('git', ['remote', 'add', 'origin', `https://github.com/${src.repo}.git`], dir, env)
-  run('git', ['fetch', '-q', '--depth', '1', 'origin', src.sha], dir, env)
+  try {
+    run('git', ['fetch', '-q', '--depth', '1', 'origin', src.sha], dir, env)
+  } catch (error) {
+    const hint = process.env.PLUGIN_REPO_TOKEN ? 'PLUGIN_REPO_TOKEN is set but cannot read it' : 'a private repository needs the PLUGIN_REPO_TOKEN secret (contents: read on that repository)'
+    throw new Error(`${entry.name}: cannot fetch ${src.repo}@${src.sha}: ${hint}`, { cause: error })
+  }
   run('git', ['checkout', '-q', '--detach', 'FETCH_HEAD'], dir, env)
   const head = run('git', ['rev-parse', 'HEAD'], dir).trim()
   if (head !== src.sha) throw new Error(`${entry.name}: fetched ${head}, expected ${src.sha}`)
-  return { dir, sha: head, repo: src.repo }
+  if (src.path !== undefined && (src.path.startsWith('/') || src.path.split('/').includes('..'))) {
+    throw new Error(`${entry.name}: source.path must stay inside the repository, got ${src.path}`)
+  }
+  return { dir: src.path ? join(dir, src.path) : dir, sha: head, repo: src.repo, ...(src.path ? { path: src.path } : {}) }
 }
 
 function sha256(file) {

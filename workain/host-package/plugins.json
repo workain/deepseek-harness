@@ -2,25 +2,84 @@
   "bundled": [
     {
       "name": "@workain/dsh-forge",
-      "source": { "kind": "in-tree", "path": "plugins/forge" },
-      "build": [["npm", "ci", "--workspaces=false", "--ignore-scripts", "--no-audit", "--no-fund"], ["npm", "run", "build", "--workspaces=false"]]
+      "source": {
+        "kind": "in-tree",
+        "path": "plugins/forge"
+      },
+      "build": [
+        [
+          "npm",
+          "ci",
+          "--workspaces=false",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund"
+        ],
+        [
+          "npm",
+          "run",
+          "build",
+          "--workspaces=false"
+        ]
+      ]
     },
     {
       "name": "@workain/dsh-better-workspace",
-      "source": { "kind": "git", "repo": "workain/dsh-better-workspace", "sha": "f68b875ae992cf031b43be2c7a608ca8baffce69" },
+      "source": {
+        "kind": "git",
+        "repo": "workain/dsh-better-workspace",
+        "sha": "f68b875ae992cf031b43be2c7a608ca8baffce69"
+      },
       "build": []
     },
     {
       "name": "dsh-telegram-bot",
-      "source": { "kind": "git", "repo": "workain/dsh-telegram-bot", "sha": "15f0a27e2e4e6f971e4a4f0b3f9a5f675704c545" },
+      "source": {
+        "kind": "git",
+        "repo": "workain/dsh-telegram-bot",
+        "sha": "15f0a27e2e4e6f971e4a4f0b3f9a5f675704c545"
+      },
+      "build": []
+    },
+    {
+      "name": "dsh-board",
+      "source": {
+        "kind": "git",
+        "repo": "workain/dsh-board",
+        "sha": "06b4fb19e4949f42308f2472c6db98854c9ff6d6",
+        "path": "plugin"
+      },
+      "build": []
+    },
+    {
+      "name": "@local/dsh-extended-schedules",
+      "source": {
+        "kind": "git",
+        "repo": "workain/dsh-automation-plugins",
+        "sha": "71fc71b26bd176f54aec52da2910190888f564f3",
+        "path": "packages/dsh-extended-schedules"
+      },
+      "build": []
+    },
+    {
+      "name": "@local/dsh-session-messenger",
+      "source": {
+        "kind": "git",
+        "repo": "workain/dsh-automation-plugins",
+        "sha": "71fc71b26bd176f54aec52da2910190888f564f3",
+        "path": "packages/dsh-session-messenger"
+      },
       "build": []
     }
   ],
-  "pending": [
-    { "name": "board", "repo": "workain/dsh-board", "reason": "rc.5 readiness in progress (harness-control#2240); add to bundled with its merged sha" },
-    { "name": "extended schedules + session messenger", "repo": "workain/dsh-automation-plugins", "reason": "rc.5 readiness in progress (harness-control#2240); private repo, needs the PLUGIN_REPO_TOKEN secret" }
-  ],
+  "pending": [],
   "external": [
-    { "spec": "dsh-codex-subscription@3.2.37", "why": "third-party, installed from npm by harness-control DSH_HOST_PLUGINS (hc#2230); this build's version must satisfy its engines.dsh" }
+    {
+      "spec": "dsh-codex-subscription@3.2.37",
+      "why": "third-party, installed from npm by harness-control DSH_HOST_PLUGINS (hc#2230); this build's version must satisfy its engines.dsh"
+    }
+  ],
+  "private_repos": [
+    "workain/dsh-automation-plugins"
   ]
 }
