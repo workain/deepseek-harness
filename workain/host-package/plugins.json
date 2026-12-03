@@ -37,7 +37,7 @@
       "source": {
         "kind": "git",
         "repo": "workain/dsh-telegram-bot",
-        "sha": "15f0a27e2e4e6f971e4a4f0b3f9a5f675704c545"
+        "sha": "eb4329059df1f31d67ae6e1f11df3477556f5041"
       },
       "build": []
     },
