@@ -17,9 +17,10 @@
 # because a tag push runs the workflow file of the tagged commit), or workflow_dispatch with
 # build_number once this file is on the default branch (dispatch only sees default-branch files).
 #
-# Secret PLUGIN_REPO_TOKEN: a fine-grained token with Contents: read-only on the private plugin
-# repositories listed in plugins.json (`private_repos`, today workain/dsh-automation-plugins).
-# Without it the build stops at the plugin step with that message.
+# Every plugin source repository is public today (plugins.json `private_repos` is empty), so no
+# secret is needed. If a private one is ever listed, add the optional secret PLUGIN_REPO_TOKEN: a
+# fine-grained token with Contents: read-only on those repositories. An unset secret sends no
+# credentials, and a fetch it cannot make fails the plugin step with that hint.
 #
 # Nothing is published to npm. Runs only on GitHub-hosted runners: the full build needs ~8 GiB.
 # ubuntu-24.04 and node 24.22.1 match the box that runs the Hosts (glibc 2.39, node 24.22.1), so
@@ -111,7 +112,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
-      # First, before the long build: a missing or unreadable PLUGIN_REPO_TOKEN fails in seconds.
+      # First, before the long build: an unreachable plugin source fails in seconds.
       - name: Pack bundled plugins from pinned sources
         env:
           PLUGIN_REPO_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}

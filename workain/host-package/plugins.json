@@ -79,7 +79,5 @@
       "why": "third-party, installed from npm by harness-control DSH_HOST_PLUGINS (hc#2230); this build's version must satisfy its engines.dsh"
     }
   ],
-  "private_repos": [
-    "workain/dsh-automation-plugins"
-  ]
+  "private_repos": []
 }
