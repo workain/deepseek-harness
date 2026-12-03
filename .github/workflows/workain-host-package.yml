@@ -51,6 +51,11 @@ concurrency:
 env:
   NODE_VERSION: '24.22.1'
   DSH_TELEMETRY_DISABLED: '1'
+  # registry.npmjs.org from hosted runners can stall for minutes (run 47086835512 died on
+  # EIDLETIMEOUT inside the upstream packed-install gate). Third-party installs retry instead.
+  npm_config_fetch_retries: '5'
+  npm_config_fetch_retry_mintimeout: '10000'
+  npm_config_fetch_retry_maxtimeout: '120000'
 
 jobs:
   package:
@@ -147,8 +152,17 @@ jobs:
           pnpm --dir native/system run build:ts
           pnpm --dir native/system/packages/entry pack --pack-destination "$PWD/dist/npm-landlock"
 
+      # Upstream's script unchanged. It installs into a fresh temp consumer each time, so a
+      # registry stall is retried as a whole; a real resolve or payload failure fails 3 times.
       - name: Verify packed install (upstream gate)
-        run: pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock && exit 0
+            echo "::warning::verify-packed-install attempt $attempt failed"
+            [ "$attempt" -lt 3 ] && sleep 30
+          done
+          exit 1
 
       - name: Assemble the installed tree
         env:
