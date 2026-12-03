@@ -962,3 +962,47 @@ describe('connection node half over a real HTTP server', () => {
     }
   })
 })
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface PrincipalMap {
+    /** Test-only non-owner caller minted by a principal resolver. */
+    'test-tenant': { readonly kind: 'test-tenant'; readonly tenant: string }
+  }
+}
+
+describe('multi-tenant principal resolver', () => {
+  it('stays single-owner while no resolver is registered: an authenticated request is the owner browser Peer', async () => {
+    const { connection, dispose } = await mounted()
+    try {
+      const cookie = browserCookie(connection, 'localhost')
+      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer })
+      expect(connection.admit(fakeRequest({ host: 'localhost', 'x-frontdoor-user': 'alice' }))).toEqual({ rejection: 401 })
+      expect(connection.requestRejection(fakeRequest({ host: 'localhost', cookie }))).toBeUndefined()
+    } finally { await dispose() }
+  })
+
+  it('makes the resolver the only identity source once registered, and restores owner admission on removal', async () => {
+    const { connection, dispose } = await mounted()
+    try {
+      const cookie = browserCookie(connection, 'localhost')
+      const remove = connection.registerPrincipalResolver((request) => {
+        const name = (request.headers as Record<string, string | undefined>)['x-tenant']
+        return name === undefined
+          ? { rejection: 401 }
+          : { principal: { kind: 'test-tenant', tenant: name }, peerKey: `tenant:${name}` }
+      })
+      // The owner cookie no longer admits: the resolver has no fall-through to the owner path.
+      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ rejection: 401 })
+      const first = connection.admit(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }))
+      expect('peer' in first && first.peer.principal).toEqual({ kind: 'test-tenant', tenant: 'a' })
+      expect(connection.admit(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }))).toEqual(first)
+      // Routes built on requestRejection stay owner-only unless they opt in.
+      expect(connection.requestRejection(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }))).toBe(403)
+      expect(connection.requestRejection(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }), { nonOwner: 'allow' })).toBeUndefined()
+      expect(() => connection.registerPrincipalResolver(() => ({ rejection: 401 }))).toThrow(/already registered/)
+      remove()
+      await Promise.resolve()
+      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer })
+    } finally { await dispose() }
+  })
+})

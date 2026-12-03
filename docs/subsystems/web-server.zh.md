@@ -132,10 +132,21 @@ createSharedFetchHandler(channel: '/api'): ConnectionFetchHandler
 /**
  * Apply Connection's Host/Origin checks and browser authentication to
  * another Web route.
+ *
+ * **Refuses a non-owner Peer with 403 unless the route opts in.** This primitive answers only
+ * "is this an admitted Peer" and discards the principal, so a route built on it cannot see who
+ * called and performs no per-caller authorization of its own. On a single-owner Host that was
+ * sufficient, because every admitted Peer *was* the owner. Multi-tenant admission breaks that
+ * implicit equivalence, which would silently widen every existing consumer from owner-only to
+ * any-tenant — so the refusal is the default and a route that can genuinely handle a non-owner
+ * must say so. This is the same rule the shared `/api` Fetch handler already applies to exact
+ * routes, which "do not pass through the Gateway" and are refused to every non-owner "until each
+ * route declares its own access rule".
  * @param request - request headers from the HTTP or upgrade request.
+ * @param options - `nonOwner: 'allow'` for a route that authorizes callers itself.
  * @returns rejection status, or undefined when the route may accept the request.
  */
-requestRejection(request: ConnectionTrustRequest): ConnectionRequestRejection
+requestRejection(request: ConnectionTrustRequest, options?: { readonly nonOwner?: 'allow' | 'refuse' }): ConnectionRequestRejection
 
 /**
  * Admit an HTTP request against its signed browser or API credential and live Peer.
@@ -143,6 +154,18 @@ requestRejection(request: ConnectionTrustRequest): ConnectionRequestRejection
  * @returns the credential's Peer, or the rejection status.
  */
 admit(request: ConnectionTrustRequest): PeerAdmission
+
+/**
+ * Put this Host in multi-tenant mode: resolve every admitted request's caller identity through
+ * `resolver` instead of admitting it as the local owner.
+ *
+ * Only one resolver may be registered; a second throws, so two plugins cannot each believe they
+ * own identity. The registration belongs to the calling fiber and removing it returns the Host to
+ * single-owner behaviour.
+ * @param resolver - the deployment's caller-identity resolver.
+ * @returns disposer removing it.
+ */
+registerPrincipalResolver(resolver: PeerPrincipalResolver): () => void
 
 /**
  * Create an independent in-process Peer, disposed with the Context that read `ctx.connection`.

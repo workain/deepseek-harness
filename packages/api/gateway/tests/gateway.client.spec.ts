@@ -6,6 +6,7 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { z } from 'zod'
 import { RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { openConnectionWebSocket } from '@deepseek-ai/dsh-client-connection/src/client/socket.ts'
+import { createWebConnectionRpc } from '@deepseek-ai/dsh-client-connection/src/client/rpc.ts'
 import {
   apply as applyConnection,
   installConnection,
@@ -27,7 +28,15 @@ import type {
 } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import type { ClientRemote } from '../src/client/index.ts'
-import { apply, inject, isRemoteFailure, RemoteStream } from '../src/client/index.ts'
+import {
+  apply,
+  carrierFailure,
+  inject,
+  isRemoteFailure,
+  remoteFailureOrigin,
+  RemoteStream,
+  RemoteWithdrawnError,
+} from '../src/client/index.ts'
 import {
   ClientUplinkQueue,
   RemoteStreamCarrierError,
@@ -3475,3 +3484,142 @@ async function drainStream(source: AsyncIterable<unknown>): Promise<unknown[]> {
   for await (const value of source) values.push(value)
   return values
 }
+
+describe('Remote failure origin', () => {
+  /** The failure branch of one real invocation, or a test failure if it succeeded. */
+  async function failureOf(outcome: Promise<RemoteResult<unknown>>) {
+    const result = await outcome
+    if (result.ok) throw new Error('expected the Client API invocation to report a failure')
+    return result.error
+  }
+
+  it('reports host for a failure rebuilt from a Host answer, which carries no cause at all', async () => {
+    const rpcError = { code: 'gateway/internal' as const, message: 'host failed', details: {} }
+    const ctx = await bench(vi.fn<ConnectionHandle['rpc']['call']>().mockResolvedValue({ ok: false, error: rpcError }))
+    await ctx.remote.$mount({ package: '@fixture/probe', descriptors: [directDescriptor()] })
+
+    const error = await failureOf(ctx.remote.probe.create('agent-1', { objective: 'ship' }))
+    // The invariant the whole classification rests on: the wire carries only
+    // code/message/details, so a rebuilt failure has no own `cause` key.
+    expect(Object.hasOwn(error, 'cause')).toBe(false)
+    expect(remoteFailureOrigin(error)).toBe('host')
+  })
+
+  it('reports carrier for a transport throw and retains the carrier throw itself as the cause', async () => {
+    const thrown = new TypeError('Failed to fetch')
+    const ctx = await bench(vi.fn<ConnectionHandle['rpc']['call']>().mockRejectedValue(thrown))
+    await ctx.remote.$mount({ package: '@fixture/probe', descriptors: [directDescriptor()] })
+
+    const error = await failureOf(ctx.remote.probe.create('agent-1', { objective: 'ship' }))
+    expect(error.code).toBe('gateway/internal')
+    // Identity, not shape: the diagnostic that used to be discarded is the very object.
+    expect(error.cause).toBe(thrown)
+    expect(remoteFailureOrigin(error)).toBe('carrier')
+  })
+
+  it('reports carrier for a carrier throw that is not an Error', async () => {
+    const ctx = await bench(vi.fn<ConnectionHandle['rpc']['call']>().mockRejectedValue('carrier exploded'))
+    await ctx.remote.$mount({ package: '@fixture/probe', descriptors: [directDescriptor()] })
+
+    const error = await failureOf(ctx.remote.probe.create('agent-1', { objective: 'ship' }))
+    expect(error.cause).toBe('carrier exploded')
+    expect(remoteFailureOrigin(error)).toBe('carrier')
+  })
+
+  it('reports carrier even when the carrier threw undefined, which a value comparison would misread as a Host answer', async () => {
+    const ctx = await bench(vi.fn<ConnectionHandle['rpc']['call']>()
+      // A carrier may reject with anything, including undefined.
+      .mockImplementation(async () => { throw undefined }))
+    await ctx.remote.$mount({ package: '@fixture/probe', descriptors: [directDescriptor()] })
+
+    const error = await failureOf(ctx.remote.probe.create('agent-1', { objective: 'ship' }))
+    expect(error.cause).toBeUndefined()
+    expect(Object.hasOwn(error, 'cause')).toBe(true)
+    expect(remoteFailureOrigin(error)).toBe('carrier')
+  })
+
+  it('reports withdrawn, not carrier, when the namespace retired mid-call', async () => {
+    let resolveCall: (result: RemoteResult<unknown>) => void = () => {}
+    const call = vi.fn<ConnectionHandle['rpc']['call']>()
+      .mockImplementation(async () => await new Promise<RemoteResult<unknown>>((resolve) => { resolveCall = resolve }))
+    const ctx = await bench(call)
+    const dispose = await ctx.remote.$mount({ package: '@fixture/probe', descriptors: [directDescriptor()] })
+    const invocation = ctx.remote.probe.create('agent-1', { objective: 'ship' })
+    await vi.waitFor(() => { expect(call).toHaveBeenCalledTimes(1) })
+    await dispose()
+    resolveCall({ ok: true, value: { ref: 'goal-1' } })
+
+    const error = await failureOf(invocation)
+    expect(error.code).toBe('gateway/internal')
+    // Same code as a transport fault, and the distinction survives anyway.
+    expect(remoteFailureOrigin(error)).toBe('withdrawn')
+    expect(error.cause).toBeInstanceOf(RemoteWithdrawnError)
+  })
+
+  it('identifies the withdrawal marker structurally, so a separate module copy still classifies', () => {
+    const foreign = { isDSHRemoteWithdrawn: true, message: 'from another bundle' }
+    const error = new RemoteError('gateway/internal', 'client api: probe/create failed', {}, { cause: foreign })
+    expect(error.cause).not.toBeInstanceOf(RemoteWithdrawnError)
+    expect(remoteFailureOrigin(error)).toBe('withdrawn')
+  })
+
+  it('reports host for any cause-less failure, which is the documented limit of this test', () => {
+    // A Host protocol violation is minted locally by the stream halves with no
+    // cause, and reads as `host`. That is what it means, but it is also the
+    // boundary of the proof: cause-less is read as "the Host produced this".
+    const violation = new RemoteError('gateway/internal', 'client api: stream frame is invalid', {})
+    expect(remoteFailureOrigin(violation)).toBe('host')
+  })
+
+  it('reports a caller-aborted call as carrier, separable by its own code', async () => {
+    const controller = new AbortController()
+    const ctx = await bench(vi.fn<ConnectionHandle['rpc']['call']>().mockImplementation(async () => {
+      controller.abort()
+      throw new Error('carrier aborted mid-flight')
+    }))
+    await ctx.remote.$mount({ package: '@fixture/probe', descriptors: [directDescriptor()] })
+
+    const error = await failureOf(ctx.remote.probe.create('agent-1', { objective: 'ship' }, controller.signal))
+    expect(error.code).toBe('gateway/cancelled')
+    expect(remoteFailureOrigin(error)).toBe('carrier')
+  })
+})
+
+describe('Remote carrier fold: a response that arrived and is unusable', () => {
+  /**
+   * Fold a real `rpc.call` throw the way `invoke` does. The caller is the
+   * shipped one, not a stand-in: these two throw sites live inside `rpc.call`
+   * unconditionally, so a fixture reimplementing it would prove nothing about
+   * which of them a consumer can actually reach.
+   */
+  async function foldRealCall(response: Response) {
+    const rpc = createWebConnectionRpc(async () => response)
+    try {
+      await rpc.call('/api', 'probe/create', { args: [] })
+      throw new Error('expected the RPC caller to throw')
+    }
+    catch (error) {
+      return carrierFailure('probe/create', error).error
+    }
+  }
+
+  // Both of these reach `carrierFailure`, so both report `carrier` — even
+  // though the server answered. A consumer rendering `carrier` as "could not
+  // reach the server" would be asserting something false here, which is why
+  // the inventory tab's copy names an unusable RESPONSE rather than an
+  // unreachable server. A decode failure folds the same way, but
+  // `pluginInventory/list` carries no result `decode`, so that route is latent.
+  it('reports carrier for a non-2xx status, which the server did answer', async () => {
+    const error = await foldRealCall(new Response('boom', { status: 500 }))
+    expect(error.message).toBe('client api: probe/create failed: transport failure for /api/probe/create: HTTP 500')
+    expect(remoteFailureOrigin(error)).toBe('carrier')
+  })
+
+  it('reports carrier for an envelope that arrived and could not be read', async () => {
+    const error = await foldRealCall(new Response(JSON.stringify({ nope: true }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }))
+    expect(error.message).toBe('client api: probe/create failed: connection: invalid server-response envelope')
+    expect(remoteFailureOrigin(error)).toBe('carrier')
+  })
+})

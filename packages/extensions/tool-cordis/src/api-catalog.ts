@@ -775,9 +775,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Fetch handler for trusted, authenticated requests.',
       },
       {
-        signature: 'requestRejection(request: ConnectionTrustRequest): ConnectionRequestRejection',
-        description: 'Apply Connection\'s Host/Origin checks and browser authentication to another Web route.',
-        parameters: [{ name: 'request', description: 'request headers from the HTTP or upgrade request.' }],
+        signature: 'requestRejection(request: ConnectionTrustRequest, options?: { readonly nonOwner?: \'allow\' | \'refuse\' }): ConnectionRequestRejection',
+        description: 'Apply Connection\'s Host/Origin checks and browser authentication to another Web route.\n\n**Refuses a non-owner Peer with 403 unless the route opts in.** This primitive answers only "is this an admitted Peer" and discards the principal, so a route built on it cannot see who called and performs no per-caller authorization of its own. On a single-owner Host that was sufficient, because every admitted Peer *was* the owner. Multi-tenant admission breaks that implicit equivalence, which would silently widen every existing consumer from owner-only to any-tenant — so the refusal is the default and a route that can genuinely handle a non-owner must say so. This is the same rule the shared `/api` Fetch handler already applies to exact routes, which "do not pass through the Gateway" and are refused to every non-owner "until each route declares its own access rule".',
+        parameters: [{ name: 'request', description: 'request headers from the HTTP or upgrade request.' }, { name: 'options', description: '`nonOwner: \'allow\'` for a route that authorizes callers itself.' }],
         returns: 'rejection status, or undefined when the route may accept the request.',
       },
       {
@@ -785,6 +785,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Admit an HTTP request against its signed browser or API credential and live Peer.',
         parameters: [{ name: 'request', description: 'request headers from the HTTP or upgrade request.' }],
         returns: 'the credential\'s Peer, or the rejection status.',
+      },
+      {
+        signature: 'registerPrincipalResolver(resolver: PeerPrincipalResolver): () => void',
+        description: 'Put this Host in multi-tenant mode: resolve every admitted request\'s caller identity through `resolver` instead of admitting it as the local owner.\n\nOnly one resolver may be registered; a second throws, so two plugins cannot each believe they own identity. The registration belongs to the calling fiber and removing it returns the Host to single-owner behaviour.',
+        parameters: [{ name: 'resolver', description: 'the deployment\'s caller-identity resolver.' }],
+        returns: 'disposer removing it.',
       },
       {
         signature: 'createPeer(options: { readonly principal: Principal; readonly interactions?: \'answer\' | \'none\' }): PeerScope',
@@ -4086,6 +4092,35 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Assemble global and scoped providers, detach tool parameters, apply canonical ordering, then run the presentation waterfall. Scoped sections and variables shadow globals. The waterfall\'s text is authoritative except that an effective complete section is restored afterwards as the sole prompt section; tool declarations stay provider-owned.',
         parameters: [{ name: 'context', description: 'the optional scope, step tool set, and plugin-defined assembly fields.' }],
         returns: 'the post-waterfall assembly with ordered tool declarations and any complete prompt enforced.',
+      },
+    ],
+  },
+  {
+    key: 'tenantScope',
+    summary: 'In-memory store of per-tenant scope projections.',
+    description: 'In-memory store of per-tenant scope projections.\n\nHolds one snapshot per tenant. Deliberately has no fetch of its own: whoever owns the transport to the control plane calls `put()`, and `onChange` lets the plugin call `remoteAccess.invalidate()` so open snapshot streams recompute. Keeping the fetch out means this class can be unit-tested with no network and no clock.',
+    methods: [
+      {
+        signature: 'put(snapshot: TenantScopeSnapshot): void',
+        description: 'Replace one tenant\'s projection and notify listeners.',
+        parameters: [{ name: 'snapshot', description: 'the tenant\'s new projection; replaces any earlier one for `snapshot.tenantId`.' }],
+      },
+      {
+        signature: 'drop(tenantId: string): void',
+        description: 'Drop one tenant\'s projection. The next decision for that tenant denies, which is what a revocation we could not refresh must look like.',
+        parameters: [{ name: 'tenantId', description: 'tenant whose projection to drop; unknown ids are ignored without notifying.' }],
+      },
+      {
+        signature: 'onChange(listener: (tenantId: string) => void): () => void',
+        description: 'Observe projection changes; the plugin wires `remoteAccess.invalidate()` to this.',
+        parameters: [{ name: 'listener', description: 'called with the tenant id after each `put()` or effective `drop()`.' }],
+        returns: 'disposer removing `listener`.',
+      },
+      {
+        signature: 'rolesOf(tenantId: string, subjectId: string): readonly TenantRole[]',
+        description: 'The roles the control plane asserted for one subject.',
+        parameters: [{ name: 'tenantId', description: 'tenant whose projection to read.' }, { name: 'subjectId', description: 'subject inside that tenant.' }],
+        returns: 'the asserted roles, empty when no projection or no entry for the subject exists.',
       },
     ],
   },
@@ -7997,6 +8032,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PeerId = Branded<\'PeerId\'>;',
   },
   {
+    name: 'PeerPrincipalResolver',
+    declaration: 'export type PeerPrincipalResolver = (request: ConnectionTrustRequest) => {\n    readonly principal: Principal;\n    readonly peerKey: string;\n} | {\n    readonly rejection: 401 | 403;\n};',
+  },
+  {
     name: 'PeerScope',
     declaration: 'export interface PeerScope {\n    readonly id: PeerId;\n    readonly ctx: Context;\n    readonly principal: Principal;\n    readonly signal: AbortSignal;\n    readonly interactions: \'answer\' | \'none\';\n    dispose(): Promise<void>;\n}',
   },
@@ -9939,6 +9978,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TeamTaskView',
     declaration: 'export interface TeamTaskView {\n    readonly id: TeamTaskId;\n    readonly revision: number;\n    readonly subject: string;\n    readonly description: string;\n    readonly status: TeamTaskStatus;\n    readonly blockedBy: TeamTaskId[];\n    readonly writeScopes: string[];\n    readonly ownerId?: SessionId;\n    readonly ownerName?: string;\n    readonly ready: boolean;\n    readonly writeScopeWarnings: string[];\n}',
+  },
+  {
+    name: 'TenantRole',
+    declaration: 'export type TenantRole = \'tenant-admin\' | \'tenant-member\' | \'tenant-viewer\';',
+  },
+  {
+    name: 'TenantScopeSnapshot',
+    declaration: 'export interface TenantScopeSnapshot {\n    readonly tenantId: string;\n    readonly sessionIds: readonly string[];\n    readonly workspaceIds: readonly string[];\n    readonly roles: Readonly<Record<string, readonly TenantRole[]>>;\n    readonly fetchedAtMs: number;\n}',
   },
   {
     name: 'TerminalBackend',

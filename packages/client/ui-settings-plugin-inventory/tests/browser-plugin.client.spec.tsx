@@ -17,6 +17,14 @@ usePinnedBrowserLanguages('zh-CN')
 afterEach(cleanup)
 
 const EMPTY = { entries: [] }
+
+/** The `inject` member of a registered slot entry. */
+type SlotInject = ((...args: never[]) => Record<string, unknown>) | undefined
+
+/** The tab's injected values, read back from its registered slot entry. */
+function injectedOf(entry: { readonly inject?: SlotInject }): PluginInventorySettingsTabInjected {
+  return (entry.inject as unknown as () => PluginInventorySettingsTabInjected)()
+}
 type ListResult =
   | { readonly ok: true; readonly value: typeof EMPTY }
   | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }
@@ -69,7 +77,7 @@ describe('ui-settings-plugin-inventory browser plugin', () => {
     expect(resolveSlotLabel(entry.options.label)).toBe('插件列表')
     expect(b.list).not.toHaveBeenCalled()
 
-    const injected = (entry.inject as unknown as () => PluginInventorySettingsTabInjected)()
+    const injected = injectedOf(entry)
     const text = { en: 'Local tools', zh: '本地工具' }
     expect(injected.resolveText(text)).toBe('本地工具')
     b.locale.setLocale('en')
@@ -91,6 +99,38 @@ describe('ui-settings-plugin-inventory browser plugin', () => {
     b.locale.register('settings.agentPreset', 'zh', { presetStandardName: '标准模式' } as never)
     expect(injected.presetName({ id: 'standard', isDefault: true, rows: [] })).toBe('标准模式')
     expect(injected.presetName({ id: 'mine', name: '我自己的', isDefault: false, rows: [] })).toBe('我自己的')
+    await b.ctx.fiber.dispose()
+  })
+
+  it('logs every rejected inventory read exactly once, cause intact', async () => {
+    const b = await bench()
+    declare(b.slots)
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const entry = b.slots.entries('settings.plugins.tab')[0]!
+    const injected = injectedOf(entry)
+    const logged = vi.spyOn(b.ctx.logger, 'error').mockImplementation(() => {})
+    onTestFinished(() => { logged.mockRestore() })
+
+    // (a) the Host answered and refused: the tab renders one fixed string for
+    // every failure, so this log is the only place the cause survives.
+    b.list.mockResolvedValueOnce({ ok: false, error: { code: 'plugin/unavailable', message: 'inventory offline' } })
+    await expect(injected.list()).rejects.toThrow('pluginInventory.list failed: plugin/unavailable: inventory offline')
+    expect(logged).toHaveBeenCalledTimes(1)
+    expect(String((logged.mock.calls[0] as readonly unknown[])[0]))
+      .toContain('pluginInventory.list failed: plugin/unavailable: inventory offline')
+
+    // (b) the call never reached the Host, so the Host journal is not a
+    // fallback: a transport fault is logged here or nowhere.
+    const carrier = new Error('pluginInventory.list failed: gateway/internal: '
+      + 'client api: pluginInventory/list failed: Failed to fetch')
+    b.list.mockRejectedValueOnce(carrier)
+    await expect(injected.list()).rejects.toBe(carrier)
+    expect(logged).toHaveBeenCalledTimes(2)
+    expect((logged.mock.calls[1] as readonly unknown[])[0]).toBe(carrier)
+
+    // A read that succeeds logs nothing.
+    await expect(injected.list()).resolves.toEqual(EMPTY)
+    expect(logged).toHaveBeenCalledTimes(2)
     await b.ctx.fiber.dispose()
   })
 
