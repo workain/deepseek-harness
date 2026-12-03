@@ -78,6 +78,7 @@ jobs:
           fi
           {
             echo "version=$version"
+            echo "base=$base"
             echo "source_sha=$(git rev-parse HEAD)"
             echo "source_date=$(git show -s --format=%cI HEAD)"
             echo "source_epoch=$(git show -s --format=%ct HEAD)"
@@ -109,6 +110,7 @@ jobs:
       - name: Stamp ${{ steps.meta.outputs.version }}
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          BASE: ${{ steps.meta.outputs.base }}
         run: |
           set -euo pipefail
           git config user.name "workain host package"
@@ -118,6 +120,11 @@ jobs:
           pnpm install --frozen-lockfile
           [ "$(node -p 'require("./apps/cli/package.json").version')" = "$VERSION" ]
           [ "$(node -p 'require("./packages/boot/app-boot/package.json").version')" = "$VERSION" ]
+          # Every dsh manifest must carry the new version, not only the CLI and app-boot: plugins'
+          # dsh peer ranges are checked against every @deepseek-ai/dsh-* package a Host loads.
+          left="$(git ls-files -z -- '*package.json' ':(exclude)vendor/**' | xargs -0 grep -l "\"version\": \"$BASE\"" || true)"
+          if [ -n "$left" ]; then echo "manifests still at $BASE after the stamp:" >&2; echo "$left" >&2; exit 1; fi
+          echo "stamped: $(git ls-files -z -- '*package.json' ':(exclude)vendor/**' | xargs -0 grep -l "\"version\": \"$VERSION\"" | wc -l) manifests at $VERSION"
 
       - name: Build (official)
         run: pnpm run build:official
