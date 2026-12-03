@@ -1,6 +1,6 @@
 {
   "name": "@workain/dsh-forge",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Shared GitHub and GitLab connections with workspace and folder bindings for DSH",
   "type": "module",
   "main": "lib/index.js",
@@ -16,7 +16,7 @@
   ],
   "engines": {
     "node": ">=24.9",
-    "dsh": "0.2.2-rc.1"
+    "dsh": "0.2.2-rc.5"
   },
   "dsh": {
     "bundle": {
@@ -37,7 +37,7 @@
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-credentials": "0.2.2-rc.1"
+    "@deepseek-ai/dsh-credentials": "0.2.2-rc.5"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.1.0"
