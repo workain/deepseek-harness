@@ -17,6 +17,14 @@ usePinnedBrowserLanguages('zh-CN')
 afterEach(cleanup)
 
 const EMPTY = { entries: [] }
+
+/** The `inject` member of a registered slot entry. */
+type SlotInject = ((...args: never[]) => Record<string, unknown>) | undefined
+
+/** The tab's injected values, read back from its registered slot entry. */
+function injectedOf(entry: { readonly inject?: SlotInject }): PluginInventorySettingsTabInjected {
+  return (entry.inject as unknown as () => PluginInventorySettingsTabInjected)()
+}
 type ListResult =
   | { readonly ok: true; readonly value: typeof EMPTY }
   | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }
@@ -69,7 +77,7 @@ describe('ui-settings-plugin-inventory browser plugin', () => {
     expect(resolveSlotLabel(entry.options.label)).toBe('插件列表')
     expect(b.list).not.toHaveBeenCalled()
 
-    const injected = (entry.inject as unknown as () => PluginInventorySettingsTabInjected)()
+    const injected = injectedOf(entry)
     const text = { en: 'Local tools', zh: '本地工具' }
     expect(injected.resolveText(text)).toBe('本地工具')
     b.locale.setLocale('en')
@@ -99,7 +107,7 @@ describe('ui-settings-plugin-inventory browser plugin', () => {
     declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const entry = b.slots.entries('settings.plugins.tab')[0]!
-    const injected = (entry.inject as () => PluginInventorySettingsTabInjected)()
+    const injected = injectedOf(entry)
     const logged = vi.spyOn(b.ctx.logger, 'error').mockImplementation(() => {})
     onTestFinished(() => { logged.mockRestore() })
 

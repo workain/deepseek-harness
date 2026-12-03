@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, type RemoteFailure } from '@deepseek-ai/dsh-typert-protocol'
 import { carrierFailure, remoteFailureOrigin, RemoteWithdrawnError } from '@deepseek-ai/dsh-api-gateway/client'
 import { failureOf, inventoryFailure, PluginInventoryReadError } from '../src/client/failure.ts'
 
 const ENDPOINT = 'pluginInventory/list'
 
 /** What the Host's own encoder delivers: a code, a message, and no cause at all. */
-function rebuilt(code: string, message: string): RemoteError {
+function rebuilt(code: string, message: string): RemoteFailure {
   return new RemoteError(code as never, message, {} as never)
 }
 
 /** A real carrier fold, built by the Gateway's own exported constructor. */
-function carrier(thrown: unknown): RemoteError {
+function carrier(thrown: unknown): RemoteFailure {
   const result = carrierFailure(ENDPOINT, thrown)
   return result.error
 }
 
 /** A real withdrawal cause, using the Gateway's own exported marker class. */
-function withdrawn(): RemoteError {
+function withdrawn(): RemoteFailure {
   return new RemoteError(
     'gateway/internal',
     `client api: Remote method ${ENDPOINT} is no longer mounted`,
@@ -27,7 +27,7 @@ function withdrawn(): RemoteError {
 }
 
 /** A local cause carrying an arbitrary value under the withdrawal marker key. */
-function markedCause(marker: unknown): RemoteError {
+function markedCause(marker: unknown): RemoteFailure {
   return new RemoteError(
     'gateway/internal',
     `client api: ${ENDPOINT} failed: fixture`,
