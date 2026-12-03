@@ -106,6 +106,12 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      # First, before the long build: a missing or unreadable PLUGIN_REPO_TOKEN fails in seconds.
+      - name: Pack bundled plugins from pinned sources
+        env:
+          PLUGIN_REPO_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}
+        run: node workain/host-package/pack-plugins.mjs --out dist/plugins
+
       - name: Install (immutable)
         run: pnpm install --frozen-lockfile
 
@@ -143,11 +149,6 @@ jobs:
 
       - name: Verify packed install (upstream gate)
         run: pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock
-
-      - name: Pack bundled plugins from pinned sources
-        env:
-          PLUGIN_REPO_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}
-        run: node workain/host-package/pack-plugins.mjs --out dist/plugins
 
       - name: Assemble the installed tree
         env:
