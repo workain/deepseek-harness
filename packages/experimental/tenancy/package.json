@@ -1,5 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-experimental-tenancy",
+  "description": "Tenant separation as a remote-access policy over per-tenant scope projections; not loaded by any shipped profile",
   "version": "0.0.0",
   "private": true,
   "type": "module",

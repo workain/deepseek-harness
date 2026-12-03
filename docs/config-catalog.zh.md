@@ -500,7 +500,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:96`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:97`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Browser authentication, request limits, and connection recovery configuration. */
@@ -1284,6 +1284,53 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-forge-session -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-frontdoor-identity -->
+<a id="deepseek-aidsh-experimental-frontdoor-identity"></a>
+
+## `@deepseek-ai/dsh-experimental-frontdoor-identity`
+
+- `inject`: `connection`
+- `refs`: `TenantRole` (`@deepseek-ai/dsh-experimental-tenancy/types`)
+- `source`: [`packages/experimental/frontdoor-identity/src/index.ts:69`](../packages/experimental/frontdoor-identity/src/index.ts)
+
+```ts config-catalog
+/** Deployment policy for front-door identity. */
+export interface Config {
+  /**
+   * Header the reverse proxy sets and a client cannot. Lower-cased on read.
+   *
+   * Pointing this at a header the proxy does NOT overwrite turns this plugin from a boundary into
+   * an open door, which is why it is configuration rather than a constant: a deployment that fronts
+   * dsh differently has to say so explicitly instead of inheriting a guarantee it does not have.
+   */
+  readonly trustedHeader?: string
+  /** Front-door username to tenant identity. A name absent from this map is refused. */
+  readonly users?: Readonly<Record<string, UserMapping>>
+  /**
+   * Usernames admitted as the Host's own owner, bypassing every tenant check.
+   *
+   * Empty is the correct value for a shared Host. A name here holds the HOST, not a tenant: it
+   * skips `decide()` entirely (`remote-access/src/index.ts:202`). It exists because a deployment
+   * may keep one administrative seat, and because a demonstration of a refusal needs a positive
+   * control — a refusal table with no admitted case cannot be distinguished from a broken Host.
+   */
+  readonly ownerUsers?: readonly string[]
+}
+
+/** One front-door user, as the deployment maps it onto a tenant identity. */
+export interface UserMapping {
+  /** The tenant this user belongs to; our `workspace_id`, as a string. */
+  readonly tenantId: string
+  /** Subject id inside that tenant; defaults to the front-door username. */
+  readonly subjectId?: string
+  /** Roles this user holds in that tenant. Decided by a policy this package does not mount. */
+  readonly roles: readonly TenantRole[]
+  /** Attribution only, never authority. */
+  readonly displayName?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-frontdoor-identity -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-inspector -->
 <a id="deepseek-aidsh-experimental-inspector"></a>
 
@@ -1530,6 +1577,30 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-subagent-oar -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-tenancy -->
+<a id="deepseek-aidsh-experimental-tenancy"></a>
+
+## `@deepseek-ai/dsh-experimental-tenancy`
+
+- `inject`: `remoteAccess`
+- `source`: [`packages/experimental/tenancy/src/index.ts:36`](../packages/experimental/tenancy/src/index.ts)
+
+```ts config-catalog
+/** Deployment policy for tenant separation. */
+export interface Config {
+  /**
+   * Age past which a tenant's scope projection stops being decidable, in ms.
+   *
+   * This is the revocation window: the longest a just-revoked object can still be reachable if a
+   * refresh is missed. Short enough to bound the exposure, long enough that a control-plane blip
+   * does not black out every tenant. Stated as config because the right value is a deployment
+   * decision, not a constant we should pretend to know.
+   */
+  readonly scopeMaxAgeMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-experimental-tenancy -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-tool-subagent-oar -->
 <a id="deepseek-aidsh-experimental-tool-subagent-oar"></a>

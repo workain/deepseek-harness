@@ -455,6 +455,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Decides which Remote methods a non-owner Peer may call through business-registered role-based policies, filters list results, and streams each Peer access snapshot.',
   },
   {
+    key: 'tenantScope',
+    pkg: 'experimental-tenancy',
+    title: 'Tenant scope projections',
+    mode: 'core',
+    note: 'Holds per-tenant session and workspace scope projections for the tenancy remote-access policy; not loaded by any shipped profile.',
+  },
+  {
     key: 'sessionPersistence',
     pkg: 'session-persistence',
     title: 'Durable session persistence seam',

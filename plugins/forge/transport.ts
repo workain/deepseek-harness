@@ -81,7 +81,8 @@ export async function requestJson(connection: ResolvedConnection, request: JsonR
       chunks.push(part.value)
     }
     if (size === 0) return undefined
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+    const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    return parsed
   } catch (error) {
     if (error instanceof TransportError) throw error
     throw new TransportError(mutation ? 'unknown' : 'unavailable', mutation ? 'The write outcome is unknown because its response could not be read. Check the code host before repeating it.' : 'The API response could not be read as JSON.')

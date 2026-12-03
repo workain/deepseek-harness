@@ -142,4 +142,4 @@ export function apply(ctx: Context, config: Config = {}): void {
 }
 
 export const name = 'frontdoor-identity'
-export const inject = ['connection'] as const
+export const inject = ['connection']

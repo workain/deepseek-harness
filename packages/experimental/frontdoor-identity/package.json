@@ -1,5 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-experimental-frontdoor-identity",
+  "description": "Principal resolver that maps a reverse-proxy identity header to a tenant principal; not loaded by any shipped profile",
   "version": "0.0.0",
   "private": true,
   "type": "module",

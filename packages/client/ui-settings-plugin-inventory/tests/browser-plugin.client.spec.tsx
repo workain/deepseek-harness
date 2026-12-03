@@ -99,7 +99,7 @@ describe('ui-settings-plugin-inventory browser plugin', () => {
     declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const entry = b.slots.entries('settings.plugins.tab')[0]!
-    const injected = (entry.inject as unknown as () => PluginInventorySettingsTabInjected)()
+    const injected = (entry.inject as () => PluginInventorySettingsTabInjected)()
     const logged = vi.spyOn(b.ctx.logger, 'error').mockImplementation(() => {})
     onTestFinished(() => { logged.mockRestore() })
 

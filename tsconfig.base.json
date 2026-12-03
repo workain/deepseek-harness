@@ -408,6 +408,8 @@
       // (see gen-tsconfig-paths.ts collectPackageAliases); it stays hand-written.
       "@deepseek-ai/dsh-experimental-tenancy": ["./packages/experimental/tenancy/src"],
       "@deepseek-ai/dsh-experimental-tenancy/types": ["./packages/experimental/tenancy/src/principal.ts"],
+      // frontdoor-identity has the same name/directory mismatch, so it is hand-written too.
+      "@deepseek-ai/dsh-experimental-frontdoor-identity": ["./packages/experimental/frontdoor-identity/src"],
       "@deepseek-ai/dsh-util-crypto": ["./packages/util/crypto/src"],
       "@deepseek-ai/dsh-util-values": ["./packages/util/values/src"],
       "@deepseek-ai/dsh-util-code-language": ["./packages/util/code-language/src"],

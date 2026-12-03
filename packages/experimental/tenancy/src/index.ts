@@ -83,4 +83,4 @@ export function apply(ctx: Context, config: Config = {}): void {
 }
 
 export const name = 'tenancy'
-export const inject = ['remoteAccess'] as const
+export const inject = ['remoteAccess']
