@@ -1,6 +1,7 @@
 /** "Branches in sessions" settings (harness-control#2263 W1.1): layers, strictness, locked keys, sources and auto-L0. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { issueFromText, slugFromText } from '../trees/naming.ts'
 import { parseConfig, parseSessionSettings, placementOf, resolveSettings, SETTING_NAMES } from '../trees/settings.ts'
 
 test('settings: defaults apply with source "default"', () => {
@@ -51,4 +52,14 @@ test('placement: auto-L0 for a non-git workspace whatever the level; L1 follows 
   assert.equal(placementOf(at({ level: 'L1' }), 'git').placement, 'tree')
   assert.equal(placementOf(at({ level: 'L1', shared: false }), 'git').placement, 'in_place')
   for (const level of ['L2', 'L3', 'L4']) assert.equal(placementOf(at({ level }), 'git').placement, 'tree')
+})
+
+test('naming: slug and issue from free text', () => {
+  assert.equal(slugFromText('Fix the login timeout in the gateway, see https://x/y and #12 please'), 'fix-the-login-timeout-in-the')
+  assert.equal(slugFromText('Добавить ёлку в Шапку'), 'dobavit-elku-v-shapku')
+  assert.equal(slugFromText('!!! ??? 🙂'), undefined)
+  assert.ok((slugFromText('a'.repeat(30) + ' ' + 'b'.repeat(30)) ?? '').length <= 48)
+  for (const [text, issue] of [['see #2250', '2250'], ['workain/harness-control#77 broke', '77'], ['https://github.com/o/r/issues/31', '31'], ['https://github.com/o/r/pull/9', '9'], ['Issue-404 again', '404'], ['задача 15 срочно', '15'], ['C# is fine, version 2', undefined], ['color#fff', undefined], ['build step2#3 failed', undefined]] as const) {
+    assert.equal(issueFromText(text), issue, text)
+  }
 })

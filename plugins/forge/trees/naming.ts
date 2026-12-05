@@ -100,3 +100,38 @@ export function sessionLabel(sessionId: string): string {
 export function treeDirectoryName(branch: string, sessionId: string): string {
   return `${branch.replaceAll('/', '--')}-${sessionLabel(sessionId)}`
 }
+
+const CYRILLIC: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p',
+  р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+}
+const MAX_SLUG_WORDS = 6
+const MAX_SLUG = 48
+
+/**
+ * Slug from free text (a session title or the first user message): URLs and code-host references
+ * dropped, Cyrillic transliterated, the first six words of `[a-z0-9]`, at most 48 characters.
+ * @param text - free text.
+ * @returns the slug, or undefined when no usable word remains.
+ */
+export function slugFromText(text: string): string | undefined {
+  const plain = text.toLowerCase()
+    .replace(/https?:\/\/\S+/g, ' ').replace(/[\w.-]+\/[\w.-]+#\d+/g, ' ').replace(/#\d+/g, ' ')
+    .replace(/[а-яё]/g, letter => CYRILLIC[letter] ?? '')
+  const words = plain.split(/[^a-z0-9]+/).filter(Boolean).slice(0, MAX_SLUG_WORDS)
+  let slug = words.join('-')
+  if (slug.length > MAX_SLUG) slug = slug.slice(0, MAX_SLUG).replace(/-[^-]*$/, '') || slug.slice(0, MAX_SLUG)
+  return slug === '' ? undefined : slug
+}
+
+/**
+ * Issue number a text names: `#123`, `owner/repo#123`, `…/issues/123`, `…/pull/123`, `issue 123`, `issue-123`.
+ * @param text - free text.
+ * @returns the first issue number, or undefined.
+ */
+export function issueFromText(text: string): string | undefined {
+  const match = /(?:^|[\s(/])(?:[\w.-]+\/[\w.-]+)?#(\d{1,7})\b/.exec(text)
+    ?? /\/(?:issues|pull|merge_requests)\/(\d{1,7})\b/.exec(text)
+    ?? /(?:^|[^\p{L}])(?:issue|задач[аеиу]|тикет)[\s#№-]*(\d{1,7})(?!\d)/iu.exec(text)
+  return match?.[1]
+}

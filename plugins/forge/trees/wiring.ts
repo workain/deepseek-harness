@@ -9,11 +9,14 @@
 import { realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { git } from './git.ts'
+import { issueFromText, slugFromText, type NameVariables } from './naming.ts'
 import { TreePool, type TreeRecord } from './pool.ts'
 import { parseConfig, parseSessionSettings, placementOf, resolveSettings, type Layer, type LayerValues, type Placement, type TreeSettings } from './settings.ts'
 
 interface SessionLike { id: unknown; header: { cwd?: string; parentSession?: unknown } }
 interface AgentLike { session: SessionLike }
+/** The text parts of a user message as the pre-step hands them over; other blocks are ignored. */
+interface MessageLike { content?: readonly { type?: string; text?: string }[] }
 interface WorkspaceLike { id: string; title?: string; path?: string; sessionIds?: readonly unknown[] }
 
 /** Services the wiring uses; a structural subset of the plugin context. */
@@ -79,6 +82,7 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
   const pending = new WeakMap<SessionLike, Promise<void>>()
   // Held for the Host's lifetime; W1.2 records start options in the session log and re-registers them on resume.
   const sessionValues = new Map<string, LayerValues>()
+  const titles = new Map<string, string>()
   const sessionSettingsOf = (session: SessionLike): LayerValues =>
     sessionValues.get(String(session.id)) ?? (session.header.parentSession === undefined ? {} : sessionValues.get(String(session.header.parentSession)) ?? {})
 
@@ -140,7 +144,26 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     return directories
   }
 
-  const ensure = async (agent: AgentLike, signal: AbortSignal): Promise<void> => {
+  /**
+   * Name variables for a new tree, known before its first step: the slug from the session title when
+   * one exists, else from the first user message, else a `session-<4>` placeholder; the issue from the
+   * same text. The branch is named once, at creation: renaming it later would run Host Git in a tree
+   * the session can write.
+   */
+  const nameVariables = (session: SessionLike, workspace: WorkspaceLike, messages: readonly MessageLike[]): Omit<NameVariables, 'session'> => {
+    const text = messages.flatMap(message => message.content ?? []).filter(block => block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
+    const title = titles.get(String(session.id))
+    const issue = issueFromText(title ?? '') ?? issueFromText(text)
+    const workspaceSlug = slugFromText(workspace.title ?? '')
+    return {
+      slug: slugFromText(title ?? '') ?? slugFromText(text) ?? `session-${String(session.id).replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase() || 'new'}`,
+      date: new Date().toISOString().slice(0, 10).replaceAll('-', ''),
+      ...issue === undefined ? {} : { issue },
+      ...workspaceSlug === undefined ? {} : { workspace: workspaceSlug },
+    }
+  }
+
+  const ensure = async (agent: AgentLike, signal: AbortSignal, messages: readonly MessageLike[]): Promise<void> => {
     const session = agent.session
     const confined = confinements.get(session)
     if (confined !== undefined) {
@@ -167,7 +190,7 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     guardAvailable(session, settings.guard.require)
     const record: TreeRecord = await pool.create({
       source, workspaceId: workspace.id, sessionId: String(session.id), settings, signal,
-      vars: { slug: `session-${String(session.id).replace(/[^a-z0-9]/gi, '').slice(-4).toLowerCase() || 'new'}`, date: new Date().toISOString().slice(0, 10).replaceAll('-', '') },
+      vars: nameVariables(session, workspace, messages),
     })
     owned.set(record.sessionId, record)
     if (record.staleReason !== null) ctx.logger?.warn?.(`workain-forge: session ${String(session.id)} tree is based on a stale origin/${record.defaultBranch}: ${record.staleReason}`)
@@ -176,15 +199,19 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     await ctx.workingDirectory.set(agent, target, signal)
   }
 
-  ctx.on('agent/pre-step', async (payload: { agent: AgentLike; signal: AbortSignal }, next: () => Promise<unknown>) => {
+  ctx.on('session/event', (session: { id: unknown }, event: { type?: string; data?: { title?: unknown } }) => {
+    if (event.type === 'session/title' && typeof event.data?.title === 'string') titles.set(String(session.id), event.data.title)
+  })
+  ctx.on('agent/pre-step', async (payload: { agent: AgentLike; signal: AbortSignal; messages?: readonly MessageLike[] }, next: () => Promise<unknown>) => {
     const session = payload.agent.session
     const previous = pending.get(session) ?? Promise.resolve()
-    const run = previous.then(() => ensure(payload.agent, payload.signal))
+    const run = previous.then(() => ensure(payload.agent, payload.signal, payload.messages ?? []))
     pending.set(session, run.catch(() => undefined))
     await run
     return next()
   })
   ctx.on('agent/disposed', ({ agent }: { agent: AgentLike }) => {
+    titles.delete(String(agent.session.id))
     confinements.get(agent.session)?.dispose()
     confinements.delete(agent.session)
   })

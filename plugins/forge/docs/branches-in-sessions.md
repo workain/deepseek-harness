@@ -303,7 +303,15 @@ default `"{issue?issue-{issue}-}{slug}"` gives `issue-2250-login-timeout` or `ds
 Rules **[D]**: the result is normalised (lower-case, `[a-z0-9._/-]`, no `..`, no leading `-` or `/`, ≤ 100 chars), then
 validated with `git check-ref-format`; on a collision a `-2`, `-3` … suffix is added. The tree directory name is the
 branch name with `/` replaced by `--` plus `-<session 8hex>`, so the directory never changes when the branch is
-renamed after the first message. A template the org sets cannot produce the default branch name (refused at save).
+renamed by the session. A template the org sets cannot produce the default branch name (refused at save).
+
+**Built (W1.2):** the tree is created before the session's first step, when the first user message is already known,
+so the branch is named once, at creation: `{slug}` comes from the session title when one exists, else from the first
+user message (URLs and code-host references dropped, Cyrillic transliterated, first six words, ≤ 48 chars), else the
+`session-<4>` placeholder; `{issue}` is the first issue the same text names (`#123`, `owner/repo#123`, `…/issues/123`,
+`…/pull/123`, `issue 123`, `задача 123`); `{workspace}` is the workspace title's slug. The Host does **not** rename
+the branch later: that would run Host Git in a tree the session can write (ROAST R1 rule). A session may rename its
+own branch with `git branch -m`; the tree directory keeps its name.
 
 ### 3.5 Defaults per workspace kind
 
@@ -710,7 +718,7 @@ Sizes: S ≤ 1 day, M ≤ 3 days, L > 3 days.
 |---|---|---|---|
 | **W1.0** (this PR) | own per-session tree in `@workain/dsh-forge`: settings read org → workspace (level, tree kind, template, base, pool); plugin-owned mirror with fresh bounded fetch; tree = `clone --shared` of a Host-only mirror outside the canonical (no hardlinks; `worktree` refused); first step held until ready; write guard (`confineWorkspaceRoot` patch); children's trees flat (survive a parent's archive; W1.0 removes nothing); re-point plan script (dry-run); tests with mutations | M–L | enable the plugin's tree mode on a workspace: a new dsh session in `harness-control` works in its own tree from fresh `main`, the canonical is untouched |
 | W1.1 | settings: organization → workspace → session (session tightens only; a subagent inherits its parent's), `locked` keys, per-key sources, auto-L0 for non-git workspaces, effective values per workspace in the plugin card (read-only), plugin typecheck | S–M | see per workspace which level applies and why |
-| W1.2 | settings UI (org card, workspace block, effective values), session tightening, L1, L2-ask tick, L3 create-or-pick dialog, enforcement for API/agent sessions, branch rename after the first message, `git_policy` handed to the gateway | M + M | choose levels per workspace in the UI; L3 enforceable |
+| W1.2 | **built:** branch named at creation from the title or the first user message (`{slug}`, `{issue}`, `{workspace}`), tree mandatory for agent- and API-started sessions at L2+ (both L2 modes, no dialog), confinement kept when the working directory moves. **Later:** L2-ask tick and L3 create-or-pick dialog in the new-session UI, editable settings UI, `git_policy` handed to the gateway (§3.6 deferred, DEC-009) | M + M | branches carry readable names; agent sessions cannot skip the tree |
 | W1.3 | smart archiving lifecycle, dsh **and** hc: triggers, capture, verify, push, restore on wake/resume, order rule, retention, cap; hc wake re-provision | M (dsh) + M (hc) | reclaim disk safely; sleeping trees stop accumulating; L3 can become the default (C6) |
 | W1.4 | child modes in dsh `subagent` and hc `spawn_child_session`, parent chooses within policy; L4 preset | M | stacked children for code |
 | W1.5 | L3 "pick existing" | M | attach to an existing branch/tree |

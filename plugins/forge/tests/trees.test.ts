@@ -180,9 +180,10 @@ function harness(raw: unknown, options: { guard?: boolean; workspaces?: Array<{ 
     logger: { warn: () => undefined },
   }
   const wiring = applyTrees(ctx, raw)
-  const step = async (agent: { session: unknown }) => {
+  const step = async (agent: { session: unknown }, text?: string) => {
     let entered = false
-    await listeners.get('agent/pre-step')!({ agent, signal: new AbortController().signal }, async () => { entered = true; return { kind: 'enter', messages: [] } })
+    const messages = text === undefined ? [] : [{ role: 'user', content: [{ type: 'text', text }] }]
+    await listeners.get('agent/pre-step')!({ agent, messages, signal: new AbortController().signal }, async () => { entered = true; return { kind: 'enter', messages } })
     return entered
   }
   return { wiring, listeners, cwd, confinedTo, granted, released, tools, step }
@@ -342,4 +343,36 @@ test('wiring: session settings tighten (never loosen) and a subagent inherits it
   const views = await strict.wiring.workspaceSettings()
   assert.deepEqual(views.map(view => [view.id, view.title, view.kind, view.placement.placement, view.placement.level, view.sources.level]),
     [['ws1', 'Proj', 'git', 'tree', 'L3', 'organization'], ['notes', undefined, 'folder', 'in_place', 'L0', 'organization']])
+})
+
+test('naming: the branch comes from the first user message or an existing title, with the issue it names; a later title does not rename', async t => {
+  const r = await repos(t)
+  const workspaces = [{ id: 'ws1', title: 'Harness Control', path: r.canonical, sessionIds: ['s1', 's2', 's3'] }]
+  const h = harness({ level: 'L3', branch: { template: '{issue?issue-{issue}-}{slug}' } }, { workspaces })
+  const first = agent('s1', r.canonical)
+  await h.step(first, 'Почини таймаут логина, см. workain/harness-control#2250 пожалуйста')
+  assert.equal(sh(h.cwd.get(first.session)!, 'branch', '--show-current'), 'issue-2250-pochini-taimaut-logina-sm-pozhaluista')
+  h.listeners.get('session/event')!({ id: 's1' }, { type: 'session/title', data: { title: 'Something else' } })
+  await h.step(first, 'next message')
+  assert.equal(sh(h.cwd.get(first.session)!, 'branch', '--show-current'), 'issue-2250-pochini-taimaut-logina-sm-pozhaluista', 'no rename after creation')
+  const titled = agent('s2', r.canonical)
+  h.listeners.get('session/event')!({ id: 's2' }, { type: 'session/title', data: { title: 'Login timeout' } })
+  await h.step(titled, 'whatever the message says')
+  assert.equal(sh(h.cwd.get(titled.session)!, 'branch', '--show-current'), 'dsh/login-timeout', 'an existing title wins over the message')
+  const workspaceTemplate = harness({ level: 'L3', branch: { template: '{workspace}/{slug}', prefix: '' } }, { workspaces })
+  const third = agent('s3', r.canonical)
+  await workspaceTemplate.step(third)
+  assert.equal(sh(workspaceTemplate.cwd.get(third.session)!, 'branch', '--show-current'), 'harness-control/session-s3', 'placeholder slug without any text')
+})
+
+test('wiring: a tree is mandatory for agent- and API-started sessions (no one to ask), and moving the working directory back does not lift the confinement', async t => {
+  const r = await repos(t)
+  const h = harness({ level: 'L2', l2_mode: 'ask' }, { workspaces: [{ id: 'ws1', path: r.canonical, sessionIds: ['parent', 'child'] }] })
+  const child = { session: { id: 'child', header: { cwd: r.canonical, parentSession: 'parent', origin: 'subagent' } } }
+  await h.step(child, 'do the task')
+  const tree = h.cwd.get(child.session)!
+  assert.match(tree, /\/trees\/dsh--do-the-task-child$/)
+  h.cwd.set(child.session, r.canonical)
+  await h.step(child)
+  assert.deepEqual(h.confinedTo, [['child', tree]], 'confined once, to its tree, whatever its working directory says')
 })
