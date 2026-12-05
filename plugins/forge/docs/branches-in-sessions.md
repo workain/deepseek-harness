@@ -32,7 +32,7 @@
 4. The tree type is a setting, `tree.kind`. The default is a **per-session clone that shares object files by hardlink**
    with a plugin-owned pool mirror. The alternative is a linked `git worktree` of that mirror. Neither is ever linked
    to the shared checkout: a tree linked to the checkout must write the checkout's `.git` to commit, so it cannot be
-   protected (R5 U1). **C1 is still open (§0.4).**
+   protected (R5 U1). **C1 decided (§0.4).**
 5. The session's **write sandbox moves from the shared checkout to its tree** (a small `sandbox-policy` patch in the
    fork). Today it is pinned to the session's original directory, which for an imported workspace *is* the shared
    checkout (§4.5).
@@ -68,11 +68,11 @@
 
 | # | Question | Recommendation |
 |---|---|---|
-| C1 | Session tree = per-session clone with hardlinked objects (strong isolation, own stash/hooks/config) instead of a linked `git worktree` (shared `.git`, cannot be write-protected) | **Setting `tree.kind`, default clone** (§4.1) — open, see §0.4 |
+| C1 | Session tree = per-session clone with hardlinked objects (strong isolation, own stash/hooks/config) instead of a linked `git worktree` (shared `.git`, cannot be write-protected) | **Decided: setting `tree.kind`, default clone** (§4.1, §0.4) |
 | C2 | The fork patch that moves the write sandbox root to the tree (`sandbox-policy`), shipped with the next Host build | **Yes** (§4.5) |
 | C3 | Archive refs: pushed to the code host under `refs/dsh/archive/…` when allowed, tracked content only; ignored files (`.env`) stay local only | **Yes** (§5.4) |
 | C4 | Default reclaim triggers: session archived, disk pressure, per-workspace cap, and an *idle* policy (sleeping ≥ 7 days). Idle reclaim **archives**, it never deletes | **Yes** (§5.2) |
-| C5 | Archive retention: a setting; default last 3 archives of a live session, last 1 after deletion, optional age limit | **Setting** (§5.7) — open, see §0.4 |
+| C5 | Archive retention: a setting; default last 3 archives of a live session, last 1 after deletion, optional age limit | **Decided: setting** (§5.7, §0.4) |
 | C6 | Default level for shared code repositories: L3 once W1.2 and W1.3 are in; L2-auto until then | **Yes** (§3.5) |
 | C7 | Re-pointing imported repo workspaces: keep the workspace on the canonical path (protected by the guard) rather than moving it to an anchor clone | **Keep path + guard** (§7.4) |
 | C8 | Verb limits (no tag push, no branch delete, no push to the default branch, no force push) on by default for every agent session | **Yes** (§3.6) |
@@ -81,11 +81,11 @@
 
 | # | Answer | Effect on this design |
 |---|---|---|
-| C1 | **Open.** The operator asked why not `git worktree`, the industry standard. Interim decision: the tree type is a **setting** `tree.kind: clone \| worktree`, default `clone` on a shared server | §4.1; W1.0 builds both behind one abstraction |
+| C1 | **Decided:** the tree type is a **setting** `tree.kind: clone \| worktree`, default `clone` on a shared server (the operator first asked why not `git worktree`, the industry standard; §4.1 answers it) | §4.1; W1.0 builds both behind one abstraction |
 | C2 | Yes | §4.5 |
 | C3 | Whose archives are pushed, and where, is a **setting** (the user or workspace decides for user projects) | §5.4, `archive.push` / `archive.push_remote` at every layer |
 | C4 | Yes; backlog: admin **disk monitoring** (by org / workspace / user / session: trees, archives) and **disk quotas** per org / workspace / user | §5.2; phases W1.7, W1.8 in §8 |
-| C5 | **Open.** Proposed: retention as a setting, default last **3** archives for a live session, last **1** after deletion, plus an optional age limit for archives | §5.7 |
+| C5 | **Decided:** retention is a setting, default last **3** archives for a live session, last **1** after deletion, plus an optional age limit for archives | §5.7 |
 | C6 | All values are organization / workspace settings; the proposed values are only defaults | §3.5 |
 | C7, C8 | Yes | §7.4, §3.6 |
 | Q2 | Yes: hc keeps linked worktrees + archive + order rule; revisit after W1.3 | §5.9 |
@@ -275,7 +275,7 @@ branchesInSessions:
     push_remote: origin         # which remote receives refs/dsh/archive/* (e.g. a private backup remote)
     verify: true
     restore_on_wake: auto       # auto | ask | never
-    retention: { live_session: 3, deleted_session: 1, max_age_days: null }   # C5 proposal, open
+    retention: { live_session: 3, deleted_session: 1, max_age_days: null }   # C5, decided
   side_effects:                 # outbox classes (W3)
     email.send: approve
     calendar.write: approve
@@ -526,12 +526,12 @@ would have prevented today's lost commit (host repo deleted before its linked tr
 its nested child). Our dsh trees are self-contained (no dependants by construction); the rule still guards the
 mirror (which may have dependants after a future `--shared` optimisation) and is required for hc's linked worktrees.
 
-### 5.7 Retention (C5, open)
+### 5.7 Retention (C5, decided)
 
 Archives are small next to trees (shared objects, one commit). A session gets several archives only when it is
 reclaimed, restored and reclaimed again; each one is the state at that reclaim. Retention is a setting
 (`retention.live_session: <count> | all`, `retention.deleted_session: <count> | all | none`,
-`retention.max_age_days: <days> | null`). Proposed defaults: the last **3** archives of a live session, the last **1**
+`retention.max_age_days: <days> | null`). Defaults: the last **3** archives of a live session, the last **1**
 after the session is deleted, no age limit. An age limit applies to archives only; trees are never deleted by age
 (decision 6), and the newest archive of a live session is never removed by age. A pushed archive follows
 the same rule on the remote; deletion of remote archive refs is a branch-delete-class verb and goes through the
@@ -714,7 +714,7 @@ Critical path to "L3 default in fleet repos": W1.0 → W1.2 ∥ W1.3 → switch 
 
 ## 9. Open questions
 
-1. C1 (tree type default) and C5 (retention defaults) — §0.4.
+1. None of C1–C8 is open any more (§0.4).
 2. hc trees: stay linked worktrees (with archive + order rule) or move to the same clone model? Recommendation: stay,
    revisit after W1.3.
 3. Idle threshold: 7 days is a proposal with no measurement behind it; the wake frequency of sleepers was not
@@ -731,5 +731,5 @@ Critical path to "L3 default in fleet repos": W1.0 → W1.2 ∥ W1.3 → switch 
   sandbox, and no tree is ever removed without a verified, restorable archive of everything in it.
 - **Main risk:** the guard is only as strong as the Host's sandbox; under full access or with the sandbox off nothing
   is guarded, and verb limits are advisory until hc#2264's broker/proxy enforce them.
-- **Main open question:** C1 (clone instead of linked worktree) — it is what makes U1 closable, and it differs from
-  what hc does today.
+- **Main decision after review:** C1 — the tree type is a setting, default clone. The clone is what makes U1 closable,
+  and it differs from what hc does today.
