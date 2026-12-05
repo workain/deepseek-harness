@@ -29,10 +29,10 @@
 2. **One settings model**, organization → workspace → session, where a lower layer may only **tighten** (§3).
 3. A writing session in a shared git repository gets **its own tree outside the shared checkout**, branched from a
    **freshly fetched `origin/<default>`**, named by a **template** (§4).
-4. The tree type is a setting, `tree.kind`. The default is a **per-session clone that shares object files by hardlink**
-   with a plugin-owned pool mirror. The alternative is a linked `git worktree` of that mirror. Neither is ever linked
-   to the shared checkout: a tree linked to the checkout must write the checkout's `.git` to commit, so it cannot be
-   protected (R5 U1). **C1 decided (§0.4).**
+4. The tree type is a setting, `tree.kind`. The default and, for now, only value is a **per-session clone that reads
+   the objects of a Host-only pool mirror through alternates** and writes only its own. No object file is hardlinked.
+   A linked `git worktree` (of the checkout or of the mirror) is reserved and refused at load until the Host can
+   create it without running Git against session-written config (§4.1). **C1 decided (§0.4).**
 5. The session's **write sandbox moves from the shared checkout to its tree** (a small `sandbox-policy` patch in the
    fork). Today it is pinned to the session's original directory, which for an imported workspace *is* the shared
    checkout (§4.5).
@@ -68,7 +68,7 @@
 
 | # | Question | Recommendation |
 |---|---|---|
-| C1 | Session tree = per-session clone with hardlinked objects (strong isolation, own stash/hooks/config) instead of a linked `git worktree` (shared `.git`, cannot be write-protected) | **Decided: setting `tree.kind`, default clone** (§4.1, §0.4) |
+| C1 | Session tree = per-session clone reading a Host-only mirror through alternates (strong isolation, own stash/hooks/config) instead of a linked `git worktree` (shared `.git`, cannot be write-protected) | **Decided: setting `tree.kind`, default clone; `worktree` reserved** (§4.1, §0.4) |
 | C2 | The fork patch that moves the write sandbox root to the tree (`sandbox-policy`), shipped with the next Host build | **Yes** (§4.5) |
 | C3 | Archive refs: pushed to the code host under `refs/dsh/archive/…` when allowed, tracked content only; ignored files (`.env`) stay local only | **Yes** (§5.4) |
 | C4 | Default reclaim triggers: session archived, disk pressure, per-workspace cap, and an *idle* policy (sleeping ≥ 7 days). Idle reclaim **archives**, it never deletes | **Yes** (§5.2) |
@@ -81,7 +81,7 @@
 
 | # | Answer | Effect on this design |
 |---|---|---|
-| C1 | **Decided:** the tree type is a **setting** `tree.kind: clone \| worktree`, default `clone` on a shared server (the operator first asked why not `git worktree`, the industry standard; §4.1 answers it) | §4.1; W1.0 builds both behind one abstraction |
+| C1 | **Decided:** the tree type is a **setting** `tree.kind: clone \| worktree`, default `clone` on a shared server (the operator first asked why not `git worktree`, the industry standard; §4.1 answers it) | §4.1; W1.0 builds `clone` behind the abstraction; `worktree` is refused at load until it is safe (ROAST R1 B3) |
 | C2 | Yes | §4.5 |
 | C3 | Whose archives are pushed, and where, is a **setting** (the user or workspace decides for user projects) | §5.4, `archive.push` / `archive.push_remote` at every layer |
 | C4 | Yes; backlog: admin **disk monitoring** (by org / workspace / user / session: trees, archives) and **disk quotas** per org / workspace / user | §5.2; phases W1.7, W1.8 in §8 |
@@ -349,18 +349,27 @@ v1 inference: `.git` present → git; else folder. Binary = file extension list 
 
 ## 4. Session trees
 
-### 4.1 Tree type: clone with shared objects, or a linked worktree of the pool mirror (C1, setting `tree.kind`)
+### 4.1 Tree type: clone reading a Host-only mirror (C1, setting `tree.kind`)
 
 `git worktree` is the standard on a developer's own machine, where one person owns the repository and every tree.
 Here the repository is shared by many sessions on one server, which changes three things: a linked tree must write
 the common `.git` to commit; deleting the host repository loses the linked trees' state (today's incident); and
-stash, hooks and config are shared. Both types are therefore offered, behind one abstraction, as the setting
-`tree.kind`:
+stash, hooks and config are shared. The tree type is therefore the setting `tree.kind`:
 
-- `clone` (default on a shared server): a self-contained clone whose objects are hardlinked from the pool mirror.
-- `worktree`: a linked worktree **of the plugin's pool mirror**, never of the source checkout. The session receives
-  the mirror as its one extra writable directory, so the canonical checkout stays protected; sibling sessions of the
-  same workspace share the mirror's refs, config and stash.
+- `clone` (default, and the only accepted value in W1.0): a clone made with `git clone --shared` from the pool
+  mirror. It reads the mirror's objects through `objects/info/alternates` and stores only the objects the session
+  creates. The session's write root is the tree; the mirror, the registry and the source checkout are outside it.
+- `worktree` (reserved, refused at load): a linked worktree of the mirror. A linked worktree writes its common
+  repository, so the session would need the mirror writable; the Host's next `git fetch` there would then read
+  session-written config (`remote.origin.uploadpack`, `core.sshCommand`, `credential.helper` run commands on the
+  Host) and the next session's "fresh" base could come from a session-written ref. It returns only with a design in
+  which the Host never runs Git against a repository a session can write.
+
+No object file anywhere in the pool is hardlinked. A hardlink shares the inode, and the session owns the inode's
+mode, so a session writing a pack file in its own `.git` would write the same file in the mirror and the canonical
+checkout (ROAST R1 B1). The mirror is built from the canonical with `--no-hardlinks` (one copy of the history per
+workspace), and Host Git in the mirror runs with `gc.auto=0` and `maintenance.auto=false`, so no automatic gc drops
+an object a tree still reads.
 
 
 A linked `git worktree` keeps its objects, refs, config and hooks in the **common** `.git` of the checkout it was
@@ -368,18 +377,22 @@ created from; committing in the tree writes there. So a linked tree of the canon
 from its session (R5 U1: `git -C <source> commit`, `update-ref main`, config and hook writes all succeeded). A
 linked tree of *any* shared repository has the same property against its siblings.
 
-| | Linked worktree of the canonical (upstream, hc today) | `worktree`: linked worktree of the pool mirror | **`clone`: per-session clone, hardlinked objects (default)** |
+| | Linked worktree of the canonical (upstream, hc today) | `worktree` of the pool mirror (reserved) | **`clone --shared` of the Host-only mirror (default)** |
 |---|---|---|---|
 | Session can write the canonical's `.git` | yes | no | **no** |
+| Session can write config or refs the Host's Git reads | yes | yes (mirror) | **no** |
 | Session can write sibling sessions' refs/config/hooks | yes | yes | **no** |
 | Shared stash ([REV] §4.5 K4) | yes | yes | **no, own stash** |
-| Disk for history | shared | shared | **shared by hardlink** (same filesystem); a copy otherwise |
-| Depends on another repository staying alive | yes (host) | yes (pool repo) | **no** (self-contained) |
+| Disk for history | shared | shared | **one mirror copy per workspace; trees hold only their new objects** |
+| Depends on another repository staying alive | yes (host) | yes (mirror) | **yes (mirror, read-only to the session)** |
 | One branch checked out once across trees | enforced by git | enforced by git | enforced by the plugin's registry |
 
-Hardlinked object files are immutable, so nothing written in one clone shows up in another; after a `git gc` in the
-mirror the clones keep their old packs (disk is then no longer shared for those packs; the reclaim lever is
-archiving the tree).
+Trees depend on the mirror, so the mirror is never gc'd, pruned or removed while a tree that reads it exists; the
+order rule (§5.6) covers it. Trees are found only at the Host's own pool paths: a working directory is matched
+against the `trees/` directory of each workspace's pool (computed from the workspace registry and settings), the
+first path segment below it names the tree, and the registry beside `trees/` must list it. A registry or `ws-*`
+directory created inside a tree is never read (ROAST R1 B2). The source of a tree is the workspace's own checkout,
+probed at the workspace path, never at a directory the session chose.
 
 ### 4.2 Pool layout (outside the checkout, flat)
 
@@ -400,7 +413,7 @@ archiving the tree).
 
 ### 4.3 Base: fresh `origin/<default>`, bounded
 
-1. Ensure `mirror.git` (first time: `git clone --bare --local` from the canonical — hardlinks, no network; then set
+1. Ensure `mirror.git` (first time: `git clone --bare --local --no-hardlinks` from the canonical — no network; then set
    `origin` to the canonical's remote URL with credentials stripped).
 2. `git fetch origin +refs/heads/<default>:refs/remotes/origin/<default>` in the mirror, killed after
    `fetch_timeout_ms`; skipped when the last successful fetch is younger than `fetch_fresh_ms`.
@@ -523,8 +536,8 @@ from memory: `git worktree list --porcelain` (linked trees), `objects/info/alter
 (`--shared`/`--reference` clones), and the registry's parent links. Procedure: archive and reclaim every dependant
 first, then re-check, then the host. If a dependant cannot be archived, the host is **not** reclaimed. This is what
 would have prevented today's lost commit (host repo deleted before its linked tree) and R5 U3 (a parent removed with
-its nested child). Our dsh trees are self-contained (no dependants by construction); the rule still guards the
-mirror (which may have dependants after a future `--shared` optimisation) and is required for hc's linked worktrees.
+its nested child). Every dsh tree reads the mirror through alternates, so the mirror is a host with dependants: it
+is reclaimed only after all its trees. The rule is also required for hc's linked worktrees.
 
 ### 5.7 Retention (C5, decided)
 
@@ -695,7 +708,7 @@ Sizes: S ≤ 1 day, M ≤ 3 days, L > 3 days.
 
 | Phase | Delivers | Size | Operator can then |
 |---|---|---|---|
-| **W1.0** (this PR) | own per-session tree in `@workain/dsh-forge`: settings read org → workspace (level, tree kind, template, base, pool); plugin-owned mirror with fresh bounded fetch; tree = hardlinked clone outside the canonical; first step held until ready; write guard (`confineWorkspaceRoot` patch); children's trees flat (survive a parent's archive; W1.0 removes nothing); re-point plan script (dry-run); tests with mutations | M–L | enable the plugin's tree mode on a workspace: a new dsh session in `harness-control` works in its own tree from fresh `main`, the canonical is untouched |
+| **W1.0** (this PR) | own per-session tree in `@workain/dsh-forge`: settings read org → workspace (level, tree kind, template, base, pool); plugin-owned mirror with fresh bounded fetch; tree = `clone --shared` of a Host-only mirror outside the canonical (no hardlinks; `worktree` refused); first step held until ready; write guard (`confineWorkspaceRoot` patch); children's trees flat (survive a parent's archive; W1.0 removes nothing); re-point plan script (dry-run); tests with mutations | M–L | enable the plugin's tree mode on a workspace: a new dsh session in `harness-control` works in its own tree from fresh `main`, the canonical is untouched |
 | W1.1 | auto-L0 for non-git workspaces | S | no git question where there is nothing to offer |
 | W1.2 | settings UI (org card, workspace block, effective values), session tightening, L1, L2-ask tick, L3 create-or-pick dialog, enforcement for API/agent sessions, branch rename after the first message, `git_policy` handed to the gateway | M + M | choose levels per workspace in the UI; L3 enforceable |
 | W1.3 | smart archiving lifecycle, dsh **and** hc: triggers, capture, verify, push, restore on wake/resume, order rule, retention, cap; hc wake re-provision | M (dsh) + M (hc) | reclaim disk safely; sleeping trees stop accumulating; L3 can become the default (C6) |

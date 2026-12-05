@@ -1,12 +1,14 @@
 /**
- * Session-tree pool outside the source checkout. Per workspace it keeps a bare mirror owned by this
- * plugin and one self-contained clone per session whose objects are hardlinked from the mirror, so a
- * session never needs write access to the source checkout or to another session's repository.
+ * Session-tree pool outside the source checkout. Per workspace it keeps a bare mirror that only the
+ * Host writes, and one clone per session that reads the mirror's objects through alternates and writes
+ * only its own. No object file is hardlinked: a hardlink shares the inode, so a session writing its own
+ * `.git` would write the mirror and the source checkout too. The Host never runs Git in a directory a
+ * session can write after the tree exists, and finds trees only at its own registry paths.
  */
 
 import { randomBytes } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { git, GitError, sanitizeRemoteUrl } from './git.ts'
 import { branchName, sessionLabel, treeDirectoryName, type NameVariables } from './naming.ts'
 import type { TreeKind, TreeSettings } from './settings.ts'
@@ -17,8 +19,6 @@ export interface TreeRecord {
   sessionId: string
   workspaceId: string
   path: string
-  /** Directories outside the tree the session must also write to commit: the mirror for a linked worktree, none for a clone. */
-  writableGitDirs: string[]
   branch: string
   defaultBranch: string
   baseCommit: string
@@ -55,8 +55,11 @@ const REGISTRY = 'registry.json'
 
 function inside(child: string, parent: string): boolean {
   const rel = relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep) && rel !== '..')
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
+
+/** Settings for every Host Git command in the mirror: no automatic gc, which could drop objects that session trees read through alternates. */
+const MIRROR_CONFIG = { 'gc.auto': '0', 'maintenance.auto': 'false' }
 
 async function exists(path: string): Promise<boolean> {
   return (await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })) !== undefined
@@ -134,18 +137,35 @@ export class TreePool {
   }
 
   /**
-   * Find the registered tree that contains a directory. The registry lives outside every tree, so a
-   * session cannot register a directory of its choosing.
+   * The Host's own pool directory of a workspace. Session trees live below it in `trees/`, while the
+   * registry and the mirror sit beside `trees/`, outside every session's write root.
+   * @param source - canonical source checkout root.
+   * @param settings - effective settings (pool location).
+   * @param workspaceId - workspace id.
+   * @returns the workspace pool directory.
+   */
+  async workspaceDirectory(source: string, settings: TreeSettings, workspaceId: string): Promise<string> {
+    return join(await this.poolRoot(source, settings), workspaceDirectoryName(workspaceId))
+  }
+
+  /**
+   * Find the registered tree that contains a directory. Only the given Host-computed workspace pool
+   * directories are consulted, and only the first path segment below their `trees/`: a registry or
+   * `ws-*` directory a session builds inside its own tree is never read.
    * @param directory - a session's working directory.
+   * @param workspaceDirs - workspace pool directories from {@link workspaceDirectory}.
    * @returns the tree record, or undefined when the directory is in no registered tree.
    */
-  async treeContaining(directory: string): Promise<TreeRecord | undefined> {
+  async treeContaining(directory: string, workspaceDirs: Iterable<string>): Promise<TreeRecord | undefined> {
     const path = await canonicalPath(directory)
-    const match = /^(.*\/ws-[A-Za-z0-9_-]+)\/trees\/([^/]+)(?:\/|$)/.exec(path)
-    if (match === null) return undefined
-    const registry = await this.readRegistry(match[1]!)
-    const treePath = `${match[1]}/trees/${match[2]}`
-    return Object.values(registry.trees).find(record => record.path === treePath)
+    for (const workspaceDir of workspaceDirs) {
+      const trees = join(workspaceDir, 'trees')
+      if (!inside(path, trees) || path === trees) continue
+      const treePath = join(trees, relative(trees, path).split(sep)[0]!)
+      const record = Object.values((await this.readRegistry(workspaceDir)).trees).find(candidate => candidate.path === treePath)
+      if (record !== undefined) return record
+    }
+    return undefined
   }
 
   /**
@@ -157,7 +177,7 @@ export class TreePool {
    * @returns the record, or undefined.
    */
   async treeOf(source: string, settings: TreeSettings, workspaceId: string, sessionId: string): Promise<TreeRecord | undefined> {
-    const workspaceDir = join(await this.poolRoot(source, settings), workspaceDirectoryName(workspaceId))
+    const workspaceDir = await this.workspaceDirectory(source, settings, workspaceId)
     return (await this.readRegistry(workspaceDir)).trees[sessionId]
   }
 
@@ -180,27 +200,28 @@ export class TreePool {
   }
 
   /**
-   * Create the session's tree: ensure the mirror, fetch the default branch (bounded), clone with
-   * hardlinked objects, and check out a new branch at the fetched base. Never uses the source's local HEAD.
+   * Create the session's tree: ensure the mirror, fetch the default branch (bounded), clone with the
+   * mirror as alternate object store, and check out a new branch at the fetched base. Never uses the
+   * source's local HEAD.
    * @param request - source checkout, workspace, session, settings and name variables.
    * @returns the new record, or the existing one when the session already has a tree.
    * @throws on a refused pool root, a missing remote, a failed fetch under `on_fetch_failure: fail`, or a Git failure.
    */
   async create(request: CreateTreeRequest): Promise<TreeRecord> {
     const { source, settings, signal } = request
-    const workspaceDir = join(await this.poolRoot(source, settings), workspaceDirectoryName(request.workspaceId))
+    const workspaceDir = await this.workspaceDirectory(source, settings, request.workspaceId)
     return this.exclusive(workspaceDir, async () => {
       await mkdir(join(workspaceDir, 'trees'), { recursive: true })
       const registry = await this.readRegistry(workspaceDir)
       const existing = registry.trees[request.sessionId]
       if (existing !== undefined) return existing
       const run = (cwd: string, args: string[], allow?: number[], config?: Record<string, string>) =>
-        git(args, { cwd, timeoutMs: GIT_TIMEOUT_MS, allow, config, signal })
+        git(args, { cwd, timeoutMs: GIT_TIMEOUT_MS, allow, config: cwd === mirror ? { ...MIRROR_CONFIG, ...config } : config, signal })
+      const mirror = join(workspaceDir, 'mirror.git')
       // The configured URL, not `remote get-url`: an insteadOf rewrite in the Host's config may carry a credential.
       const originUrl = (await run(source, ['config', '--get', 'remote.origin.url'], [0, 1])).stdout.trim()
       if (originUrl === '') throw new Error(`workain-forge: ${source} has no "origin" remote; a session tree needs a remote default branch as its base.`)
       const remoteUrl = sanitizeRemoteUrl(originUrl)
-      const mirror = join(workspaceDir, 'mirror.git')
       if (!await exists(mirror)) await this.createMirror(source, mirror, remoteUrl, run)
       else await run(mirror, ['remote', 'set-url', 'origin', remoteUrl])
       const defaultBranch = settings.base.defaultBranch ?? await this.defaultBranch(source, mirror, run)
@@ -210,7 +231,7 @@ export class TreePool {
       if (fetchedAt === null || this.now().getTime() - fetchedAt >= settings.base.fetchFreshMs) {
         try {
           await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', `+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`],
-            { cwd: mirror, timeoutMs: settings.base.fetchTimeoutMs, signal })
+            { cwd: mirror, timeoutMs: settings.base.fetchTimeoutMs, config: MIRROR_CONFIG, signal })
           registry.mirror.fetchedAt = this.now().toISOString()
         } catch (error) {
           signal?.throwIfAborted()
@@ -228,19 +249,15 @@ export class TreePool {
       await run(mirror, ['check-ref-format', `refs/heads/${branch}`])
       const path = join(workspaceDir, 'trees', treeDirectoryName(branch, request.sessionId))
       if (await exists(path)) throw new Error(`workain-forge: tree path already exists: ${path}`)
-      const kind = settings.tree.kind
-      if (kind === 'clone') {
-        await run(workspaceDir, ['clone', '--quiet', '--local', '--no-checkout', '--origin', 'pool', '--', mirror, path])
-        await run(path, ['remote', 'add', 'origin', remoteUrl])
-        await run(path, ['update-ref', `refs/remotes/origin/${defaultBranch}`, baseCommit])
-        await run(path, ['checkout', '--quiet', '--no-track', '-b', branch, baseCommit], undefined, await this.filterOverrides(path, run))
-      } else {
-        // Linked to the plugin's mirror, never to the source checkout: the session writes the mirror to commit, not the checkout's .git.
-        await run(mirror, ['worktree', 'add', '--quiet', '--no-checkout', '-b', branch, '--', path, baseCommit])
-        await run(path, ['reset', '--quiet', '--hard', '--no-recurse-submodules', baseCommit], undefined, await this.filterOverrides(path, run))
-      }
+      // --shared: objects are read from the mirror through alternates and never copied or hardlinked, so the
+      // tree's .git holds only files the session itself creates. The session cannot write the mirror.
+      await run(workspaceDir, ['clone', '--quiet', '--shared', '--no-checkout', '--origin', 'pool', '--', mirror, path])
+      await run(path, ['remote', 'remove', 'pool'])
+      await run(path, ['remote', 'add', 'origin', remoteUrl])
+      await run(path, ['update-ref', `refs/remotes/origin/${defaultBranch}`, baseCommit])
+      await run(path, ['checkout', '--quiet', '--no-track', '-b', branch, baseCommit], undefined, await this.filterOverrides(path, run))
       const record: TreeRecord = {
-        kind, writableGitDirs: kind === 'worktree' ? [mirror] : [],
+        kind: settings.tree.kind,
         sessionId: request.sessionId, workspaceId: request.workspaceId, path, branch, defaultBranch, baseCommit,
         baseFetchedAt: registry.mirror.fetchedAt, staleReason, source, parentSessionId: request.parentSessionId ?? null,
         createdAt: this.now().toISOString(), archivedAt: null,
@@ -251,15 +268,16 @@ export class TreePool {
     })
   }
 
-  /** Bare mirror with hardlinked objects, only `origin/*` refs, and the credential-free remote URL. */
-  private async createMirror(source: string, mirror: string, remoteUrl: string, run: (cwd: string, args: string[], allow?: number[]) => Promise<{ stdout: string }>): Promise<void> {
+  /** Bare mirror with copied (not hardlinked) objects, only `origin/*` refs, and the credential-free remote URL. */
+  private async createMirror(source: string, mirror: string, remoteUrl: string, run: (cwd: string, args: string[], allow?: number[], config?: Record<string, string>) => Promise<{ stdout: string }>): Promise<void> {
     const temporary = `${mirror}.tmp-${randomBytes(6).toString('hex')}`
     try {
-      await run(dirname(mirror), ['clone', '--quiet', '--bare', '--local', '--no-tags', '--', source, temporary])
+      await run(dirname(mirror), ['clone', '--quiet', '--bare', '--local', '--no-hardlinks', '--no-tags', '--', source, temporary], undefined, MIRROR_CONFIG)
       const heads = (await run(temporary, ['for-each-ref', '--format=%(refname)', 'refs/heads/'])).stdout.split('\n').filter(Boolean)
       for (const ref of heads) await run(temporary, ['update-ref', '-d', ref])
       await run(temporary, ['remote', 'set-url', 'origin', remoteUrl])
       await run(temporary, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'])
+      for (const [key, value] of Object.entries(MIRROR_CONFIG)) await run(temporary, ['config', key, value])
       await run(temporary, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', source, '+refs/remotes/origin/*:refs/remotes/origin/*'])
       await rename(temporary, mirror)
     } catch (error) {

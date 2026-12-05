@@ -6,6 +6,7 @@
  * confined to that tree. Nothing is removed here; reclaiming is the smart-archiving lifecycle (W1.3).
  */
 
+import { realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { git } from './git.ts'
 import { TreePool, type TreeRecord } from './pool.ts'
@@ -26,10 +27,9 @@ export interface TreeContext {
   logger?: { warn?(message: string): void; info?(message: string): void }
 }
 
-interface Confinement { path: string; dispose: () => unknown }
+interface Confinement { path: string; record: TreeRecord; dispose: () => unknown }
 interface SandboxPolicyLike {
   confineWorkspaceRoot?(session: SessionLike, directory: string): () => unknown
-  registerWritableRoot?(session: SessionLike, directory: string): () => unknown
 }
 
 /** The tree wiring's handles, returned for tests and disposal. */
@@ -77,14 +77,44 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     const current = confinements.get(session)
     if (current?.path === record.path) return
     if (!guardAvailable(session, required)) return
-    const policy = sandboxPolicy!
-    const disposers = [policy.confineWorkspaceRoot!(session, record.path)]
-    for (const directory of record.writableGitDirs) {
-      if (policy.registerWritableRoot === undefined) throw new Error('workain-forge: this Host cannot grant a linked worktree its Git directory; use tree.kind clone.')
-      disposers.push(policy.registerWritableRoot(session, directory))
-    }
+    // The tree is the only write root: no directory outside it (mirror, registry, source) is ever granted.
+    const dispose = sandboxPolicy!.confineWorkspaceRoot!(session, record.path)
     current?.dispose()
-    confinements.set(session, { path: record.path, dispose: () => { for (const dispose of disposers) dispose() } })
+    confinements.set(session, { path: record.path, record, dispose })
+  }
+
+  /**
+   * The Git checkout root of a workspace, probed at the workspace's own path (never at a directory a
+   * session chose), or undefined when the workspace is not in a checkout. Cached per path for the Host's lifetime.
+   */
+  const sources = new Map<string, Promise<string | undefined>>()
+  const sourceOf = (workspace: WorkspaceLike): Promise<string | undefined> => {
+    const path = workspace.path
+    if (path === undefined) return Promise.resolve(undefined)
+    let found = sources.get(path)
+    if (found === undefined) {
+      found = (async () => {
+        const real = await realpath(path).catch(() => undefined)
+        if (real === undefined) return undefined
+        const top = await git(['rev-parse', '--show-toplevel'], { cwd: real, timeoutMs: GIT_PROBE_MS, allow: [0, 128] }).catch(() => undefined)
+        return top?.code === 0 ? top.stdout.trim() : undefined
+      })()
+      sources.set(path, found)
+      void found.then(value => { if (value === undefined) sources.delete(path) })
+    }
+    return found
+  }
+
+  /** Pool directories the Host computes from the workspace registry and settings; never derived from a session's path. */
+  const workspaceDirectories = async (): Promise<string[]> => {
+    const directories: string[] = []
+    for (const workspace of await ctx.workspaceRegistry.list()) {
+      const source = await sourceOf(workspace)
+      if (source === undefined) continue
+      const directory = await pool.workspaceDirectory(source, resolveSettings(config, workspace.id), workspace.id).catch(() => undefined /* refused pool root: that workspace never gets trees */)
+      if (directory !== undefined) directories.push(directory)
+    }
+    return directories
   }
 
   const ensure = async (agent: AgentLike, signal: AbortSignal): Promise<void> => {
@@ -95,7 +125,7 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
       return
     }
     const cwd = ctx.workingDirectory.get(session)
-    const shared = await pool.treeContaining(cwd)
+    const shared = await pool.treeContaining(cwd, await workspaceDirectories())
     if (shared !== undefined) {
       if (!await pool.present(shared.path)) throw new Error(`workain-forge: the tree ${shared.path} is missing.`)
       confine(session, shared, true)
@@ -105,9 +135,12 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     const settings = resolveSettings(config, workspace?.id)
     for (const message of settings.ignored) ctx.logger?.warn?.(`workain-forge: ${message}`)
     if (workspace === undefined || !needsTree(settings)) return
-    const top = await git(['rev-parse', '--show-toplevel'], { cwd, timeoutMs: GIT_PROBE_MS, allow: [0, 128], signal })
-    if (top.code !== 0) return
-    const source = top.stdout.trim()
+    // The source is the workspace's own checkout: a session working elsewhere (say, its own repository in a
+    // temporary directory) gets no tree from it, and Host Git never runs in that directory.
+    const source = await sourceOf(workspace)
+    if (source === undefined) return
+    const below = relative(source, await realpath(cwd).catch(() => cwd))
+    if (below === '..' || below.startsWith('../')) return
     guardAvailable(session, settings.guard.require)
     const record: TreeRecord = await pool.create({
       source, workspaceId: workspace.id, sessionId: String(session.id), settings, signal,
@@ -116,8 +149,7 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     owned.set(record.sessionId, record)
     if (record.staleReason !== null) ctx.logger?.warn?.(`workain-forge: session ${String(session.id)} tree is based on a stale origin/${record.defaultBranch}: ${record.staleReason}`)
     confine(session, record, settings.guard.require)
-    const below = relative(source, cwd)
-    const target = below !== '' && !below.startsWith('..') && await pool.present(join(record.path, below)) ? join(record.path, below) : record.path
+    const target = below !== '' && await pool.present(join(record.path, below)) ? join(record.path, below) : record.path
     await ctx.workingDirectory.set(agent, target, signal)
   }
 
@@ -146,8 +178,7 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     output: { schema: { type: 'string' }, render: (_args: unknown, result: string) => [{ type: 'text', text: result }] },
     execute: async (_args: unknown, exec: { agent?: AgentLike }) => {
       if (exec.agent === undefined) throw new Error('A calling session is required.')
-      const path = confinements.get(exec.agent.session)?.path
-      const record = path === undefined ? undefined : await pool.treeContaining(path)
+      const record = confinements.get(exec.agent.session)?.record
       if (record === undefined) return JSON.stringify({ tree: null, reason: 'This session works in its workspace directory, not in an own tree.' })
       const { source: _source, ...visible } = record
       return JSON.stringify({ tree: visible, shared: record.sessionId !== String(exec.agent.session.id) })

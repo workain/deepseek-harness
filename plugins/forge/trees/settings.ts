@@ -4,8 +4,13 @@ export const LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'] as const
 export type Level = typeof LEVELS[number]
 export type L2Mode = 'ask' | 'auto'
 export type FetchFailure = 'stale' | 'fail'
-/** `clone`: self-contained per-session clone with hardlinked objects; `worktree`: linked worktree of the pool's mirror (never of the source checkout). */
-export type TreeKind = 'worktree' | 'clone'
+/**
+ * `clone`: a per-session clone that reads the pool's Host-only mirror objects through alternates and
+ * writes only its own. `worktree` (a linked worktree) is reserved and refused at load: a linked
+ * worktree writes its common repository, so the Host would run Git against session-written config and
+ * refs (harness-control#2263 ROAST R1 B3).
+ */
+export type TreeKind = 'clone'
 
 /** Effective settings for one session. */
 export interface TreeSettings {
@@ -65,7 +70,7 @@ function optional<T>(raw: Raw, key: string, path: string, check: (value: unknown
 
 const isLevel = (value: unknown): value is Level => LEVELS.includes(value as Level)
 const isMode = (value: unknown): value is L2Mode => value === 'ask' || value === 'auto'
-const isKind = (value: unknown): value is TreeKind => value === 'worktree' || value === 'clone'
+const isKind = (value: unknown): value is TreeKind => value === 'clone'
 const isFailure = (value: unknown): value is FetchFailure => value === 'stale' || value === 'fail'
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\0\n]/.test(value)
@@ -92,11 +97,12 @@ function override(raw: Raw, path: string, baseKeys: readonly string[] = WORKSPAC
   const base = raw.base === undefined ? undefined : object(raw.base, `${path}.base`, baseKeys)
   const guard = raw.guard === undefined ? undefined : object(raw.guard, `${path}.guard`, ['require'])
   const tree = raw.tree === undefined ? undefined : object(raw.tree, `${path}.tree`, ['kind'])
+  if (tree?.kind === 'worktree') fail(`${path}.tree.kind`, 'cannot be "worktree" yet: a linked worktree writes the repository the Host fetches into, so session-written config and refs would reach Host Git. Use "clone".')
   return {
     level: optional(raw, 'level', path, isLevel, 'one of L0, L1, L2, L3, L4'),
     l2Mode: optional(raw, 'l2_mode', path, isMode, '"ask" or "auto"'),
     shared: optional(raw, 'shared', path, isBoolean, 'a boolean'),
-    ...tree === undefined ? {} : { tree: { kind: optional(tree, 'kind', `${path}.tree`, isKind, '"worktree" or "clone"') } },
+    ...tree === undefined ? {} : { tree: { kind: optional(tree, 'kind', `${path}.tree`, isKind, '"clone"') } },
     ...branch === undefined ? {} : { branch: {
       template: optional(branch, 'template', `${path}.branch`, isText, 'a non-empty template'),
       prefix: optional(branch, 'prefix', `${path}.branch`, isPrefix, 'a short prefix'),
@@ -165,7 +171,7 @@ export function resolveSettings(config: BranchesConfig, workspaceId: string | un
     level: tighten('level', org.level, ws?.level, LEVELS, ignored),
     l2Mode: tighten('l2_mode', org.l2Mode, ws?.l2Mode, ['ask', 'auto'], ignored),
     shared: tighten('shared', org.shared, ws?.shared, [false, true], ignored),
-    tree: { kind: tighten('tree.kind', org.tree.kind, ws?.tree?.kind, ['worktree', 'clone'], ignored) },
+    tree: { kind: tighten('tree.kind', org.tree.kind, ws?.tree?.kind, ['clone'], ignored) },
     branch: { template: ws?.branch?.template ?? org.branch.template, prefix: ws?.branch?.prefix ?? org.branch.prefix },
     base: {
       ...org.base,

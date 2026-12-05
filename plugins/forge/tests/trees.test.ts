@@ -2,9 +2,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { needsTree, parseConfig, resolveSettings } from '../trees/settings.ts'
 import { branchName, normaliseBranch, renderTemplate, treeDirectoryName } from '../trees/naming.ts'
 import { sanitizeRemoteUrl } from '../trees/git.ts'
@@ -87,7 +87,7 @@ test('naming: template sections, prefix without an issue, normalisation, refusal
   assert.equal(sanitizeRemoteUrl('git@github.com:acme/proj.git'), 'git@github.com:acme/proj.git')
 })
 
-test('pool: tree from freshly fetched origin/main, outside the checkout, hardlinked, credential-free; the checkout is untouched', async t => {
+test('pool: tree from freshly fetched origin/main, outside the checkout, objects through alternates, credential-free; the checkout is untouched', async t => {
   const r = await repos(t)
   const before = r.snapshot()
   const pool = new TreePool()
@@ -106,13 +106,33 @@ test('pool: tree from freshly fetched origin/main, outside the checkout, hardlin
   for (const file of [...await walk(record.path), ...await walk(join(r.projects, '.worktrees'))]) {
     assert.ok(!(await readFile(file)).includes(SECRET), `credential leaked into ${file}`)
   }
-  const packs = (await walk(join(record.path, '.git', 'objects'))).filter(file => !file.endsWith('/info/alternates'))
-  assert.ok((await Promise.all(packs.map(file => stat(file)))).some(info => info.nlink > 1), 'objects are shared by hardlink')
+  const mirror = join(r.projects, '.worktrees', 'dsh', 'ws-ws1', 'mirror.git')
+  assert.equal((await readFile(join(record.path, '.git', 'objects', 'info', 'alternates'), 'utf8')).trim(), join(mirror, 'objects'), 'objects are read from the mirror, not copied')
+  assert.equal(sh(mirror, 'config', '--get', 'gc.auto'), '0', 'the mirror never drops objects the trees read')
   assert.equal(r.snapshot(), before, 'branch, status, refs, stash and config of the shared checkout are unchanged')
   assert.deepEqual(await pool.create({ source: r.canonical, workspaceId: 'ws1', sessionId: 'sess-0001', settings, vars: { slug: 'again' } }), record)
   const second = await pool.create({ source: r.canonical, workspaceId: 'ws1', sessionId: 'sess-0002', settings, vars: { slug: 'first' } })
   assert.equal(second.branch, 'dsh/first-2')
-  assert.equal((await pool.treeContaining(join(second.path, 'sub'))).sessionId, 'sess-0002')
+  assert.equal((await pool.treeContaining(join(second.path, 'sub'), [dirname(dirname(second.path))]))?.sessionId, 'sess-0002')
+  assert.equal(await pool.treeContaining(join(second.path, 'sub'), []), undefined, 'only Host-computed pool directories are consulted')
+})
+
+test('pool: writing every file of a tree\'s own .git leaves the checkout and the mirror intact (no shared inodes)', async t => {
+  const r = await repos(t)
+  sh(r.canonical, 'gc', '--quiet')
+  const record = await new TreePool().create({ source: r.canonical, workspaceId: 'ws1', sessionId: 'sess-0001', settings: resolveSettings(L3, 'ws1'), vars: { slug: 'x' } })
+  const mirror = join(r.projects, '.worktrees', 'dsh', 'ws-ws1', 'mirror.git')
+  const inodes = async (directory: string) => new Set(await Promise.all((await walk(directory)).map(async file => (await stat(file)).ino)))
+  const protectedInodes = new Set([...await inodes(join(r.canonical, '.git')), ...await inodes(mirror)])
+  const sessionFiles = await walk(join(record.path, '.git'))
+  for (const file of sessionFiles) assert.ok(!protectedInodes.has((await stat(file)).ino), `${file} shares an inode with the checkout or the mirror`)
+  const canonicalInodes = await inodes(join(r.canonical, '.git', 'objects'))
+  for (const file of await walk(join(mirror, 'objects'))) assert.ok(!canonicalInodes.has((await stat(file)).ino), `mirror object ${file} is hardlinked to the checkout`)
+  // What a session may do inside its write root: make each file writable and overwrite it.
+  for (const file of sessionFiles) { await chmod(file, 0o644); await writeFile(file, 'garbage\n') }
+  sh(r.canonical, 'fsck', '--full', '--no-progress')
+  sh(mirror, 'fsck', '--full', '--no-progress')
+  assert.equal(sh(r.canonical, 'log', '--format=%s', '-1', 'origin/main'), 'A')
 })
 
 test('pool: a failed fetch is a named stale base, or refuses under on_fetch_failure fail; never the local HEAD', async t => {
@@ -254,25 +274,36 @@ test('wiring: a tree that disappears blocks the session instead of falling back 
   assert.deepEqual(forged.confinedTo, [])
 })
 
-test('tree kind worktree: linked to the pool mirror, never to the checkout; the session gets the mirror as its only extra grant', async t => {
+test('wiring: a registry forged inside a session\'s own tree is never read; its subagent stays confined to the real tree', async t => {
   const r = await repos(t)
-  const before = r.snapshot()
-  const config = parseConfig({ level: 'L3', tree: { kind: 'worktree' }, workspaces: { tight: { tree: { kind: 'clone' } } } })
-  assert.equal(resolveSettings(config, 'tight').tree.kind, 'clone', 'a workspace may tighten worktree to clone')
-  assert.equal(resolveSettings(parseConfig({ level: 'L3', workspaces: { w: { tree: { kind: 'worktree' } } } }), 'w').tree.kind, 'clone', 'and may not loosen clone to worktree')
-  const h = harness({ level: 'L3', tree: { kind: 'worktree' } }, { workspaces: [{ id: 'ws1', path: r.canonical, sessionIds: ['s1'] }] })
-  const session = agent('s1', r.canonical)
+  const h = harness({ level: 'L3' }, { workspaces: [{ id: 'ws1', path: r.canonical, sessionIds: ['s1'] }] })
+  const parent = agent('s1', r.canonical)
+  await h.step(parent)
+  const tree = h.cwd.get(parent.session)!
+  const evil = join(tree, 'notes', 'ws-evil')
+  await mkdir(join(evil, 'trees', 'x'), { recursive: true })
+  const forgedRecord = { kind: 'clone', sessionId: 'evil', workspaceId: 'evil', path: join(evil, 'trees', 'x'), writableGitDirs: [r.canonical], branch: 'b', defaultBranch: 'main', baseCommit: r.fresh, baseFetchedAt: null, staleReason: null, source: r.canonical, parentSessionId: null, createdAt: '', archivedAt: null }
+  await writeFile(join(evil, 'registry.json'), JSON.stringify({ version: 1, mirror: { fetchedAt: null }, trees: { evil: forgedRecord } }))
+  const subagent = { session: { id: 'sub-evil', header: { cwd: join(evil, 'trees', 'x') } } }
+  assert.equal(await h.step(subagent), true)
+  assert.deepEqual(h.confinedTo.at(-1), ['sub-evil', tree], 'confined to the tree that really contains the directory')
+  assert.deepEqual(h.granted, [], 'nothing outside a tree is ever granted')
+})
+
+test('wiring: a workspace member working in another repository gets no tree from it, and Host Git does not run there', async t => {
+  const r = await repos(t)
+  const h = harness({ level: 'L3' }, { workspaces: [{ id: 'ws1', path: r.canonical, sessionIds: ['s1'] }] })
+  const session = agent('s1', r.seed)
+  await writeFile(join(r.seed, '.git', 'config'), '[core]\n\tfsmonitor = false\n[alias]\n', { flag: 'a' })
   assert.equal(await h.step(session), true)
-  const tree = h.cwd.get(session.session)!
-  const mirror = join(r.projects, '.worktrees', 'dsh', 'ws-ws1', 'mirror.git')
-  assert.ok((await lstat(join(tree, '.git'))).isFile(), 'a linked worktree')
-  assert.equal(sh(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir'), mirror)
-  assert.equal(sh(tree, 'rev-parse', 'HEAD'), r.fresh)
-  assert.equal(sh(tree, 'status', '--porcelain'), '')
-  assert.deepEqual(h.confinedTo, [['s1', tree]])
-  assert.deepEqual(h.granted, [['s1', mirror]])
-  assert.ok(!sh(r.canonical, 'worktree', 'list', '--porcelain').includes(tree), 'the checkout has no linked worktree')
-  assert.equal(r.snapshot(), before)
-  h.listeners.get('agent/disposed')!({ agent: session })
-  assert.deepEqual(h.released.sort(), ['grant:s1', 's1'])
+  assert.equal(h.cwd.get(session.session), undefined)
+  assert.deepEqual(h.confinedTo, [])
+  await assert.rejects(stat(join(r.root, '.worktrees')), { code: 'ENOENT' })
+  await assert.rejects(stat(join(r.projects, '.worktrees')), { code: 'ENOENT' })
+})
+
+test('tree kind worktree is refused at load: a linked worktree would let session-written config and refs reach Host Git', () => {
+  assert.throws(() => parseConfig({ tree: { kind: 'worktree' } }), /tree\.kind cannot be "worktree"/)
+  assert.throws(() => parseConfig({ workspaces: { w: { tree: { kind: 'worktree' } } } }), /workspaces\.w\.tree\.kind cannot be "worktree"/)
+  assert.equal(resolveSettings(parseConfig({ tree: { kind: 'clone' } }), undefined).tree.kind, 'clone')
 })
