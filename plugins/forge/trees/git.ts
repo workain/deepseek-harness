@@ -13,6 +13,10 @@ export interface GitOptions {
   allow?: number[]
   /** Extra `-c key=value` settings for this command only. */
   config?: Record<string, string>
+  /** Variables added after the inherited `GIT_*` scrub, such as a Host-owned `GIT_INDEX_FILE`. */
+  env?: Record<string, string>
+  /** Bytes written to stdin. */
+  input?: string
   signal?: AbortSignal
 }
 
@@ -51,7 +55,8 @@ export function git(args: string[], options: GitOptions): Promise<GitResult> {
   const argv = [...Object.entries(settings).flatMap(([key, value]) => ['-c', `${key}=${value}`]), ...args]
   return new Promise((resolve, reject) => {
     options.signal?.throwIfAborted()
-    const child = spawn('git', argv, { cwd: options.cwd, env: gitEnvironment(), stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('git', argv, { cwd: options.cwd, env: { ...gitEnvironment(), ...options.env }, stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
+    if (options.input !== undefined) child.stdin?.end(options.input)
     let stdout = ''; let stderr = ''; let settled = false
     const finish = (error: GitError | undefined, result?: GitResult) => {
       if (settled) return
@@ -65,8 +70,8 @@ export function git(args: string[], options: GitOptions): Promise<GitResult> {
     const timer = setTimeout(() => kill(`timed out after ${options.timeoutMs} ms`), options.timeoutMs)
     const abort = () => kill('was cancelled')
     options.signal?.addEventListener('abort', abort, { once: true })
-    child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < MAX_OUTPUT) stdout += chunk.toString('utf8') })
-    child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < MAX_OUTPUT) stderr += chunk.toString('utf8') })
+    child.stdout?.on('data', (chunk: Buffer) => { if (stdout.length < MAX_OUTPUT) stdout += chunk.toString('utf8') })
+    child.stderr?.on('data', (chunk: Buffer) => { if (stderr.length < MAX_OUTPUT) stderr += chunk.toString('utf8') })
     child.on('error', error => finish(new GitError(`git ${args[0]} could not start: ${error.message}`)))
     child.on('close', code => {
       const result = { code: code ?? -1, stdout, stderr }

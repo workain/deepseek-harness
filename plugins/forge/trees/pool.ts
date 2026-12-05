@@ -29,10 +29,41 @@ export interface TreeRecord {
   source: string
   parentSessionId: string | null
   createdAt: string
+  /** When the session was archived in the workspace (recorded only; reclaiming is {@link state}). */
   archivedAt: string | null
+  /** `active`: the tree exists; `archived`: the tree was archived and removed, restorable from {@link archives}. */
+  state?: 'active' | 'archived'
+  /** Last step of the session in this tree, written at most hourly; the idle trigger reads it. */
+  lastActiveAt?: string
+  /** A trigger that asked for an archive while the session was still live; the sweep runs it later. */
+  archiveRequested?: string | null
+  /** Why the last archive attempt failed, with its time; the tree stays in place. */
+  archiveError?: { at: string; reason: string } | null
+  /** Archives, oldest first. */
+  archives?: ArchiveEntry[]
+  /** The archive the tree was last restored from. */
+  restoredFrom?: string | null
 }
 
-interface Registry {
+/** One archive of a tree, stored in the pool mirror (design §5.3). */
+export interface ArchiveEntry {
+  /** `refs/dsh/archive/<session>/<stamp>` in the mirror. */
+  ref: string
+  commit: string
+  at: string
+  reason: string
+  branch: string
+  head: string
+  indexTree: string
+  workTree: string
+  ignoredCaptured: string[]
+  ignoredSkipped: Array<{ path: string; bytes: number | null }>
+  /** Where the tracked-only variant was pushed, or null. */
+  pushed: string | null
+}
+
+/** Per-workspace registry beside `trees/`. */
+export interface Registry {
   version: 1
   mirror: { fetchedAt: string | null }
   trees: Record<string, TreeRecord>
@@ -50,7 +81,7 @@ export interface CreateTreeRequest {
   signal?: AbortSignal
 }
 
-const GIT_TIMEOUT_MS = 600_000
+export const GIT_TIMEOUT_MS = 600_000
 const REGISTRY = 'registry.json'
 
 function inside(child: string, parent: string): boolean {
@@ -59,7 +90,7 @@ function inside(child: string, parent: string): boolean {
 }
 
 /** Settings for every Host Git command in the mirror: no automatic gc, which could drop objects that session trees read through alternates. */
-const MIRROR_CONFIG = { 'gc.auto': '0', 'maintenance.auto': 'false' }
+export const MIRROR_CONFIG = { 'gc.auto': '0', 'maintenance.auto': 'false' }
 
 async function exists(path: string): Promise<boolean> {
   return (await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })) !== undefined
@@ -90,7 +121,7 @@ export class TreePool {
   constructor(private readonly now: () => Date = () => new Date()) {}
 
   /** Serialise operations on one workspace directory within this Host. */
-  private exclusive<T>(key: string, body: () => Promise<T>): Promise<T> {
+  exclusive<T>(key: string, body: () => Promise<T>): Promise<T> {
     const run = (this.locks.get(key) ?? Promise.resolve()).then(body, body)
     const tail = run.then(() => undefined, () => undefined)
     this.locks.set(key, tail)
@@ -122,7 +153,8 @@ export class TreePool {
     return root
   }
 
-  private async readRegistry(workspaceDir: string): Promise<Registry> {
+  /** @internal Registry of a workspace pool directory; callers hold {@link exclusive} when they write it back. */
+  async readRegistry(workspaceDir: string): Promise<Registry> {
     const text = await readFile(join(workspaceDir, REGISTRY), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })
     if (text === undefined) return { version: 1, mirror: { fetchedAt: null }, trees: {} }
     const registry = JSON.parse(text) as Registry
@@ -130,7 +162,8 @@ export class TreePool {
     return registry
   }
 
-  private async writeRegistry(workspaceDir: string, registry: Registry): Promise<void> {
+  /** @internal Atomically replace a workspace registry. */
+  async writeRegistry(workspaceDir: string, registry: Registry): Promise<void> {
     const temporary = join(workspaceDir, `.${REGISTRY}.${randomBytes(6).toString('hex')}`)
     await writeFile(temporary, `${JSON.stringify(registry, null, 2)}\n`, { mode: 0o644, flag: 'wx' })
     await rename(temporary, join(workspaceDir, REGISTRY))
@@ -260,7 +293,7 @@ export class TreePool {
         kind: settings.tree.kind,
         sessionId: request.sessionId, workspaceId: request.workspaceId, path, branch, defaultBranch, baseCommit,
         baseFetchedAt: registry.mirror.fetchedAt, staleReason, source, parentSessionId: request.parentSessionId ?? null,
-        createdAt: this.now().toISOString(), archivedAt: null,
+        createdAt: this.now().toISOString(), archivedAt: null, state: 'active', lastActiveAt: this.now().toISOString(), archives: [],
       }
       registry.trees[request.sessionId] = record
       await this.writeRegistry(workspaceDir, registry)
@@ -295,7 +328,8 @@ export class TreePool {
   }
 
   /** `-c` settings that disable every configured clean, smudge and process filter for the checkout. */
-  private async filterOverrides(path: string, run: (cwd: string, args: string[], allow?: number[]) => Promise<{ stdout: string }>): Promise<Record<string, string>> {
+  /** @internal */
+  async filterOverrides(path: string, run: (cwd: string, args: string[], allow?: number[]) => Promise<{ stdout: string }>): Promise<Record<string, string>> {
     const configured = (await run(path, ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], [0, 1])).stdout.split('\0')
     const overrides: Record<string, string> = {}
     for (const key of configured) {
@@ -306,6 +340,24 @@ export class TreePool {
       overrides[`filter.${driver}.required`] = 'false'
     }
     return overrides
+  }
+
+  /**
+   * Update one tree record under the workspace lock.
+   * @param workspaceDir - workspace pool directory.
+   * @param sessionId - owning session.
+   * @param change - mutates the record in place.
+   * @returns the updated record, or undefined when the session has none.
+   */
+  async updateRecord(workspaceDir: string, sessionId: string, change: (record: TreeRecord) => void): Promise<TreeRecord | undefined> {
+    return this.exclusive(workspaceDir, async () => {
+      const registry = await this.readRegistry(workspaceDir)
+      const record = registry.trees[sessionId]
+      if (record === undefined) return undefined
+      change(record)
+      await this.writeRegistry(workspaceDir, registry)
+      return record
+    })
   }
 
   /**

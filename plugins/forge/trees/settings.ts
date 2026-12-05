@@ -33,6 +33,22 @@ export interface TreeSettings {
   base: { fetchTimeoutMs: number; fetchFreshMs: number; onFetchFailure: FetchFailure; defaultBranch: string | null }
   pool: { root: string | null }
   guard: { require: boolean }
+  archive: ArchiveSettings
+}
+
+/** Smart-archiving settings (design §5). */
+export interface ArchiveSettings {
+  on: readonly ArchiveTrigger[]
+  idleAfterDays: number
+  diskPressureFreePercent: number
+  treesPerWorkspace: number
+  captureIgnored: readonly string[]
+  captureIgnoredMaxBytes: number
+  push: 'never' | 'when_allowed'
+  pushRemote: string
+  restoreOnWake: 'auto' | 'never'
+  retention: { liveSession: number; deletedSession: number; maxAgeDays: number | null }
+  sweepIntervalMs: number
 }
 
 /** Resolved settings with the layer each key came from and the lower-layer values that were refused. */
@@ -71,6 +87,15 @@ const isPrefix: Check = value => typeof value === 'string' && value.length <= 40
 const isDuration: Check = value => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 86_400_000
 const isAbsolute: Check = value => typeof value === 'string' && value.startsWith('/') && !value.includes('\0') && !value.split('/').includes('..')
 const oneOf = (values: readonly unknown[]): Check => value => values.includes(value)
+const isCount = (min: number, max: number): Check => value => Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max
+const isNullableCount = (min: number, max: number): Check => value => value === null || isCount(min, max)(value)
+const isSubsetOf = (values: readonly string[]): Check => value => Array.isArray(value) && value.every(item => values.includes(item)) && new Set(value).size === value.length
+const isGlobList: Check = value => Array.isArray(value) && value.length <= 50 && value.every(item => typeof item === 'string' && item.length > 0 && item.length <= 200 && !/[\0\n]/.test(item) && !item.startsWith('/') && !item.split('/').includes('..'))
+const isRemote: Check = value => typeof value === 'string' && (/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value) || /^(https:\/\/|ssh:\/\/|file:\/\/\/)[^\s@]+$/.test(value))
+
+/** Archive triggers (design §5.2). */
+export const ARCHIVE_TRIGGERS = ['session_archived', 'session_deleted', 'idle', 'disk_pressure', 'cap'] as const
+export type ArchiveTrigger = typeof ARCHIVE_TRIGGERS[number]
 
 /** Every setting, by its dotted config name. */
 const KEYS: Record<string, KeySpec> = {
@@ -86,6 +111,19 @@ const KEYS: Record<string, KeySpec> = {
   'base.default_branch': { expected: 'a branch name', check: isText, layers: ['workspace'], default: null },
   'pool.root': { expected: 'an absolute path without ".." segments', check: isAbsolute, layers: [], default: null },
   'guard.require': { expected: 'a boolean', check: oneOf([false, true]), order: [false, true], layers: ['workspace', 'session'], default: true },
+  'archive.on': { expected: `a list of ${ARCHIVE_TRIGGERS.join(', ')}`, check: isSubsetOf(ARCHIVE_TRIGGERS), layers: ['workspace'], default: [...ARCHIVE_TRIGGERS] },
+  'archive.idle_after_days': { expected: 'a whole number of days from 1 to 3650', check: isCount(1, 3650), layers: ['workspace'], default: 7 },
+  'archive.disk_pressure_free_percent': { expected: 'a whole percentage from 1 to 90', check: isCount(1, 90), layers: [], default: 10 },
+  'archive.cap.trees_per_workspace': { expected: 'a whole number from 1 to 10000', check: isCount(1, 10_000), layers: ['workspace'], default: 20 },
+  'archive.capture_ignored': { expected: 'a list of relative glob patterns', check: isGlobList, layers: ['workspace'], default: ['.env', '.env.*'] },
+  'archive.capture_ignored_max_bytes': { expected: 'a byte count up to 1 GiB', check: isCount(0, 1_073_741_824), layers: ['workspace'], default: 52_428_800 },
+  'archive.push': { expected: '"never" or "when_allowed"', check: oneOf(['when_allowed', 'never']), order: ['when_allowed', 'never'], layers: ['workspace', 'session'], default: 'never' },
+  'archive.push_remote': { expected: 'a remote name of the pool mirror, or an https://, ssh:// or file:/// URL without credentials', check: isRemote, layers: ['workspace'], default: 'origin' },
+  'archive.restore_on_wake': { expected: '"auto" or "never"', check: oneOf(['auto', 'never']), layers: ['workspace'], default: 'auto' },
+  'archive.retention.live_session': { expected: 'a whole number from 1 to 1000', check: isCount(1, 1000), layers: ['workspace'], default: 3 },
+  'archive.retention.deleted_session': { expected: 'a whole number from 0 to 1000', check: isCount(0, 1000), layers: ['workspace'], default: 1 },
+  'archive.retention.max_age_days': { expected: 'null or a whole number of days from 1 to 36500', check: isNullableCount(1, 36_500), layers: ['workspace'], default: null },
+  'archive.sweep_interval_ms': { expected: 'milliseconds from one minute to one day', check: isCount(60_000, 86_400_000), layers: [], default: 3_600_000 },
 }
 
 /** Dotted names of every setting, for UIs and the effective-settings report. */
@@ -115,6 +153,7 @@ function parseLayer(raw: unknown, path: string, layer: 'organization' | 'workspa
     for (const [key, value] of Object.entries(node)) {
       const name = `${prefix}${key}`
       if (prefix === '' && extra.includes(key)) continue
+      if (name === 'archive.restore_on_wake' && value === 'ask') fail(`${path}.archive.restore_on_wake`, 'cannot be "ask" yet: the restore card needs the session UI. Use "auto" or "never".')
       if (name === 'tree.kind' && value === 'worktree') fail(`${path}.tree.kind`, 'cannot be "worktree" yet: a linked worktree writes the repository the Host fetches into, so session-written config and refs would reach Host Git. Use "clone".')
       if (allowed.includes(name)) {
         if (value === undefined) continue
@@ -199,6 +238,23 @@ export function resolveSettings(config: BranchesConfig, workspaceId: string | un
     },
     pool: { root: values['pool.root'] as string | null },
     guard: { require: values['guard.require'] as boolean },
+    archive: {
+      on: values['archive.on'] as ArchiveTrigger[],
+      idleAfterDays: values['archive.idle_after_days'] as number,
+      diskPressureFreePercent: values['archive.disk_pressure_free_percent'] as number,
+      treesPerWorkspace: values['archive.cap.trees_per_workspace'] as number,
+      captureIgnored: values['archive.capture_ignored'] as string[],
+      captureIgnoredMaxBytes: values['archive.capture_ignored_max_bytes'] as number,
+      push: values['archive.push'] as 'never' | 'when_allowed',
+      pushRemote: values['archive.push_remote'] as string,
+      restoreOnWake: values['archive.restore_on_wake'] as 'auto' | 'never',
+      retention: {
+        liveSession: values['archive.retention.live_session'] as number,
+        deletedSession: values['archive.retention.deleted_session'] as number,
+        maxAgeDays: values['archive.retention.max_age_days'] as number | null,
+      },
+      sweepIntervalMs: values['archive.sweep_interval_ms'] as number,
+    },
     sources,
     ignored,
   }

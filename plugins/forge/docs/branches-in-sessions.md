@@ -484,13 +484,19 @@ too: the archive is then a single ref to the pushed commit, cheap, and keeps res
 | Trigger | Fires when | Notes |
 |---|---|---|
 | `session_archived` | the user archives the session | dsh `workspace/session-archived`; hc folder/session archive |
-| `session_deleted` | the session is deleted | dsh has no delete handler today (U7) — added in W1.3 |
+| `session_deleted` | the session is deleted | dsh has no delete event (U7); the plugin's sweep detects a session id that left its workspace's session list |
 | `idle` | the session has been **sleeping** ≥ `idle_after_days` | replaces "delete after N days" (decision 6): archive, never delete; a live session is never touched |
 | `disk_pressure` | free space on the pool's filesystem < `disk_pressure_free_percent` | longest-sleeping trees first; never a live session |
-| `cap` | a workspace exceeds `trees_per_workspace` or `bytes_per_workspace` | same order as disk pressure |
+| `cap` | a workspace exceeds `trees_per_workspace` (`bytes_per_workspace` comes with the quotas, W1.8) | same order as disk pressure |
 | manual | "Archive this tree" in the UI / an admin script | |
 
 ### 5.3 What is captured
+
+**Built (W1.3, dsh):** capture runs in a Host-owned scratch repository beside the pool, never in the tree's own
+repository: the tree's `HEAD`, refs and `packed-refs` are read as text (a `.git` that is not a real directory is
+refused), its index is copied and read through `GIT_INDEX_FILE`, its object directory and the mirror are
+alternates of the scratch repository, and the files are read with `--work-tree`. No config, hook, filter or
+fsmonitor from the tree runs on the Host. The archive commit is built there and fetched into the mirror.
 
 One **archive commit** per reclaim, built without touching the tree's index or files:
 
@@ -511,6 +517,9 @@ commit is captured, their working changes are not (listed as skipped).
 
 ### 5.4 Where it is stored, and pushing (C3)
 
+**Built (W1.3, dsh):** `archive.push` defaults to `never` until `git_policy` (§3.6) exists; `when_allowed` pushes the
+tracked variant, stored in the mirror as `refs/dsh/archive-tracked/<session>/<stamp>`.
+
 - **Always** in the pool mirror (`mirror.git`), outside the tree: `git -C mirror.git fetch <tree> A:refs/dsh/archive/…`
   plus the branch as `refs/dsh/branches/<session>/<branch>`. The mirror survives the tree.
 - **Pushed** to `archive.push_remote` when `archive.push` allows (a setting at organization, workspace and, for a
@@ -522,6 +531,12 @@ commit is captured, their working changes are not (listed as skipped).
   same way.
 
 ### 5.5 Verify, reclaim, restore
+
+**Built (W1.3, dsh):** verify checks the stored A, H and I against the capture and that every object is in the
+mirror, then captures again; a change starts one more attempt, a second change fails the archive and the tree
+stays. Restore runs before the session's next step. `restore_on_wake: ask` is refused at load until the restore
+card exists; there is no restore notice to the model yet (the registry and `session_tree` show `restoredFrom`).
+The registry row records failures as `archiveError`. The mirror itself is never reclaimed.
 
 1. **Verify** (`archive.verify`): re-read the ref from the mirror, check `A^{tree}` equals the captured W and that
    `H` is an ancestor of the stored branch ref; then recompute W from the tree once more — if anything changed since
@@ -718,10 +733,10 @@ Sizes: S ≤ 1 day, M ≤ 3 days, L > 3 days.
 |---|---|---|---|
 | **W1.0** (this PR) | own per-session tree in `@workain/dsh-forge`: settings read org → workspace (level, tree kind, template, base, pool); plugin-owned mirror with fresh bounded fetch; tree = `clone --shared` of a Host-only mirror outside the canonical (no hardlinks; `worktree` refused); first step held until ready; write guard (`confineWorkspaceRoot` patch); children's trees flat (survive a parent's archive; W1.0 removes nothing); re-point plan script (dry-run); tests with mutations | M–L | enable the plugin's tree mode on a workspace: a new dsh session in `harness-control` works in its own tree from fresh `main`, the canonical is untouched |
 | W1.1 | settings: organization → workspace → session (session tightens only; a subagent inherits its parent's), `locked` keys, per-key sources, auto-L0 for non-git workspaces, effective values per workspace in the plugin card (read-only), plugin typecheck | S–M | see per workspace which level applies and why |
-| W1.2 | **built:** branch named at creation from the title or the first user message (`{slug}`, `{issue}`, `{workspace}`), tree mandatory for agent- and API-started sessions at L2+ (both L2 modes, no dialog), confinement kept when the working directory moves. **Later:** L2-ask tick and L3 create-or-pick dialog in the new-session UI, editable settings UI, `git_policy` handed to the gateway (§3.6 deferred, DEC-009) | M + M | branches carry readable names; agent sessions cannot skip the tree |
-| W1.3 | smart archiving lifecycle, dsh **and** hc: triggers, capture, verify, push, restore on wake/resume, order rule, retention, cap; hc wake re-provision | M (dsh) + M (hc) | reclaim disk safely; sleeping trees stop accumulating; L3 can become the default (C6) |
+| W1.2 | **built:** branch named at creation from the title or the first user message (`{slug}`, `{issue}`, `{workspace}`), tree mandatory for agent- and API-started sessions at L2+ (both L2 modes, no dialog), confinement kept when the working directory moves. **Later:** L2-ask tick in the new-session UI (the L3 create-or-pick dialog is W1.5), editable settings UI, `git_policy` handed to the gateway (§3.6 deferred, DEC-009) | M + M | branches carry readable names; agent sessions cannot skip the tree |
+| W1.3 | smart archiving lifecycle, dsh **and** hc: triggers, capture, verify, push, restore on wake/resume, order rule, retention, cap; hc wake re-provision. **Built (dsh):** triggers `session_archived`, `session_deleted`, `idle`, `cap`, `disk_pressure` on a sweep; capture in a Host-owned scratch repository; verify, reclaim, restore before the next step; retention; tracked-only push (off by default). The hc part ships after the wave-1 hc batch | M (dsh) + M (hc) | reclaim disk safely; sleeping trees stop accumulating; L3 can become the default (C6) |
 | W1.4 | child modes in dsh `subagent` and hc `spawn_child_session`, parent chooses within policy; L4 preset | M | stacked children for code |
-| W1.5 | L3 "pick existing" | M | attach to an existing branch/tree |
+| W1.5 | L3 "create or pick" start dialog: pick an existing branch/tree or create one | M | attach to an existing branch/tree |
 | W1.6 | L2-auto first-write trigger | S–M | quiet default for single-user repos |
 | W2 | non-git placements: scratch (via sandbox root), draft copy, lock; workspace-kind inference beyond `.git` | L | research and documents get the same ladder |
 | W3 | outbox / `side_effects`; checkpoints covering shell edits | L | external actions gated |

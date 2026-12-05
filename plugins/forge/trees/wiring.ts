@@ -6,12 +6,13 @@
  * confined to that tree. Nothing is removed here; reclaiming is the smart-archiving lifecycle (W1.3).
  */
 
-import { realpath } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { realpath, statfs } from 'node:fs/promises'
+import { dirname, join, relative } from 'node:path'
+import { TreeArchiver } from './archive.ts'
 import { git } from './git.ts'
 import { issueFromText, slugFromText, type NameVariables } from './naming.ts'
 import { TreePool, type TreeRecord } from './pool.ts'
-import { parseConfig, parseSessionSettings, placementOf, resolveSettings, type Layer, type LayerValues, type Placement, type TreeSettings } from './settings.ts'
+import { parseConfig, parseSessionSettings, placementOf, resolveSettings, type ArchiveSettings, type Layer, type LayerValues, type Placement, type TreeSettings } from './settings.ts'
 
 interface SessionLike { id: unknown; header: { cwd?: string; parentSession?: unknown } }
 interface AgentLike { session: SessionLike }
@@ -59,6 +60,10 @@ export interface TreeWiring {
   setSessionSettings(sessionId: string, raw: unknown): void
   /** Effective settings of every registered workspace, with sources and refused values. */
   workspaceSettings(): Promise<WorkspaceSettingsView[]>
+  /** Run one archive sweep now (it also runs every `archive.sweep_interval_ms`); resolves when it is done. */
+  sweep(): Promise<void>
+  /** Resolve when archive work started by events has settled. */
+  drain(): Promise<void>
 }
 
 const GIT_PROBE_MS = 30_000
@@ -79,7 +84,22 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
   })
   const confinements = new WeakMap<SessionLike, Confinement>()
   const owned = new Map<string, TreeRecord>()
-  const pending = new WeakMap<SessionLike, Promise<void>>()
+  const archiver = new TreeArchiver(pool)
+  /** Serialises steps, restores and archives that touch one key (a session id or a tree path). */
+  const locks = new Map<string, Promise<unknown>>()
+  const exclusive = <T>(key: string, body: () => Promise<T>): Promise<T> => {
+    const run = (locks.get(key) ?? Promise.resolve()).then(body, body)
+    const tail = run.then(() => undefined, () => undefined)
+    locks.set(key, tail)
+    void tail.then(() => { if (locks.get(key) === tail) locks.delete(key) })
+    return run
+  }
+  /** Live sessions confined to each tree path in this Host; a tree with one is never archived. */
+  const live = new Map<string, Set<SessionLike>>()
+  const lastActive = new Map<string, number>()
+  const ACTIVE_WRITE_MS = 3_600_000
+  const lifetime = new AbortController()
+  ctx.effect(() => () => { lifetime.abort() })
   // Held for the Host's lifetime; W1.2 records start options in the session log and re-registers them on resume.
   const sessionValues = new Map<string, LayerValues>()
   const titles = new Map<string, string>()
@@ -105,8 +125,11 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     if (current?.path === record.path) return
     if (!guardAvailable(session, required)) return
     // The tree is the only write root: no directory outside it (mirror, registry, source) is ever granted.
-    const dispose = sandboxPolicy!.confineWorkspaceRoot!(session, record.path)
+    const release = sandboxPolicy!.confineWorkspaceRoot!(session, record.path)
     current?.dispose()
+    const holders = live.get(record.path) ?? new Set<SessionLike>()
+    holders.add(session); live.set(record.path, holders)
+    const dispose = () => { release(); holders.delete(session); if (holders.size === 0 && live.get(record.path) === holders) live.delete(record.path) }
     confinements.set(session, { path: record.path, record, dispose })
   }
 
@@ -163,18 +186,47 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     }
   }
 
+  /**
+   * Make a recorded tree usable and confine the session to it: an archived tree is restored into its
+   * path first (`archive.restore_on_wake: auto`), or the step is refused (`never`). A tree that is gone
+   * without an archive blocks the session instead of falling back to the shared checkout.
+   */
+  const enter = (session: SessionLike, record: TreeRecord, required: boolean, signal: AbortSignal): Promise<TreeRecord> => exclusive(`tree:${record.path}`, async () => {
+    const workspaceDir = dirname(dirname(record.path))
+    let current = (await pool.readRegistry(workspaceDir)).trees[record.sessionId] ?? record
+    if (current.state === 'archived') {
+      const settings = resolveSettings(config, current.workspaceId, sessionSettingsOf(session)).archive
+      if (settings.restoreOnWake !== 'auto') throw new Error(`workain-forge: the tree ${current.path} is archived as ${current.archives?.at(-1)?.ref ?? '(none)'}; archive.restore_on_wake is "never", so the session stays blocked until it is restored.`)
+      const remote = (await git(['config', '--get', 'remote.origin.url'], { cwd: join(workspaceDir, 'mirror.git'), timeoutMs: GIT_PROBE_MS })).stdout.trim()
+      current = await archiver.restore(workspaceDir, current, remote, signal)
+      ctx.logger?.info?.(`workain-forge: restored ${current.path} from ${current.restoredFrom ?? 'its archive'} for session ${String(session.id)}`)
+    }
+    if (!await pool.present(current.path)) throw new Error(`workain-forge: the tree ${current.path} is missing and has no archive; the session stays blocked instead of falling back to the shared checkout.`)
+    confine(session, current, required)
+    return current
+  })
+
+  /** Record activity of a tree at most hourly; the idle trigger reads it. */
+  const touch = (record: TreeRecord) => {
+    const now = Date.now()
+    if (now - (lastActive.get(record.path) ?? 0) < ACTIVE_WRITE_MS) return
+    lastActive.set(record.path, now)
+    void pool.updateRecord(dirname(dirname(record.path)), record.sessionId, current => { current.lastActiveAt = new Date(now).toISOString() })
+      .catch(error => ctx.logger?.warn?.(`workain-forge: could not record activity of ${record.path}: ${String(error)}`))
+  }
+
   const ensure = async (agent: AgentLike, signal: AbortSignal, messages: readonly MessageLike[]): Promise<void> => {
     const session = agent.session
     const confined = confinements.get(session)
     if (confined !== undefined) {
-      if (!await pool.present(confined.path)) throw new Error(`workain-forge: this session's tree ${confined.path} is missing; the session stays blocked instead of falling back to the shared checkout. Restoring a removed tree arrives with smart archiving (W1.3).`)
+      if (!await pool.present(confined.path)) throw new Error(`workain-forge: this session's tree ${confined.path} is missing; the session stays blocked instead of falling back to the shared checkout.`)
+      touch(confined.record)
       return
     }
     const cwd = ctx.workingDirectory.get(session)
     const shared = await pool.treeContaining(cwd, await workspaceDirectories())
     if (shared !== undefined) {
-      if (!await pool.present(shared.path)) throw new Error(`workain-forge: the tree ${shared.path} is missing.`)
-      confine(session, shared, true)
+      touch(await enter(session, shared, true, signal))
       return
     }
     const workspace = await workspaceOf(session, cwd)
@@ -193,8 +245,8 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
       vars: nameVariables(session, workspace, messages),
     })
     owned.set(record.sessionId, record)
-    if (record.staleReason !== null) ctx.logger?.warn?.(`workain-forge: session ${String(session.id)} tree is based on a stale origin/${record.defaultBranch}: ${record.staleReason}`)
-    confine(session, record, settings.guard.require)
+    if (record.staleReason !== null && record.state !== 'archived') ctx.logger?.warn?.(`workain-forge: session ${String(session.id)} tree is based on a stale origin/${record.defaultBranch}: ${record.staleReason}`)
+    touch(await enter(session, record, settings.guard.require, signal))
     const target = below !== '' && await pool.present(join(record.path, below)) ? join(record.path, below) : record.path
     await ctx.workingDirectory.set(agent, target, signal)
   }
@@ -203,11 +255,7 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     if (event.type === 'session/title' && typeof event.data?.title === 'string') titles.set(String(session.id), event.data.title)
   })
   ctx.on('agent/pre-step', async (payload: { agent: AgentLike; signal: AbortSignal; messages?: readonly MessageLike[] }, next: () => Promise<unknown>) => {
-    const session = payload.agent.session
-    const previous = pending.get(session) ?? Promise.resolve()
-    const run = previous.then(() => ensure(payload.agent, payload.signal, payload.messages ?? []))
-    pending.set(session, run.catch(() => undefined))
-    await run
+    await exclusive(`session:${String(payload.agent.session.id)}`, () => ensure(payload.agent, payload.signal, payload.messages ?? []))
     return next()
   })
   ctx.on('agent/disposed', ({ agent }: { agent: AgentLike }) => {
@@ -215,10 +263,116 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     confinements.get(agent.session)?.dispose()
     confinements.delete(agent.session)
   })
+  /** Every tree record of every git workspace, with its pool directory and the workspace's settings. */
+  const allTrees = async () => {
+    const found: Array<{ workspace: WorkspaceLike; workspaceDir: string; settings: ArchiveSettings; record: TreeRecord }> = []
+    for (const workspace of await ctx.workspaceRegistry.list()) {
+      const source = await sourceOf(workspace)
+      if (source === undefined) continue
+      const resolved = resolveSettings(config, workspace.id)
+      const workspaceDir = await pool.workspaceDirectory(source, resolved, workspace.id).catch(() => undefined /* refused pool root: no trees there */)
+      if (workspaceDir === undefined) continue
+      for (const record of Object.values((await pool.readRegistry(workspaceDir)).trees)) found.push({ workspace, workspaceDir, settings: resolved.archive, record })
+    }
+    return found
+  }
+
+  /**
+   * Archive one tree unless a live session is confined to it; then the request is recorded and the
+   * sweep retries once the tree is idle. Failures leave the tree in place with the reason recorded.
+   */
+  const archiveTree = (workspaceDir: string, record: TreeRecord, settings: ArchiveSettings, reason: string, deleted: boolean) => exclusive(`tree:${record.path}`, async () => {
+    const current = (await pool.readRegistry(workspaceDir)).trees[record.sessionId]
+    if (current === undefined) return
+    if (current.state !== 'archived') {
+      if (live.has(current.path)) {
+        if (current.archiveRequested !== reason) await pool.updateRecord(workspaceDir, current.sessionId, next => { next.archiveRequested = reason })
+        return
+      }
+      try {
+        await archiver.archive(workspaceDir, current, settings, reason, lifetime.signal)
+        ctx.logger?.info?.(`workain-forge: archived ${current.path} (${reason})`)
+      } catch (error) {
+        ctx.logger?.warn?.(`workain-forge: archiving ${current.path} failed; the tree stays: ${error instanceof Error ? error.message : String(error)}`)
+        return
+      }
+    }
+    const latest = (await pool.readRegistry(workspaceDir)).trees[record.sessionId]
+    if (latest !== undefined) await archiver.applyRetention(workspaceDir, latest, settings, deleted, lifetime.signal)
+  })
+
+  const background = new Set<Promise<unknown>>()
+  const track = (work: Promise<unknown>) => {
+    const tracked = work.catch(error => ctx.logger?.warn?.(`workain-forge: ${String(error)}`)).finally(() => background.delete(tracked))
+    background.add(tracked)
+  }
+  ctx.effect(() => async () => { await Promise.allSettled(background) })
+
   ctx.on('workspace/session-archived', async ({ sessionId }: { sessionId: unknown }) => {
-    // Recorded only: no tree is removed, and children's trees are pool siblings, never inside the parent's tree.
-    const record = owned.get(String(sessionId))
-    if (record !== undefined) owned.set(record.sessionId, await pool.markArchived(record))
+    // Children's trees are pool siblings, never inside the parent's tree, so archiving a parent's tree leaves them alone.
+    for (const { workspaceDir, settings, record } of await allTrees()) {
+      if (record.sessionId !== String(sessionId)) continue
+      await pool.markArchived(record)
+      if (settings.on.includes('session_archived')) track(archiveTree(workspaceDir, record, settings, 'session_archived', false))
+    }
+  })
+  ctx.on('workspace/session-unarchiving', async ({ sessionId }: { sessionId: unknown }) => {
+    for (const { workspaceDir, record } of await allTrees()) {
+      if (record.sessionId !== String(sessionId)) continue
+      await exclusive(`tree:${record.path}`, async () => {
+        await pool.updateRecord(workspaceDir, record.sessionId, current => { current.archivedAt = null; current.archiveRequested = null })
+      })
+    }
+  })
+
+  /**
+   * One sweep (design §5.2): requested archives, deleted sessions, idle trees, the per-workspace tree
+   * cap and disk pressure, longest-idle first, never a tree a live session is confined to; then retention.
+   */
+  const sweep = async (): Promise<void> => {
+    const now = Date.now()
+    const trees = await allTrees()
+    const byWorkspace = new Map<string, typeof trees>()
+    for (const entry of trees) byWorkspace.set(entry.workspaceDir, [...byWorkspace.get(entry.workspaceDir) ?? [], entry])
+    for (const [workspaceDir, entries] of byWorkspace) {
+      const settings = entries[0]!.settings
+      const idleSince = (record: TreeRecord) => Date.parse(record.lastActiveAt ?? record.createdAt)
+      const deleted = (entry: (typeof entries)[number]) => !(entry.workspace.sessionIds ?? []).some(id => String(id) === entry.record.sessionId)
+      const active = entries.filter(entry => entry.record.state !== 'archived' && !live.has(entry.record.path)).sort((a, b) => idleSince(a.record) - idleSince(b.record))
+      const done = new Set<TreeRecord>()
+      const run = async (entry: (typeof entries)[number], reason: string) => {
+        if (done.has(entry.record)) return
+        done.add(entry.record)
+        await archiveTree(workspaceDir, entry.record, settings, reason, deleted(entry))
+      }
+      for (const entry of active) {
+        const requested = entry.record.archiveRequested
+        if (requested !== undefined && requested !== null) await run(entry, requested)
+        else if (settings.on.includes('session_deleted') && deleted(entry)) await run(entry, 'session_deleted')
+        else if (settings.on.includes('idle') && now - idleSince(entry.record) >= settings.idleAfterDays * 86_400_000) await run(entry, 'idle')
+      }
+      if (settings.on.includes('cap')) {
+        const present = entries.filter(entry => entry.record.state !== 'archived').length - done.size
+        for (const entry of active.filter(item => !done.has(item.record)).slice(0, Math.max(0, present - settings.treesPerWorkspace))) await run(entry, 'cap')
+      }
+      if (settings.on.includes('disk_pressure')) {
+        for (const entry of active.filter(item => !done.has(item.record))) {
+          const disk = await statfs(workspaceDir)
+          if (disk.bavail / disk.blocks * 100 >= settings.diskPressureFreePercent) break
+          await run(entry, 'disk_pressure')
+        }
+      }
+      for (const entry of entries) if (!done.has(entry.record) && (entry.record.archives?.length ?? 0) > 0) {
+        await exclusive(`tree:${entry.record.path}`, () => archiver.applyRetention(workspaceDir, entry.record, settings, deleted(entry), lifetime.signal))
+      }
+    }
+  }
+  const interval = resolveSettings(config, undefined).archive.sweepIntervalMs
+  ctx.effect(() => {
+    let running: Promise<void> | undefined
+    const timer = setInterval(() => { if (running === undefined) running = sweep().catch(error => ctx.logger?.warn?.(`workain-forge: archive sweep failed: ${String(error)}`)).finally(() => { running = undefined }) }, interval)
+    timer.unref?.()
+    return () => clearInterval(timer)
   })
 
   ctx.effect(() => ctx.tools.register({
@@ -248,5 +402,7 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
       }
       return views
     },
+    sweep,
+    drain: async () => { while (background.size > 0) await Promise.allSettled([...background]) },
   }
 }
