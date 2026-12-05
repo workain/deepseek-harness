@@ -35,6 +35,32 @@
 
 Пока нет интеграции Git clone/fetch/push с credential helper. Официальная forge-панель тоже не использует эти ключи: её общий cache адресован host/repository/PR, не подключением, поэтому простая подмена токена раскрыла бы данные между аккаунтами. Безопасный мост требует отдельной доработки ключей cache и provider API; визуализация необязательна и отложена.
 
+## Ветки в сессиях: свои деревья (W1.0, harness-control#2263)
+
+Дизайн целиком — [docs/branches-in-sessions.ru.md](docs/branches-in-sessions.ru.md) (английская версия — [docs/branches-in-sessions.md](docs/branches-in-sessions.md)). В W1.0 реализовано следующее.
+
+Режим включается только конфигом строки плагина в профиле Host (уровень организации). Без ключа `branchesInSessions` плагин деревьев не создаёт.
+
+```yaml
+branchesInSessions:
+  level: L2                # L0 | L1 | L2 | L3 | L4; по умолчанию L2
+  l2_mode: auto            # ask | auto; в W1.0 оба режима создают дерево до первого шага
+  shared: true             # L1 на общем checkout ведёт себя как L2
+  tree: { kind: clone }    # clone (по умолчанию) | worktree (связанный worktree зеркала пула, не checkout)
+  branch: { template: "{issue?issue-{issue}-}{slug}", prefix: "dsh/" }
+  base: { fetch_timeout_ms: 15000, fetch_fresh_ms: 60000, on_fetch_failure: stale, default_branch: null }
+  pool: { root: null }     # null = <родитель checkout>/.worktrees/dsh
+  guard: { require: true }
+  workspaces:              # переопределения workspace: только ужесточение; более мягкое значение игнорируется с предупреждением в логе
+    <workspaceId>: { level: L3, tree: { kind: clone }, base: { on_fetch_failure: fail } }
+```
+
+Перед шагом агента: если сессия в git-workspace на уровне L2+ (или L1 на общем checkout), плагин делает fetch `origin/<default>` в собственное bare-зеркало пула с лимитом времени. Базой никогда не становится локальный HEAD checkout; при неудачном fetch берётся последний известный `origin/<default>`, а при `fail` шаг отклоняется. Затем плагин создаёт дерево в `<пул>/ws-<id>/trees/<ветка>-<сессия>`, переводит туда рабочую папку и ограничивает корень записи песочницы этим деревом через `sandboxPolicy.confineWorkspaceRoot`. Если Host этого не умеет и `guard.require: true`, шаг отклоняется. Субагент, который работает в папке дерева, ограничивается тем же деревом. Деревья лежат рядом друг с другом, а не вложенно; W1.0 ничего не удаляет, поэтому дерево ребёнка переживает архивацию родителя. URL remote в дереве и зеркале хранится без учётных данных. Реестр — `<пул>/ws-<id>/registry.json`, вне деревьев. Инструмент `session_tree` показывает сессии её дерево, базу и признак устаревшей базы.
+
+Не входит в W1.0: окно выбора при старте, переименование ветки после первого сообщения, триггер первой записи, режимы детей, умная архивация и восстановление (W1.2–W1.6). Защита не действует в режиме `danger-full-access` и на Host с выключенной песочницей.
+
+План перенастройки импортированных workspace (только чтение, решение C7): `node scripts/repoint-workspaces.mjs --dsh-home <копия DSH_HOME> --level L2`. Скрипт печатает переопределения `branchesInSessions.workspaces` для workspace, чей путь — git checkout, и ничего не записывает.
+
 ## Сборка и проверка
 
 Для тестов в checkout форка сначала выполните `pnpm install --frozen-lockfile` из корня: тест Loader использует тестовую инфраструктуру и credentials-local монорепозитория. Затем из этой папки:
