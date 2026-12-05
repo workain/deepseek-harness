@@ -18,6 +18,9 @@ window.__ModuleLoader__.load({
       gitlabHint:'GitLab personal access token: read_api for reading, api for writes. SSH keys do not work with REST API.',
       tokenDocs:'How to create a token', verified:'Verified', failed:'Verification failed', unverified:'Not verified', edited:'Key changed — save to verify',
       verificationDetail:'Connected at the recorded time; repository permissions must be checked separately.', verificationWarning:'Saved, but connection verification failed. Check the token, server and access rights.',
+      treesTitle:'Branches in sessions', treesHint:'Effective values per workspace: organization settings, tightened by the workspace. Edit them in the plugin row config.',
+      workspace:'Workspace', level:'Level', placement:'Where sessions write', source:'Set by', notes:'Notes',
+      tree:'Own tree', in_place:'In place', git:'git', folder:'folder', default:'default', organization:'organization', session:'session', none:'—',
     };
     const ru = {
       description:'Общие токены доступа GitHub и GitLab с привязкой к воркспейсам.',
@@ -31,6 +34,9 @@ window.__ModuleLoader__.load({
       gitlabHint:'Персональный токен GitLab: read_api для чтения, api для записи. SSH-ключи не подходят для REST API.',
       tokenDocs:'Как создать токен', verified:'Верифицировано', failed:'Проверка не пройдена', unverified:'Не проверено', edited:'Ключ изменён — сохраните для проверки',
       verificationDetail:'Подключение проверено в указанное время; права на репозитории проверяются отдельно.', verificationWarning:'Сохранено, но подключиться не удалось. Проверьте токен, сервер и права доступа.',
+      treesTitle:'Ветки в сессиях', treesHint:'Действующие значения по воркспейсам: настройки организации, ужесточённые воркспейсом. Меняются в конфиге строки плагина.',
+      workspace:'Воркспейс', level:'Уровень', placement:'Где пишут сессии', source:'Кем задан', notes:'Примечания',
+      tree:'Своё дерево', in_place:'На месте', git:'git', folder:'папка', default:'по умолчанию', organization:'организация', session:'сессия', none:'—',
     };
     const styles = `
 .workain-forge-settings{padding:20px;max-width:1100px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}
@@ -54,6 +60,7 @@ window.__ModuleLoader__.load({
 .workain-forge-settings details{margin-top:8px}.workain-forge-settings summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font-size:12px}
 .workain-forge-settings .forge-picker{max-height:200px;overflow:auto;padding:8px 0}
 .workain-forge-settings .forge-option{display:flex;align-items:center;gap:8px;margin-top:8px;overflow-wrap:anywhere}
+.workain-forge-settings .forge-trees{margin-top:24px}.workain-forge-settings .forge-trees h2{margin-bottom:4px}
 .workain-forge-settings .forge-status{min-height:24px;margin-bottom:8px;color:var(--dsw-alias-label-secondary)}
 `;
     function Row({connection, state, busy, perform, t, newRow, close}) {
@@ -146,7 +153,23 @@ window.__ModuleLoader__.load({
           h('tbody',null,...(state?.connections??[]).map(connection=>h(Row,{key:connection.id,connection,state,busy,perform,t})),
             draft?h(Row,{key:draft.id,connection:draft,state,busy,perform,t,newRow:true,close:()=>setDraft(null)}):null,
             state&&!state.connections.length&&!draft?h('tr',null,h('td',{colSpan:4},t('empty'))):null))),
+        h(BranchesInSessions,{views:state?.branchesInSessions,t}),
       );
+    }
+
+    function BranchesInSessions({views,t}) {
+      if(!views)return null;
+      const row = view => h('tr',{key:view.id},
+        h('td',null,view.title||view.id,h('div',{className:'forge-hint'},t(view.kind))),
+        h('td',null,view.placement.level),
+        h('td',null,t(view.placement.placement),h('div',{className:'forge-hint'},view.placement.reason)),
+        h('td',null,t(view.sources.level)),
+        h('td',null,view.ignored.length?view.ignored.map((line,index)=>h('div',{key:index,className:'forge-hint'},line)):t('none')));
+      const head = h('thead',null,h('tr',null,...['workspace','level','placement','source','notes'].map(key=>h('th',{key,scope:'col'},t(key)))));
+      return h('div',{className:'forge-trees'},
+        h('h2',null,t('treesTitle')),
+        h('p',{className:'forge-hint'},t('treesHint')),
+        h('div',{className:'forge-table-wrap'},h('table',null,head,h('tbody',null,...views.map(row)))));
     }
 
     function PluginItem({view,t}) {

@@ -208,7 +208,7 @@ Resolution: start from system, apply organization, then workspace, then session.
 and a lower layer may only move it towards *stricter*: a session may raise L2 to L3 but not lower L3 to L2; may drop
 `stacked` from the allowed child set but not add `share`; may turn `allow_tag_push` off but not on. A loosening value
 at a lower layer is **ignored and reported** (settings card warning, and a line in the session notice), never
-silently applied **[D]**. An org admin may mark a key `locked: true`, which also refuses tightening by a workspace
+silently applied **[D]**. An org admin may lock keys (`locked: [level, …]` in the organization layer), which also refuses tightening by a workspace
 (for keys where uniformity matters, such as `pool.root`).
 
 Strictness orders (left = loosest): level `L0 < L1 < L2 < L3 < L4`; `l2_mode ask < auto`; placement
@@ -709,7 +709,7 @@ Sizes: S ≤ 1 day, M ≤ 3 days, L > 3 days.
 | Phase | Delivers | Size | Operator can then |
 |---|---|---|---|
 | **W1.0** (this PR) | own per-session tree in `@workain/dsh-forge`: settings read org → workspace (level, tree kind, template, base, pool); plugin-owned mirror with fresh bounded fetch; tree = `clone --shared` of a Host-only mirror outside the canonical (no hardlinks; `worktree` refused); first step held until ready; write guard (`confineWorkspaceRoot` patch); children's trees flat (survive a parent's archive; W1.0 removes nothing); re-point plan script (dry-run); tests with mutations | M–L | enable the plugin's tree mode on a workspace: a new dsh session in `harness-control` works in its own tree from fresh `main`, the canonical is untouched |
-| W1.1 | auto-L0 for non-git workspaces | S | no git question where there is nothing to offer |
+| W1.1 | settings: organization → workspace → session (session tightens only; a subagent inherits its parent's), `locked` keys, per-key sources, auto-L0 for non-git workspaces, effective values per workspace in the plugin card (read-only), plugin typecheck | S–M | see per workspace which level applies and why |
 | W1.2 | settings UI (org card, workspace block, effective values), session tightening, L1, L2-ask tick, L3 create-or-pick dialog, enforcement for API/agent sessions, branch rename after the first message, `git_policy` handed to the gateway | M + M | choose levels per workspace in the UI; L3 enforceable |
 | W1.3 | smart archiving lifecycle, dsh **and** hc: triggers, capture, verify, push, restore on wake/resume, order rule, retention, cap; hc wake re-provision | M (dsh) + M (hc) | reclaim disk safely; sleeping trees stop accumulating; L3 can become the default (C6) |
 | W1.4 | child modes in dsh `subagent` and hc `spawn_child_session`, parent chooses within policy; L4 preset | M | stacked children for code |

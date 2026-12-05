@@ -37,7 +37,7 @@
 
 ## Ветки в сессиях: свои деревья (W1.0, harness-control#2263)
 
-Дизайн целиком — [docs/branches-in-sessions.ru.md](docs/branches-in-sessions.ru.md) (английская версия — [docs/branches-in-sessions.md](docs/branches-in-sessions.md)). В W1.0 реализовано следующее.
+Дизайн целиком — [docs/branches-in-sessions.ru.md](docs/branches-in-sessions.ru.md) (английская версия — [docs/branches-in-sessions.md](docs/branches-in-sessions.md)). Реализованы W1.0 и W1.1 (настройки).
 
 Режим включается только конфигом строки плагина в профиле Host (уровень организации). Без ключа `branchesInSessions` плагин деревьев не создаёт.
 
@@ -51,9 +51,16 @@ branchesInSessions:
   base: { fetch_timeout_ms: 15000, fetch_fresh_ms: 60000, on_fetch_failure: stale, default_branch: null }
   pool: { root: null }     # null = <родитель checkout>/.worktrees/dsh
   guard: { require: true }
+  locked: [level]          # ключи, которые workspace и сессия не меняют вовсе (даже в сторону строгости)
   workspaces:              # переопределения workspace: только ужесточение; более мягкое значение игнорируется с предупреждением в логе
     <workspaceId>: { level: L3, tree: { kind: clone }, base: { on_fetch_failure: fail } }
 ```
+
+Слои: умолчание → организация → workspace → сессия. Упорядоченные ключи (`level`, `l2_mode` с порядком `ask < auto`, `shared`, `tree.kind`, `base.on_fetch_failure`, `guard.require`) нижний слой может только ужесточить; `branch.template`, `branch.prefix`, `base.default_branch` workspace задаёт свободно; `base.fetch_*` и `pool.root` — только организация. Сессия может задать `level`, `l2_mode`, `base.on_fetch_failure`, `guard.require` (параметр старта или порождения; в W1.1 — через `setSessionSettings` плагина, источник появится в W1.2/W1.4); субагент без своих значений берёт значения родителя. Неизвестный ключ, неверное значение или ключ, который слой не может задавать, — ошибка загрузки. Каждое отвергнутое значение пишется в лог Host и показывается в карточке настроек.
+
+Авто-L0: workspace, чей путь не git checkout, всегда L0 (пишет на месте), какой бы уровень ни был задан; не-git режимы — W2.
+
+Карточка плагина (Plugins → GitHub и GitLab) показывает блок «Ветки в сессиях»: для каждого workspace — тип (git/папка), действующий уровень, где пишут сессии и почему, кем задан уровень и отвергнутые значения. Только чтение: значения меняются в конфиге строки плагина.
 
 Перед шагом агента: если сессия в git-workspace на уровне L2+ (или L1 на общем checkout), плагин делает fetch `origin/<default>` в собственное bare-зеркало пула с лимитом времени. Базой никогда не становится локальный HEAD checkout; при неудачном fetch берётся последний известный `origin/<default>`, а при `fail` шаг отклоняется. Затем плагин создаёт дерево в `<пул>/ws-<id>/trees/<ветка>-<сессия>` (`git clone --shared`: объекты читаются из зеркала, ни один файл не связан hardlink с зеркалом или checkout; зеркало пишет только Host), переводит туда рабочую папку и ограничивает корень записи песочницы этим деревом через `sandboxPolicy.confineWorkspaceRoot`. Если Host этого не умеет и `guard.require: true`, шаг отклоняется. Субагент, который работает в папке дерева, ограничивается тем же деревом; дерево ищется только по путям пула, которые вычисляет Host, а реестр внутри дерева не читается. Деревья лежат рядом друг с другом, а не вложенно; W1.0 ничего не удаляет, поэтому дерево ребёнка переживает архивацию родителя. URL remote в дереве и зеркале хранится без учётных данных. Реестр — `<пул>/ws-<id>/registry.json`, вне деревьев. Инструмент `session_tree` показывает сессии её дерево, базу и признак устаревшей базы.
 
@@ -62,6 +69,10 @@ branchesInSessions:
 План перенастройки импортированных workspace (только чтение, решение C7): `node scripts/repoint-workspaces.mjs --dsh-home <копия DSH_HOME> --level L2`. Скрипт печатает переопределения `branchesInSessions.workspaces` для workspace, чей путь — git checkout, и ничего не записывает.
 
 ## Сборка и проверка
+
+Проверка типов: `npm run typecheck` (`tsconfig.json`: `connections.ts`, `transport.ts`, `trees/`, тесты деревьев и настроек).
+
+Зеркало пула (`mirror.git`) нельзя чистить `git gc --prune` или `git prune` вручную, пока есть деревья: они читают его объекты через alternates.
 
 Для тестов в checkout форка сначала выполните `pnpm install --frozen-lockfile` из корня: тест Loader использует тестовую инфраструктуру и credentials-local монорепозитория. Затем из этой папки:
 

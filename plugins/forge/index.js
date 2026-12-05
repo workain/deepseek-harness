@@ -18,9 +18,10 @@ export function apply(ctx, config = {}) {
     if (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647) throw new Error(`workain-forge: ${key} must be a positive bounded integer.`);
   }
   // Session trees (harness-control#2263): off unless the profile configures branchesInSessions.
-  if (config.branchesInSessions !== undefined) applyTrees(ctx, config.branchesInSessions);
+  const trees = config.branchesInSessions === undefined ? undefined : applyTrees(ctx, config.branchesInSessions);
   const manager = new ConnectionManager(ctx.credentials);
-  const settings = async () => ({...await manager.list(), workspaces: (await ctx.workspaceRegistry.list()).map(({id, title}) => ({id, title}))});
+  const settings = async () => ({...await manager.list(), workspaces: (await ctx.workspaceRegistry.list()).map(({id, title}) => ({id, title})),
+    ...(trees === undefined ? {} : {branchesInSessions: await trees.workspaceSettings()})});
   const redact = (value, token) => JSON.stringify(value ?? null).split(JSON.stringify(token).slice(1, -1)).join('[REDACTED]').split(token).join('[REDACTED]');
   const lifetime = new AbortController();
   const pending = new Set();

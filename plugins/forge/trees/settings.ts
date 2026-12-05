@@ -1,7 +1,13 @@
-/** "Branches in sessions" settings: validation at load and organization → workspace resolution where a workspace may only tighten. */
+/**
+ * "Branches in sessions" settings (harness-control#2263): validation at load and the organization →
+ * workspace → session resolution. Every key is declared once in {@link KEYS} with the layers that may
+ * set it and, for ordered keys, a strictness order; a lower layer may only move an ordered key towards
+ * stricter values, may not touch a key the organization locked, and every refused value is reported.
+ */
 
 export const LEVELS = ['L0', 'L1', 'L2', 'L3', 'L4'] as const
 export type Level = typeof LEVELS[number]
+/** `auto` is stricter than `ask`: the tree is created without offering the shared checkout. */
 export type L2Mode = 'ask' | 'auto'
 export type FetchFailure = 'stale' | 'fail'
 /**
@@ -11,6 +17,10 @@ export type FetchFailure = 'stale' | 'fail'
  * refs (harness-control#2263 ROAST R1 B3).
  */
 export type TreeKind = 'clone'
+/** Workspace kind inferred from the workspace path: `.git` present, or a plain folder. */
+export type WorkspaceKind = 'git' | 'folder'
+/** Layer a value came from. */
+export type Layer = 'default' | 'organization' | 'workspace' | 'session'
 
 /** Effective settings for one session. */
 export interface TreeSettings {
@@ -25,174 +35,209 @@ export interface TreeSettings {
   guard: { require: boolean }
 }
 
-/** Resolved settings plus the workspace values that tried to loosen an organization value and were ignored. */
+/** Resolved settings with the layer each key came from and the lower-layer values that were refused. */
 export interface ResolvedSettings extends TreeSettings {
+  /** Dotted setting name (as written in the config) → the layer its effective value came from. */
+  sources: Record<string, Layer>
+  /** One line per refused value: a loosening attempt or a change of a locked key. */
   ignored: string[]
 }
 
-/** Validated plugin configuration: the organization layer and the per-workspace overrides. */
+/** Raw values of one layer, keyed by dotted setting name, already validated. */
+export type LayerValues = Readonly<Record<string, unknown>>
+
+/** Validated plugin configuration. */
 export interface BranchesConfig {
-  organization: TreeSettings
-  workspaces: Record<string, WorkspaceOverride>
+  organization: LayerValues
+  workspaces: Readonly<Record<string, LayerValues>>
+  /** Settings lower layers may not change at all, not even to tighten. */
+  locked: readonly string[]
 }
 
-/** Keys a workspace may set. Pool location and fetch timings stay organization-wide. */
-export interface WorkspaceOverride {
-  level?: Level
-  l2Mode?: L2Mode
-  shared?: boolean
-  tree?: { kind?: TreeKind }
-  branch?: { template?: string; prefix?: string }
-  base?: { onFetchFailure?: FetchFailure; defaultBranch?: string }
-  guard?: { require?: boolean }
+type Check = (value: unknown) => boolean
+interface KeySpec {
+  /** Expected value, for error messages. */
+  expected: string
+  check: Check
+  /** Loosest first. Absent: an unordered value the permitted layers may replace. */
+  order?: readonly unknown[]
+  /** Layers below the organization that may set it. */
+  layers: readonly ('workspace' | 'session')[]
+  default: unknown
 }
 
-type Raw = Record<string, unknown>
+const isText: Check = value => typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\0\n]/.test(value)
+const isPrefix: Check = value => typeof value === 'string' && value.length <= 40 && !/[\0\n]/.test(value)
+const isDuration: Check = value => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 86_400_000
+const isAbsolute: Check = value => typeof value === 'string' && value.startsWith('/') && !value.includes('\0') && !value.split('/').includes('..')
+const oneOf = (values: readonly unknown[]): Check => value => values.includes(value)
 
-const ORGANIZATION_KEYS = ['level', 'l2_mode', 'shared', 'tree', 'branch', 'base', 'pool', 'guard', 'workspaces']
-const WORKSPACE_KEYS = ['level', 'l2_mode', 'shared', 'tree', 'branch', 'base', 'guard']
+/** Every setting, by its dotted config name. */
+const KEYS: Record<string, KeySpec> = {
+  level: { expected: 'one of L0, L1, L2, L3, L4', check: oneOf(LEVELS), order: LEVELS, layers: ['workspace', 'session'], default: 'L2' },
+  l2_mode: { expected: '"ask" or "auto"', check: oneOf(['ask', 'auto']), order: ['ask', 'auto'], layers: ['workspace', 'session'], default: 'auto' },
+  shared: { expected: 'a boolean', check: oneOf([false, true]), order: [false, true], layers: ['workspace'], default: true },
+  'tree.kind': { expected: '"clone"', check: oneOf(['clone']), order: ['clone'], layers: ['workspace'], default: 'clone' },
+  'branch.template': { expected: 'a non-empty template', check: isText, layers: ['workspace'], default: '{issue?issue-{issue}-}{slug}' },
+  'branch.prefix': { expected: 'a short prefix', check: isPrefix, layers: ['workspace'], default: 'dsh/' },
+  'base.fetch_timeout_ms': { expected: 'a positive number of milliseconds up to one day', check: isDuration, layers: [], default: 15_000 },
+  'base.fetch_fresh_ms': { expected: 'a positive number of milliseconds up to one day', check: isDuration, layers: [], default: 60_000 },
+  'base.on_fetch_failure': { expected: '"stale" or "fail"', check: oneOf(['stale', 'fail']), order: ['stale', 'fail'], layers: ['workspace', 'session'], default: 'stale' },
+  'base.default_branch': { expected: 'a branch name', check: isText, layers: ['workspace'], default: null },
+  'pool.root': { expected: 'an absolute path without ".." segments', check: isAbsolute, layers: [], default: null },
+  'guard.require': { expected: 'a boolean', check: oneOf([false, true]), order: [false, true], layers: ['workspace', 'session'], default: true },
+}
+
+/** Dotted names of every setting, for UIs and the effective-settings report. */
+export const SETTING_NAMES: readonly string[] = Object.keys(KEYS)
 
 function fail(path: string, message: string): never {
   throw new Error(`workain-forge: branchesInSessions${path} ${message}`)
 }
 
-function object(value: unknown, path: string, keys: readonly string[]): Raw {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) fail(path, 'must be an object.')
-  for (const key of Object.keys(value)) if (!keys.includes(key)) fail(`${path}.${key}`, 'is not a known setting.')
-  return value as Raw
-}
-
-function optional<T>(raw: Raw, key: string, path: string, check: (value: unknown) => value is T, expected: string): T | undefined {
-  if (raw[key] === undefined) return undefined
-  if (!check(raw[key])) fail(`${path}.${key}`, `must be ${expected}.`)
-  return raw[key]
-}
-
-const isLevel = (value: unknown): value is Level => LEVELS.includes(value as Level)
-const isMode = (value: unknown): value is L2Mode => value === 'ask' || value === 'auto'
-const isKind = (value: unknown): value is TreeKind => value === 'clone'
-const isFailure = (value: unknown): value is FetchFailure => value === 'stale' || value === 'fail'
-const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
-const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\0\n]/.test(value)
-const isPrefix = (value: unknown): value is string => typeof value === 'string' && value.length <= 40 && !/[\0\n]/.test(value)
-const isDuration = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 86_400_000
-const isAbsolute = (value: unknown): value is string => typeof value === 'string' && value.startsWith('/') && !value.includes('\0') && !value.split('/').includes('..')
-
-const DEFAULTS: TreeSettings = {
-  level: 'L2',
-  l2Mode: 'auto',
-  shared: true,
-  tree: { kind: 'clone' },
-  branch: { template: '{issue?issue-{issue}-}{slug}', prefix: 'dsh/' },
-  base: { fetchTimeoutMs: 15_000, fetchFreshMs: 60_000, onFetchFailure: 'stale', defaultBranch: null },
-  pool: { root: null },
-  guard: { require: true },
-}
-
-const WORKSPACE_BASE_KEYS = ['on_fetch_failure', 'default_branch']
-const ORGANIZATION_BASE_KEYS = ['fetch_timeout_ms', 'fetch_fresh_ms', ...WORKSPACE_BASE_KEYS]
-
-function override(raw: Raw, path: string, baseKeys: readonly string[] = WORKSPACE_BASE_KEYS): WorkspaceOverride {
-  const branch = raw.branch === undefined ? undefined : object(raw.branch, `${path}.branch`, ['template', 'prefix'])
-  const base = raw.base === undefined ? undefined : object(raw.base, `${path}.base`, baseKeys)
-  const guard = raw.guard === undefined ? undefined : object(raw.guard, `${path}.guard`, ['require'])
-  const tree = raw.tree === undefined ? undefined : object(raw.tree, `${path}.tree`, ['kind'])
-  if (tree?.kind === 'worktree') fail(`${path}.tree.kind`, 'cannot be "worktree" yet: a linked worktree writes the repository the Host fetches into, so session-written config and refs would reach Host Git. Use "clone".')
-  return {
-    level: optional(raw, 'level', path, isLevel, 'one of L0, L1, L2, L3, L4'),
-    l2Mode: optional(raw, 'l2_mode', path, isMode, '"ask" or "auto"'),
-    shared: optional(raw, 'shared', path, isBoolean, 'a boolean'),
-    ...tree === undefined ? {} : { tree: { kind: optional(tree, 'kind', `${path}.tree`, isKind, '"clone"') } },
-    ...branch === undefined ? {} : { branch: {
-      template: optional(branch, 'template', `${path}.branch`, isText, 'a non-empty template'),
-      prefix: optional(branch, 'prefix', `${path}.branch`, isPrefix, 'a short prefix'),
-    } },
-    ...base === undefined ? {} : { base: {
-      onFetchFailure: optional(base, 'on_fetch_failure', `${path}.base`, isFailure, '"stale" or "fail"'),
-      defaultBranch: optional(base, 'default_branch', `${path}.base`, isText, 'a branch name'),
-    } },
-    ...guard === undefined ? {} : { guard: { require: optional(guard, 'require', `${path}.guard`, isBoolean, 'a boolean') } },
-  }
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**
- * Validate the plugin's `branchesInSessions` config; any unknown key or invalid value fails the plugin load.
+ * Validate one layer's nested values against the keys that layer may set.
+ * @param raw - nested object as written in the config (snake_case keys).
+ * @param path - config path for error messages, e.g. `.workspaces.ws1`.
+ * @param layer - which layer the object belongs to.
+ * @param extra - additional top-level keys this object may carry (handled by the caller).
+ * @returns the values by dotted name.
+ */
+function parseLayer(raw: unknown, path: string, layer: 'organization' | 'workspace' | 'session', extra: readonly string[] = []): Record<string, unknown> {
+  const allowed = SETTING_NAMES.filter(name => layer === 'organization' || KEYS[name]!.layers.includes(layer))
+  const values: Record<string, unknown> = {}
+  const walk = (node: unknown, prefix: string) => {
+    if (!isObject(node)) fail(`${path}${prefix === '' ? '' : `.${prefix.slice(0, -1)}`}`, 'must be an object.')
+    for (const [key, value] of Object.entries(node)) {
+      const name = `${prefix}${key}`
+      if (prefix === '' && extra.includes(key)) continue
+      if (name === 'tree.kind' && value === 'worktree') fail(`${path}.tree.kind`, 'cannot be "worktree" yet: a linked worktree writes the repository the Host fetches into, so session-written config and refs would reach Host Git. Use "clone".')
+      if (allowed.includes(name)) {
+        if (value === undefined) continue
+        if (!KEYS[name]!.check(value)) fail(`${path}.${name}`, `must be ${KEYS[name]!.expected}.`)
+        values[name] = value
+      } else if (allowed.some(candidate => candidate.startsWith(`${name}.`))) walk(value, `${name}.`)
+      else fail(`${path}.${name}`, SETTING_NAMES.includes(name) || SETTING_NAMES.some(candidate => candidate.startsWith(`${name}.`)) ? `cannot be set at the ${layer} layer.` : 'is not a known setting.')
+    }
+  }
+  walk(raw, '')
+  return values
+}
+
+/**
+ * Validate the plugin's `branchesInSessions` config; any unknown key, invalid value, or key set at a
+ * layer that may not set it fails the plugin load.
  * @param value - the raw config object from the Host profile.
- * @returns the organization settings with defaults applied and the validated workspace overrides.
+ * @returns the organization values, the workspace overrides and the locked keys.
  */
 export function parseConfig(value: unknown): BranchesConfig {
-  const raw = object(value, '', ORGANIZATION_KEYS)
-  const own = override(raw, '', ORGANIZATION_BASE_KEYS)
-  const base = raw.base === undefined ? {} : object(raw.base, '.base', ORGANIZATION_BASE_KEYS)
-  const pool = raw.pool === undefined ? {} : object(raw.pool, '.pool', ['root'])
-  const organization: TreeSettings = {
-    level: own.level ?? DEFAULTS.level,
-    l2Mode: own.l2Mode ?? DEFAULTS.l2Mode,
-    shared: own.shared ?? DEFAULTS.shared,
-    tree: { kind: own.tree?.kind ?? DEFAULTS.tree.kind },
-    branch: { template: own.branch?.template ?? DEFAULTS.branch.template, prefix: own.branch?.prefix ?? DEFAULTS.branch.prefix },
-    base: {
-      fetchTimeoutMs: optional(base, 'fetch_timeout_ms', '.base', isDuration, 'a positive number of milliseconds up to one day') ?? DEFAULTS.base.fetchTimeoutMs,
-      fetchFreshMs: optional(base, 'fetch_fresh_ms', '.base', isDuration, 'a positive number of milliseconds up to one day') ?? DEFAULTS.base.fetchFreshMs,
-      onFetchFailure: own.base?.onFetchFailure ?? DEFAULTS.base.onFetchFailure,
-      defaultBranch: own.base?.defaultBranch ?? DEFAULTS.base.defaultBranch,
-    },
-    pool: { root: optional(pool, 'root', '.pool', isAbsolute, 'an absolute path without ".." segments') ?? DEFAULTS.pool.root },
-    guard: { require: own.guard?.require ?? DEFAULTS.guard.require },
-  }
-  const workspaces: Record<string, WorkspaceOverride> = {}
+  const organization = parseLayer(value, '', 'organization', ['workspaces', 'locked'])
+  const raw = value as Record<string, unknown>
+  const locked = raw.locked === undefined ? [] : raw.locked
+  if (!Array.isArray(locked) || !locked.every(name => typeof name === 'string' && SETTING_NAMES.includes(name))) fail('.locked', `must be a list of setting names (${SETTING_NAMES.join(', ')}).`)
+  const workspaces: Record<string, LayerValues> = {}
   if (raw.workspaces !== undefined) {
-    const entries = object(raw.workspaces, '.workspaces', Object.keys(raw.workspaces as Raw))
-    for (const [id, entry] of Object.entries(entries)) workspaces[id] = override(object(entry, `.workspaces.${id}`, WORKSPACE_KEYS), `.workspaces.${id}`)
+    if (!isObject(raw.workspaces)) fail('.workspaces', 'must be an object keyed by workspace id.')
+    for (const [id, entry] of Object.entries(raw.workspaces)) workspaces[id] = parseLayer(entry, `.workspaces.${id}`, 'workspace')
   }
-  return { organization, workspaces }
-}
-
-/** Keep the stricter of two ordered values; report the attempted loosening. */
-function tighten<T>(name: string, current: T, wanted: T | undefined, order: readonly T[], ignored: string[]): T {
-  if (wanted === undefined) return current
-  if (order.indexOf(wanted) >= order.indexOf(current)) return wanted
-  ignored.push(`${name}: workspace sets ${String(wanted)}, organization requires ${String(current)}`)
-  return current
+  return { organization, workspaces, locked: locked as string[] }
 }
 
 /**
- * Resolve the effective settings of one session from the organization layer and its workspace's override.
- * Ordered keys may only move towards stricter values; a looser workspace value is ignored and reported.
+ * Validate a session's own settings (a start option or a spawn parameter). Only keys a session may
+ * set are accepted; whether they tighten is decided by {@link resolveSettings}.
+ * @param value - nested object with snake_case keys, or undefined.
+ * @returns the session values.
+ * @throws when a key is unknown, invalid, or not settable by a session.
+ */
+export function parseSessionSettings(value: unknown): LayerValues {
+  return value === undefined ? {} : parseLayer(value, '.session', 'session')
+}
+
+/**
+ * Resolve the effective settings of one session: defaults, then the organization, the workspace and
+ * the session. Ordered keys only move towards stricter values; unordered keys are replaced; a locked
+ * key keeps the organization value. Every refused lower-layer value is reported in `ignored`.
  * @param config - validated configuration.
  * @param workspaceId - the session's workspace, or undefined when it has none.
- * @returns the effective settings and the ignored loosening attempts.
+ * @param session - the session's own values from {@link parseSessionSettings}.
+ * @returns the effective settings with per-key sources and the refused values.
  */
-export function resolveSettings(config: BranchesConfig, workspaceId: string | undefined): ResolvedSettings {
-  const org = config.organization
-  const ws = workspaceId === undefined ? undefined : config.workspaces[workspaceId]
+export function resolveSettings(config: BranchesConfig, workspaceId: string | undefined, session: LayerValues = {}): ResolvedSettings {
+  const values: Record<string, unknown> = {}
+  const sources: Record<string, Layer> = {}
   const ignored: string[] = []
+  const workspace = workspaceId === undefined ? {} : config.workspaces[workspaceId] ?? {}
+  for (const [name, spec] of Object.entries(KEYS)) {
+    let value = spec.default; let source: Layer = 'default'
+    if (name in config.organization) { value = config.organization[name]; source = 'organization' }
+    for (const [layer, layerValues] of [['workspace', workspace], ['session', session]] as const) {
+      if (!(name in layerValues)) continue
+      const wanted = layerValues[name]
+      if (wanted === value) continue
+      if (config.locked.includes(name)) { ignored.push(`${name}: ${layer} sets ${String(wanted)}, but the organization locked it at ${String(value)}`); continue }
+      if (spec.order !== undefined && spec.order.indexOf(wanted) < spec.order.indexOf(value)) { ignored.push(`${name}: ${layer} sets ${String(wanted)}, ${source} requires ${String(value)}`); continue }
+      value = wanted; source = layer
+    }
+    values[name] = value; sources[name] = source
+  }
   return {
-    level: tighten('level', org.level, ws?.level, LEVELS, ignored),
-    l2Mode: tighten('l2_mode', org.l2Mode, ws?.l2Mode, ['ask', 'auto'], ignored),
-    shared: tighten('shared', org.shared, ws?.shared, [false, true], ignored),
-    tree: { kind: tighten('tree.kind', org.tree.kind, ws?.tree?.kind, ['clone'], ignored) },
-    branch: { template: ws?.branch?.template ?? org.branch.template, prefix: ws?.branch?.prefix ?? org.branch.prefix },
+    level: values.level as Level,
+    l2Mode: values.l2_mode as L2Mode,
+    shared: values.shared as boolean,
+    tree: { kind: values['tree.kind'] as TreeKind },
+    branch: { template: values['branch.template'] as string, prefix: values['branch.prefix'] as string },
     base: {
-      ...org.base,
-      onFetchFailure: tighten('base.on_fetch_failure', org.base.onFetchFailure, ws?.base?.onFetchFailure, ['stale', 'fail'], ignored),
-      defaultBranch: ws?.base?.defaultBranch ?? org.base.defaultBranch,
+      fetchTimeoutMs: values['base.fetch_timeout_ms'] as number,
+      fetchFreshMs: values['base.fetch_fresh_ms'] as number,
+      onFetchFailure: values['base.on_fetch_failure'] as FetchFailure,
+      defaultBranch: values['base.default_branch'] as string | null,
     },
-    pool: org.pool,
-    guard: { require: tighten('guard.require', org.guard.require, ws?.guard?.require, [false, true], ignored) },
+    pool: { root: values['pool.root'] as string | null },
+    guard: { require: values['guard.require'] as boolean },
+    sources,
     ignored,
   }
 }
 
+/** Where a session writes, and why. */
+export interface Placement {
+  /** `tree`: own tree outside the shared checkout; `in_place`: the workspace directory itself. */
+  placement: 'tree' | 'in_place'
+  /** Effective level after workspace-kind rules (a non-git workspace is always L0). */
+  level: Level
+  reason: string
+}
+
 /**
- * Whether the session must work in its own tree. L1 on a shared checkout behaves as L2. Until the
- * W1.2 start dialog and the W1.6 first-write trigger exist, both L2 modes create the tree before the
+ * Decide where a session writes. A non-git workspace is L0 whatever the configured level (auto-L0:
+ * there is no branch or tree to offer; non-git placements are W2). L1 on a shared checkout behaves as
+ * L2. Until the W1.6 first-write trigger exists, both L2 modes place the session in a tree before its
  * first step, so no L2 session writes a shared checkout.
+ * @param settings - effective settings.
+ * @param kind - the workspace kind.
+ * @returns the placement, the effective level and a one-line reason.
+ */
+export function placementOf(settings: TreeSettings, kind: WorkspaceKind): Placement {
+  if (kind === 'folder') return { placement: 'in_place', level: 'L0', reason: `not a git checkout: auto-L0 (configured ${settings.level})` }
+  switch (settings.level) {
+    case 'L0': return { placement: 'in_place', level: 'L0', reason: 'L0: writes in place' }
+    case 'L1': return settings.shared
+      ? { placement: 'tree', level: 'L1', reason: 'L1 on a shared checkout behaves as L2' }
+      : { placement: 'in_place', level: 'L1', reason: 'L1 on a checkout held by one session' }
+    case 'L2': case 'L3': case 'L4': return { placement: 'tree', level: settings.level, reason: `${settings.level}: own tree` }
+  }
+}
+
+/**
+ * Whether the session must work in its own tree in a git workspace.
  * @param settings - effective settings.
  * @returns true for L2, L3, L4, and for L1 on a shared checkout.
  */
 export function needsTree(settings: TreeSettings): boolean {
-  if (settings.level === 'L0') return false
-  if (settings.level === 'L1') return settings.shared
-  return true
+  return placementOf(settings, 'git').placement === 'tree'
 }

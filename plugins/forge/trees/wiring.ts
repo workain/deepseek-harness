@@ -10,11 +10,11 @@ import { realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { git } from './git.ts'
 import { TreePool, type TreeRecord } from './pool.ts'
-import { needsTree, parseConfig, resolveSettings } from './settings.ts'
+import { parseConfig, parseSessionSettings, placementOf, resolveSettings, type Layer, type LayerValues, type Placement, type TreeSettings } from './settings.ts'
 
-interface SessionLike { id: unknown; header: { cwd?: string } }
+interface SessionLike { id: unknown; header: { cwd?: string; parentSession?: unknown } }
 interface AgentLike { session: SessionLike }
-interface WorkspaceLike { id: string; path?: string; sessionIds?: readonly unknown[] }
+interface WorkspaceLike { id: string; title?: string; path?: string; sessionIds?: readonly unknown[] }
 
 /** Services the wiring uses; a structural subset of the plugin context. */
 export interface TreeContext {
@@ -32,11 +32,30 @@ interface SandboxPolicyLike {
   confineWorkspaceRoot?(session: SessionLike, directory: string): () => unknown
 }
 
+/** Effective settings of one workspace, as shown by the settings card. */
+export interface WorkspaceSettingsView {
+  id: string
+  title?: string
+  kind: 'git' | 'folder'
+  placement: Placement
+  settings: TreeSettings
+  sources: Record<string, Layer>
+  ignored: string[]
+}
+
 /** The tree wiring's handles, returned for tests and disposal. */
 export interface TreeWiring {
   pool: TreePool
   /** The tree each live session is confined to. */
   confinedPath(session: SessionLike): string | undefined
+  /**
+   * Record a session's own settings (a start option or a spawn parameter). They can only tighten the
+   * organization and workspace values; a subagent without its own values uses its parent's.
+   * @throws when a key is unknown, invalid, or not settable by a session.
+   */
+  setSessionSettings(sessionId: string, raw: unknown): void
+  /** Effective settings of every registered workspace, with sources and refused values. */
+  workspaceSettings(): Promise<WorkspaceSettingsView[]>
 }
 
 const GIT_PROBE_MS = 30_000
@@ -58,6 +77,10 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
   const confinements = new WeakMap<SessionLike, Confinement>()
   const owned = new Map<string, TreeRecord>()
   const pending = new WeakMap<SessionLike, Promise<void>>()
+  // Held for the Host's lifetime; W1.2 records start options in the session log and re-registers them on resume.
+  const sessionValues = new Map<string, LayerValues>()
+  const sessionSettingsOf = (session: SessionLike): LayerValues =>
+    sessionValues.get(String(session.id)) ?? (session.header.parentSession === undefined ? {} : sessionValues.get(String(session.header.parentSession)) ?? {})
 
   const workspaceOf = async (session: SessionLike, cwd: string): Promise<WorkspaceLike | undefined> => {
     const workspaces = [...await ctx.workspaceRegistry.list()]
@@ -132,13 +155,13 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
       return
     }
     const workspace = await workspaceOf(session, cwd)
-    const settings = resolveSettings(config, workspace?.id)
+    if (workspace === undefined) return
+    const settings = resolveSettings(config, workspace.id, sessionSettingsOf(session))
     for (const message of settings.ignored) ctx.logger?.warn?.(`workain-forge: ${message}`)
-    if (workspace === undefined || !needsTree(settings)) return
     // The source is the workspace's own checkout: a session working elsewhere (say, its own repository in a
     // temporary directory) gets no tree from it, and Host Git never runs in that directory.
     const source = await sourceOf(workspace)
-    if (source === undefined) return
+    if (placementOf(settings, source === undefined ? 'folder' : 'git').placement !== 'tree' || source === undefined) return
     const below = relative(source, await realpath(cwd).catch(() => cwd))
     if (below === '..' || below.startsWith('../')) return
     guardAvailable(session, settings.guard.require)
@@ -185,5 +208,18 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     },
   }))
 
-  return { pool, confinedPath: session => confinements.get(session)?.path }
+  return {
+    pool,
+    confinedPath: session => confinements.get(session)?.path,
+    setSessionSettings: (sessionId, raw) => { sessionValues.set(sessionId, parseSessionSettings(raw)) },
+    workspaceSettings: async () => {
+      const views: WorkspaceSettingsView[] = []
+      for (const workspace of await ctx.workspaceRegistry.list()) {
+        const { sources, ignored, ...settings } = resolveSettings(config, workspace.id)
+        const kind = await sourceOf(workspace) === undefined ? 'folder' : 'git'
+        views.push({ id: workspace.id, ...workspace.title === undefined ? {} : { title: workspace.title }, kind, placement: placementOf(settings, kind), settings, sources, ignored })
+      }
+      return views
+    },
+  }
 }
