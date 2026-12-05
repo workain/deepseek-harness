@@ -29,9 +29,10 @@
 2. **One settings model**, organization → workspace → session, where a lower layer may only **tighten** (§3).
 3. A writing session in a shared git repository gets **its own tree outside the shared checkout**, branched from a
    **freshly fetched `origin/<default>`**, named by a **template** (§4).
-4. The tree is a **per-session clone that shares object files by hardlink** with a plugin-owned pool mirror, not a
-   linked `git worktree` of the shared checkout. A linked worktree must write the shared `.git` to commit, so it
-   cannot be protected (R5 U1). **To confirm: C1.**
+4. The tree type is a setting, `tree.kind`. The default is a **per-session clone that shares object files by hardlink**
+   with a plugin-owned pool mirror. The alternative is a linked `git worktree` of that mirror. Neither is ever linked
+   to the shared checkout: a tree linked to the checkout must write the checkout's `.git` to commit, so it cannot be
+   protected (R5 U1). **C1 is still open (§0.4).**
 5. The session's **write sandbox moves from the shared checkout to its tree** (a small `sandbox-policy` patch in the
    fork). Today it is pinned to the session's original directory, which for an imported workspace *is* the shared
    checkout (§4.5).
@@ -67,14 +68,28 @@
 
 | # | Question | Recommendation |
 |---|---|---|
-| C1 | Session tree = per-session clone with hardlinked objects (strong isolation, own stash/hooks/config) instead of a linked `git worktree` (shared `.git`, cannot be write-protected) | **Clone** (§4.1) |
+| C1 | Session tree = per-session clone with hardlinked objects (strong isolation, own stash/hooks/config) instead of a linked `git worktree` (shared `.git`, cannot be write-protected) | **Setting `tree.kind`, default clone** (§4.1) — open, see §0.4 |
 | C2 | The fork patch that moves the write sandbox root to the tree (`sandbox-policy`), shipped with the next Host build | **Yes** (§4.5) |
 | C3 | Archive refs: pushed to the code host under `refs/dsh/archive/…` when allowed, tracked content only; ignored files (`.env`) stay local only | **Yes** (§5.4) |
 | C4 | Default reclaim triggers: session archived, disk pressure, per-workspace cap, and an *idle* policy (sleeping ≥ 7 days). Idle reclaim **archives**, it never deletes | **Yes** (§5.2) |
-| C5 | Archive retention default: keep every archive of a session that still exists; after the session is deleted, keep its newest archive | **Yes** (§5.7) |
+| C5 | Archive retention: a setting; default last 3 archives of a live session, last 1 after deletion, optional age limit | **Setting** (§5.7) — open, see §0.4 |
 | C6 | Default level for shared code repositories: L3 once W1.2 and W1.3 are in; L2-auto until then | **Yes** (§3.5) |
 | C7 | Re-pointing imported repo workspaces: keep the workspace on the canonical path (protected by the guard) rather than moving it to an anchor clone | **Keep path + guard** (§7.4) |
 | C8 | Verb limits (no tag push, no branch delete, no push to the default branch, no force push) on by default for every agent session | **Yes** (§3.6) |
+
+### 0.4 Operator answers (2026-12-05, recorded on harness-control#2263)
+
+| # | Answer | Effect on this design |
+|---|---|---|
+| C1 | **Open.** The operator asked why not `git worktree`, the industry standard. Interim decision: the tree type is a **setting** `tree.kind: clone \| worktree`, default `clone` on a shared server | §4.1; W1.0 builds both behind one abstraction |
+| C2 | Yes | §4.5 |
+| C3 | Whose archives are pushed, and where, is a **setting** (the user or workspace decides for user projects) | §5.4, `archive.push` / `archive.push_remote` at every layer |
+| C4 | Yes; backlog: admin **disk monitoring** (by org / workspace / user / session: trees, archives) and **disk quotas** per org / workspace / user | §5.2; phases W1.7, W1.8 in §8 |
+| C5 | **Open.** Proposed: retention as a setting, default last **3** archives for a live session, last **1** after deletion, plus an optional age limit for archives | §5.7 |
+| C6 | All values are organization / workspace settings; the proposed values are only defaults | §3.5 |
+| C7, C8 | Yes | §7.4, §3.6 |
+| Q2 | Yes: hc keeps linked worktrees + archive + order rule; revisit after W1.3 | §5.9 |
+| Q3 | Yes: 7 days as an unmeasured start | §5.2 |
 
 ---
 
@@ -224,11 +239,13 @@ branchesInSessions:
     fetch_fresh_ms: 60000       # skip the fetch if the mirror was fetched this recently
     on_fetch_failure: stale     # stale (use last fetched origin/<default>, say so) | fail
     default_branch: auto        # auto (origin/HEAD) | <name>
+  tree:
+    kind: clone                 # clone | worktree   (C1, §4.1; workspace may tighten worktree → clone)
   pool:
     root: auto                  # auto = <parent of the canonical>/.worktrees/dsh ; absolute path otherwise
   setup:
     command: null               # e.g. "pnpm install --frozen-lockfile"; runs in the tree, sandboxed
-    copy_ignored: [".env"]      # ignored files copied from the canonical into a new tree (never pushed)
+    copy_ignored: []            # ignored files copied into a new tree; empty by default because .env files hold credentials (G1); never pushed
   guard:
     source_write: deny          # deny (sandbox root moved to the tree) | warn
     require: true               # refuse to start a writing step when the guard is unavailable on this Host
@@ -254,10 +271,11 @@ branchesInSessions:
     cap: { trees_per_workspace: 20, bytes_per_workspace: 20G }
     capture_ignored: [".env", ".env.*"]
     capture_ignored_max_bytes: 50M
-    push: when_allowed          # never | when_allowed | always_tracked
+    push: when_allowed          # never | when_allowed   — whose archives leave the machine (C3): org / workspace / user setting
+    push_remote: origin         # which remote receives refs/dsh/archive/* (e.g. a private backup remote)
     verify: true
     restore_on_wake: auto       # auto | ask | never
-    retention: { live_session: all, deleted_session: newest }
+    retention: { live_session: 3, deleted_session: 1, max_age_days: null }   # C5 proposal, open
   side_effects:                 # outbox classes (W3)
     email.send: approve
     calendar.write: approve
@@ -288,6 +306,8 @@ branch name with `/` replaced by `--` plus `-<session 8hex>`, so the directory n
 renamed after the first message. A template the org sets cannot produce the default branch name (refused at save).
 
 ### 3.5 Defaults per workspace kind
+
+Every value below is a **default** of an organization or workspace setting (C6); none is hard-wired.
 
 v1 inference: `.git` present → git; else folder. Binary = file extension list (docx/pptx/xlsx/…). Finer kinds later
 ([REV] §4.6).
@@ -329,14 +349,26 @@ v1 inference: `.git` present → git; else folder. Binary = file extension list 
 
 ## 4. Session trees
 
-### 4.1 Clone with shared objects, not a linked worktree (C1)
+### 4.1 Tree type: clone with shared objects, or a linked worktree of the pool mirror (C1, setting `tree.kind`)
+
+`git worktree` is the standard on a developer's own machine, where one person owns the repository and every tree.
+Here the repository is shared by many sessions on one server, which changes three things: a linked tree must write
+the common `.git` to commit; deleting the host repository loses the linked trees' state (today's incident); and
+stash, hooks and config are shared. Both types are therefore offered, behind one abstraction, as the setting
+`tree.kind`:
+
+- `clone` (default on a shared server): a self-contained clone whose objects are hardlinked from the pool mirror.
+- `worktree`: a linked worktree **of the plugin's pool mirror**, never of the source checkout. The session receives
+  the mirror as its one extra writable directory, so the canonical checkout stays protected; sibling sessions of the
+  same workspace share the mirror's refs, config and stash.
+
 
 A linked `git worktree` keeps its objects, refs, config and hooks in the **common** `.git` of the checkout it was
 created from; committing in the tree writes there. So a linked tree of the canonical can never be write-protected
 from its session (R5 U1: `git -C <source> commit`, `update-ref main`, config and hook writes all succeeded). A
 linked tree of *any* shared repository has the same property against its siblings.
 
-| | Linked worktree of the canonical (upstream, hc today) | Linked worktree of a pool repo | **Per-session clone, hardlinked objects (proposed)** |
+| | Linked worktree of the canonical (upstream, hc today) | `worktree`: linked worktree of the pool mirror | **`clone`: per-session clone, hardlinked objects (default)** |
 |---|---|---|---|
 | Session can write the canonical's `.git` | yes | no | **no** |
 | Session can write sibling sessions' refs/config/hooks | yes | yes | **no** |
@@ -460,7 +492,8 @@ commit is captured, their working changes are not (listed as skipped).
 
 - **Always** in the pool mirror (`mirror.git`), outside the tree: `git -C mirror.git fetch <tree> A:refs/dsh/archive/…`
   plus the branch as `refs/dsh/branches/<session>/<branch>`. The mirror survives the tree.
-- **Pushed** to the code host when `archive.push` allows and `git_policy` permits pushing that repo: only a *tracked*
+- **Pushed** to `archive.push_remote` when `archive.push` allows (a setting at organization, workspace and, for a
+  user's own projects, user level, C3) and `git_policy` permits pushing that repo: only a *tracked*
   variant `A'` (same as A but with ignored files removed from W) goes to `refs/dsh/archive/<session>/<stamp>`;
   ignored files (`.env`) **never leave the machine**. Custom refs outside `refs/heads` do not appear as branches and
   do not trigger CI on GitHub.
@@ -493,11 +526,14 @@ would have prevented today's lost commit (host repo deleted before its linked tr
 its nested child). Our dsh trees are self-contained (no dependants by construction); the rule still guards the
 mirror (which may have dependants after a future `--shared` optimisation) and is required for hc's linked worktrees.
 
-### 5.7 Retention (C5)
+### 5.7 Retention (C5, open)
 
-Archives are small next to trees (shared objects, one commit). Default: keep **all** archives of a session that still
-exists; after a session is deleted keep its **newest** archive; never delete by age alone (decision 6). Settings:
-`retention.live_session: all | <count>`, `retention.deleted_session: newest | all | none`. A pushed archive follows
+Archives are small next to trees (shared objects, one commit). A session gets several archives only when it is
+reclaimed, restored and reclaimed again; each one is the state at that reclaim. Retention is a setting
+(`retention.live_session: <count> | all`, `retention.deleted_session: <count> | all | none`,
+`retention.max_age_days: <days> | null`). Proposed defaults: the last **3** archives of a live session, the last **1**
+after the session is deleted, no age limit. An age limit applies to archives only; trees are never deleted by age
+(decision 6), and the newest archive of a live session is never removed by age. A pushed archive follows
 the same rule on the remote; deletion of remote archive refs is a branch-delete-class verb and goes through the
 same policy as any other ref deletion.
 
@@ -659,7 +695,7 @@ Sizes: S ≤ 1 day, M ≤ 3 days, L > 3 days.
 
 | Phase | Delivers | Size | Operator can then |
 |---|---|---|---|
-| **W1.0** (this PR) | own per-session tree in `@workain/dsh-forge`: settings read org → workspace (level, template, base, pool); plugin-owned mirror with fresh bounded fetch; tree = hardlinked clone outside the canonical; first step held until ready; write guard (`confineWorkspaceRoot` patch); children's trees flat (survive a parent's archive; W1.0 removes nothing); re-point plan script (dry-run); tests with mutations | M–L | enable the plugin's tree mode on a workspace: a new dsh session in `harness-control` works in its own tree from fresh `main`, the canonical is untouched |
+| **W1.0** (this PR) | own per-session tree in `@workain/dsh-forge`: settings read org → workspace (level, tree kind, template, base, pool); plugin-owned mirror with fresh bounded fetch; tree = hardlinked clone outside the canonical; first step held until ready; write guard (`confineWorkspaceRoot` patch); children's trees flat (survive a parent's archive; W1.0 removes nothing); re-point plan script (dry-run); tests with mutations | M–L | enable the plugin's tree mode on a workspace: a new dsh session in `harness-control` works in its own tree from fresh `main`, the canonical is untouched |
 | W1.1 | auto-L0 for non-git workspaces | S | no git question where there is nothing to offer |
 | W1.2 | settings UI (org card, workspace block, effective values), session tightening, L1, L2-ask tick, L3 create-or-pick dialog, enforcement for API/agent sessions, branch rename after the first message, `git_policy` handed to the gateway | M + M | choose levels per workspace in the UI; L3 enforceable |
 | W1.3 | smart archiving lifecycle, dsh **and** hc: triggers, capture, verify, push, restore on wake/resume, order rule, retention, cap; hc wake re-provision | M (dsh) + M (hc) | reclaim disk safely; sleeping trees stop accumulating; L3 can become the default (C6) |
@@ -668,6 +704,8 @@ Sizes: S ≤ 1 day, M ≤ 3 days, L > 3 days.
 | W1.6 | L2-auto first-write trigger | S–M | quiet default for single-user repos |
 | W2 | non-git placements: scratch (via sandbox root), draft copy, lock; workspace-kind inference beyond `.git` | L | research and documents get the same ladder |
 | W3 | outbox / `side_effects`; checkpoints covering shell edits | L | external actions gated |
+| W1.7 | admin disk monitoring: disk used by trees and archives per organization / workspace / user / session, trend, top consumers (hc admin console; dsh admin page) | M | see where disk goes before it runs out |
+| W1.8 | disk quotas per organization / workspace / user; at the quota the `cap` trigger archives (never deletes) the longest-sleeping trees, and new trees are refused with a clear message | M | bound each tenant's disk |
 | hc#2264 | broker → resolver → git proxy; verb policy enforcement | (epic) | G5/G7 enforced, not advisory |
 
 Critical path to "L3 default in fleet repos": W1.0 → W1.2 ∥ W1.3 → switch the org default.
@@ -676,7 +714,7 @@ Critical path to "L3 default in fleet repos": W1.0 → W1.2 ∥ W1.3 → switch 
 
 ## 9. Open questions
 
-1. C1–C8 above.
+1. C1 (tree type default) and C5 (retention defaults) — §0.4.
 2. hc trees: stay linked worktrees (with archive + order rule) or move to the same clone model? Recommendation: stay,
    revisit after W1.3.
 3. Idle threshold: 7 days is a proposal with no measurement behind it; the wake frequency of sleepers was not
