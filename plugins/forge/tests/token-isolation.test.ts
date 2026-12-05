@@ -208,12 +208,15 @@ test('without a loaded key requests fail with a settings instruction and never r
   assert.equal(host.calls.length, 0)
 })
 
-/** ROAST R1 PoC: the agent shell sends SIGUSR1 to the Host, then takes a heap snapshot through the inspector on 127.0.0.1:9229. */
+/**
+ * ROAST R1 PoC: the agent shell sends SIGUSR1 to the Host, then takes a heap snapshot through the inspector on 127.0.0.1:9229.
+ * The signal is sent twice (ROAST R2 note B), so a guard that only survives the first one is caught.
+ */
 function sigusr1Shell(canary: string): Promise<string> {
   const probe = `
 const fs = require('node:fs'); const canary = fs.readFileSync(0, 'utf8')
-process.kill(process.ppid, 'SIGUSR1')
 ;(async () => {
+  for (let i = 0; i < 2; i++) { process.kill(process.ppid, 'SIGUSR1'); await new Promise(r => setTimeout(r, 300)) }
   let list
   for (let i = 0; i < 20 && !list; i++) { try { list = await (await fetch('http://127.0.0.1:9229/json/list')).json() } catch { await new Promise(r => setTimeout(r, 100)) } }
   if (!list) { process.stdout.write('NO-INSPECTOR'); return }
