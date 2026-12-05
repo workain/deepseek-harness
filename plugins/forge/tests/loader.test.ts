@@ -53,7 +53,7 @@ test('YAML Loader composition commits owner settings and retracts registrations 
   const output = await tools.get('forge_connection').execute({}, {agent:{session:{id:'session'}}, signal:new AbortController().signal})
   assert.equal(JSON.parse(output).id, 'work')
   assert.ok(!output.includes('loader-secret'))
-  assert.ok((await readFile(join(root, 'credentials.yaml'), 'utf8')).includes('loader-secret'))
+  assert.ok(!(await readFile(join(root, 'credentials.yaml'), 'utf8')).includes('loader-secret'), 'the credential file never holds a code-host token')
   await ctx.fiber.dispose()
   assert.equal(tools.size, 0)
   assert.equal(routes.size, 0)

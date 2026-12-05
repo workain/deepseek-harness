@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
       gitlabHint:'GitLab personal access token: read_api for reading, api for writes. SSH keys do not work with REST API.',
       tokenDocs:'How to create a token', verified:'Verified', failed:'Verification failed', unverified:'Not verified', edited:'Key changed — save to verify',
       verificationDetail:'Connected at the recorded time; repository permissions must be checked separately.', verificationWarning:'Saved, but connection verification failed. Check the token, server and access rights.',
+      notLoaded:'Key not loaded: keys are kept in memory only. Enter it again after a Harness restart.', rotate:'An earlier version stored this key in plain text. Revoke it at the code host and enter a new one.',
     };
     const ru = {
       description:'Общие токены доступа GitHub и GitLab с привязкой к воркспейсам.',
@@ -31,6 +32,7 @@ window.__ModuleLoader__.load({
       gitlabHint:'Персональный токен GitLab: read_api для чтения, api для записи. SSH-ключи не подходят для REST API.',
       tokenDocs:'Как создать токен', verified:'Верифицировано', failed:'Проверка не пройдена', unverified:'Не проверено', edited:'Ключ изменён — сохраните для проверки',
       verificationDetail:'Подключение проверено в указанное время; права на репозитории проверяются отдельно.', verificationWarning:'Сохранено, но подключиться не удалось. Проверьте токен, сервер и права доступа.',
+      notLoaded:'Ключ не загружен: ключи хранятся только в памяти. Введите его снова после перезапуска Harness.', rotate:'Прежняя версия хранила этот ключ открытым текстом. Отзовите его в сервисе и введите новый.',
     };
     const styles = `
 .workain-forge-settings{padding:20px;max-width:1100px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}
@@ -95,7 +97,9 @@ window.__ModuleLoader__.load({
           placeholder:newRow?t('enter'):t('stored'),disabled:busy,onChange:edit(setToken)}),
           h('p',{className:'forge-hint'},t(provider==='github'?'githubHint':'gitlabHint'),' ',h('a',{href:docs,target:'_blank',rel:'noopener noreferrer'},t('tokenDocs'))),
           h('span',{title:[t('verificationDetail'),connection.verification?.checkedAt].filter(Boolean).join(' ')},h(Tag,{tone:status==='verified'?'success':status==='failed'?'warning':'neutral'},label)),
-          status==='verified'&&connection.verification?.login?h('div',{className:'forge-hint'},connection.verification.login):null),
+          status==='verified'&&connection.verification?.login?h('div',{className:'forge-hint'},connection.verification.login):null,
+          !newRow&&!token&&connection.tokenState==='missing'?h('div',null,h(Tag,{tone:'warning'},t('notLoaded'))):null,
+          !newRow&&!token&&connection.rotateToken?h('div',null,h(Tag,{tone:'warning'},t('rotate'))):null),
         h('td',null,h('div',{className:'forge-chips'},...selected.map(id=>{const title=workspaces.find(w=>w.id===id)?.title||id;return h('span',{key:id,className:'forge-chip'},h('span',{className:'forge-chip-label',title},title),h(Button,{size:'sm',type:'button','aria-label':t('removeWorkspace')+': '+title,disabled:busy,onClick:()=>{setSelected(selected.filter(item=>item!==id));setDirty(true);}},'×'));})),
           h('details',null,h('summary',null,t('choose')),
             h('div',{className:'forge-actions'},h(Button,{size:'sm',type:'button',disabled:busy,onClick:chooseAll},t('all')),h(Button,{size:'sm',type:'button',disabled:busy,onClick:()=>{setSelected([]);setDirty(true);}},t('clear'))),
