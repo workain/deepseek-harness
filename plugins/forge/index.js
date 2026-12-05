@@ -1,5 +1,7 @@
 // Shared connections are owned by this plugin; model tools cannot configure or select credentials.
+// Tokens are held in this process's memory only (credential.ts); writes always require one-time approval.
 import { ConnectionManager, ConnectionError } from './connections.ts';
+import { SecretHolder, localCredentialClient } from './credential.ts';
 import { requestJson, TransportError } from './transport.ts';
 
 export const name = 'workain-forge';
@@ -16,9 +18,10 @@ export function apply(ctx, config = {}) {
   for (const [key,value] of Object.entries(options)) {
     if (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647) throw new Error(`workain-forge: ${key} must be a positive bounded integer.`);
   }
-  const manager = new ConnectionManager(ctx.credentials);
+  const holder = new SecretHolder();
+  const manager = new ConnectionManager(ctx.credentials, holder);
+  const credentials = localCredentialClient(manager, holder);
   const settings = async () => ({...await manager.list(), workspaces: (await ctx.workspaceRegistry.list()).map(({id, title}) => ({id, title}))});
-  const redact = (value, token) => JSON.stringify(value ?? null).split(JSON.stringify(token).slice(1, -1)).join('[REDACTED]').split(token).join('[REDACTED]');
   const lifetime = new AbortController();
   const pending = new Set();
   const track = operation => {
@@ -78,9 +81,9 @@ export function apply(ctx, config = {}) {
           case 'unbindWorkspace': await manager.unbindWorkspace(input.workspaceId); break;
           case 'unbindFolder': await manager.unbindFolder(input.folder); break;
           case 'test': {
-            const connection = await manager.resolve({folder: '.', connectionId: input.id});
-            const user = await requestJson(connection, {path:'user', signal}, options);
-            return response(JSON.parse(redact({login: user?.login ?? user?.username ?? null}, connection.token)));
+            const resolution = await credentials.resolveCredential({target:{protocol:'https', path:'user'}, purpose:'read'}, {folder: '.', connectionId: input.id});
+            const user = await credentials.callWithCredential(resolution, {path:'user', signal}, options);
+            return response({login: user?.login ?? user?.username ?? null});
           }
           default: return response({error:'Unknown operation'}, 400);
         }
@@ -106,8 +109,8 @@ export function apply(ctx, config = {}) {
     parameters:{type:'object', properties:{}, additionalProperties:false},
     output:{schema:{type:'string'}, render:(_args,result)=>[{type:'text',text:result}]},
     execute:(_args,exec)=>track(async()=> {
-      const selected = await manager.resolve(await context(exec));
-      const {token, ...metadata} = selected;
+      const {rotateToken, ...metadata} = await manager.resolve(await context(exec));
+      void rotateToken;
       return JSON.stringify(metadata);
     }),
   });
@@ -122,35 +125,33 @@ export function apply(ctx, config = {}) {
       if (!args || typeof args.path !== 'string' || args.path.length > 8192) throw new Error('Invalid API request.');
       const method = args.method ?? 'GET';
       if (!['GET','POST','PUT','PATCH','DELETE'].includes(method)) throw new Error('Unsupported method.');
-      const selectedContext = await context(exec);
-      const selected = await manager.resolve(selectedContext);
+      const purpose = method === 'GET' ? 'read' : 'write';
+      const credentialRequest = {target:{protocol:'https', path:args.path.split('?')[0]}, purpose};
+      const selected = await credentials.resolveCredential(credentialRequest, await context(exec));
       // Repository APIs only: no account credentials, administration, OAuth, or key-management endpoints.
       let pathname;
-      try { pathname = selected.provider === 'github' ? decodeURIComponent(args.path.split('?')[0]) : args.path.split('?')[0]; }
+      try { pathname = selected.serviceType === 'github' ? decodeURIComponent(args.path.split('?')[0]) : args.path.split('?')[0]; }
       catch { throw new Error('Invalid API path encoding.'); }
-      const allowed = selected.provider === 'github'
+      const allowed = selected.serviceType === 'github'
         ? /^repos\/[^/]+\/[^/]+\/(issues|pulls|actions|branches|commits|contents)(\/|$)/.test(pathname)
         : /^projects\/[^/]+\/(issues|merge_requests|pipelines|jobs|repository)(\/|$)/.test(pathname);
       // GitHub places credential management below actions as well as account APIs.
-      const sensitive = selected.provider === 'github' && /^repos\/[^/]+\/[^/]+\/actions\/(secrets|variables|runners)(\/|$)/.test(pathname);
+      const sensitive = selected.serviceType === 'github' && /^repos\/[^/]+\/[^/]+\/actions\/(secrets|variables|runners)(\/|$)/.test(pathname);
       if (!allowed || sensitive) throw new Error('Only repository issue, change request, CI and source APIs are supported.');
       if (method === 'GET' && args.body !== undefined && args.body !== '') throw new Error('GET requests cannot have a body.');
       if (args.body !== undefined && (typeof args.body !== 'string' || Buffer.byteLength(args.body) > LIMIT)) throw new Error('Invalid request body.');
       const body = args.body === undefined || args.body === '' ? undefined : JSON.parse(args.body);
+      // Every write needs a one-time human approval; no permission preset, including full access, skips it.
       if (method !== 'GET') {
-        const fullAccess = ctx.permissionPresets?.current(exec.agent.session) === 'danger-full-access';
-         if (!fullAccess) {
-           const approval = await ctx.approval.request({agent:exec.agent,toolName:'forge_request',callId:exec.callId,
-          reason:`${selected.name}: ${method} ${args.path}\n${args.body ?? ''}`,signal:AbortSignal.any([exec.signal,lifetime.signal])});
+        const approval = await ctx.approval.request({agent:exec.agent,toolName:'forge_request',callId:exec.callId,
+          reason:`${selected.label}: ${method} ${args.path}\n${args.body ?? ''}`,signal:AbortSignal.any([exec.signal,lifetime.signal])});
         if (approval !== 'allowed-once') throw new Error('Code-host write was not approved.');
-         }
         // Never approve against one token/binding and dispatch using a different account after a settings edit.
-        const current = await manager.resolve(await context(exec));
+        const current = await credentials.resolveCredential(credentialRequest, await context(exec));
         if (JSON.stringify(current) !== JSON.stringify(selected)) throw new Error('Connection changed; review a new request.');
       }
       const signal = AbortSignal.any([exec.signal, lifetime.signal]);
-      const result = await requestJson(selected,{path:args.path,method,body,signal},options);
-      return redact(result, selected.token);
+      return JSON.stringify(await credentials.callWithCredential(selected,{path:args.path,method,body,signal},options));
     }),
   });
 }

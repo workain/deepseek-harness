@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import { ConnectionManager, normalizeHost, type CredentialStore } from '../connections.ts'
 import { requestJson } from '../transport.ts'
+import { SecretHolder } from '../credential.ts'
 
 function fixture() {
   let current: CredentialRecord | undefined
@@ -10,21 +11,25 @@ function fixture() {
     async readRecord() { return structuredClone(current) },
     async modifyRecord(_key, mutate) { const next = await mutate(structuredClone(current)); if (next) current = next; return current },
   }
-  return { manager: new ConnectionManager(store, async path => path), store }
+  const holder = new SecretHolder()
+  const held = (id: string) => holder.withHeld(id, holder.version(id), async token => token)
+  return { manager: new ConnectionManager(store, holder, async path => path), store, holder, held }
 }
 const a = { id: 'personal', name: 'Personal', provider: 'github' as const, host: 'github.com' }
 const b = { id: 'work', name: 'Work', provider: 'gitlab' as const, host: 'git.example.test' }
 
 test('atomic credential configuration hides tokens and requires explicit binding', async () => {
-  const { manager } = fixture()
+  const { manager, held, store } = fixture()
   await manager.saveConnection(a, 'secret-a')
   await assert.rejects(manager.resolve({ folder: '/repo' }), { code: 'unbound' })
   await manager.bindWorkspace('workspace-one', a.id)
-  assert.equal((await manager.resolve({ workspaceId: 'workspace-one', folder: '/repo' })).token, 'secret-a')
+  assert.equal((await manager.resolve({ workspaceId: 'workspace-one', folder: '/repo' })).id, a.id)
+  assert.equal(await held(a.id), 'secret-a')
   assert.ok(!JSON.stringify(await manager.list()).includes('secret-a'))
+  assert.ok(!JSON.stringify(await store.readRecord('ignored' as never)).includes('secret-a'), 'the persisted record never holds a token')
   await assert.rejects(manager.resolve({ workspaceId: 'workspace-two', folder: '/repo' }), { code: 'unbound' })
   await manager.saveConnection(a, 'rotated')
-  assert.equal((await manager.resolve({ workspaceId: 'workspace-one', folder: '/repo' })).token, 'rotated')
+  assert.equal(await held(a.id), 'rotated')
 })
 
 test('longest canonical folder wins; sibling prefix cannot inherit authority', async () => {
@@ -40,11 +45,12 @@ test('longest canonical folder wins; sibling prefix cannot inherit authority', a
 })
 
 test('removal atomically removes token and every binding; host changes cannot carry old token', async () => {
-  const { manager, store } = fixture()
+  const { manager, store, holder } = fixture()
   await manager.saveConnection(a, 'secret-a')
   await manager.bindWorkspace('one', a.id); await manager.bindFolder('/repo', a.id)
   await assert.rejects(manager.saveConnection({ ...a, host: 'other.test' }), { code: 'invalid' })
   await manager.removeConnection(a.id)
+  assert.equal(holder.version(a.id), 0)
   assert.deepEqual(await manager.list(), { connections: [], workspaceBindings: {}, folderBindings: {} })
   await assert.rejects(manager.resolve({ folder: '/repo' }), { code: 'unbound' })
   await store.modifyRecord('ignored' as never, async () => ({ kind: 'grant', payload: { version: 1, connections: [], workspaceBindings: { one: 'missing' }, folderBindings: {} } }))
