@@ -34,6 +34,22 @@ export interface TreeSettings {
   pool: { root: string | null }
   guard: { require: boolean }
   archive: ArchiveSettings
+  children: ChildSettings
+}
+
+/**
+ * Where a child session works (design §2.4): `share` the parent's tree; `stacked` an own tree from the
+ * parent's committed tip on `<parent-branch>--<child>`; `fresh` an own tree from fresh `origin/<default>`;
+ * `read_only` a detached tree at the parent's committed tip that the child cannot write.
+ */
+export const CHILD_MODES = ['share', 'stacked', 'fresh', 'read_only'] as const
+export type ChildMode = typeof CHILD_MODES[number]
+
+/** Child policy: the modes a parent may choose, and the mode of a child that chose none. */
+export interface ChildSettings {
+  allowed: readonly ChildMode[]
+  /** Null: `stacked` at L4, `share` otherwise. */
+  default: ChildMode | null
 }
 
 /** Smart-archiving settings (design §5). */
@@ -77,6 +93,8 @@ interface KeySpec {
   check: Check
   /** Loosest first. Absent: an unordered value the permitted layers may replace. */
   order?: readonly unknown[]
+  /** A list a lower layer may only narrow to a subset of. */
+  subset?: true
   /** Layers below the organization that may set it. */
   layers: readonly ('workspace' | 'session')[]
   default: unknown
@@ -90,6 +108,7 @@ const oneOf = (values: readonly unknown[]): Check => value => values.includes(va
 const isCount = (min: number, max: number): Check => value => Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max
 const isNullableCount = (min: number, max: number): Check => value => value === null || isCount(min, max)(value)
 const isSubsetOf = (values: readonly string[]): Check => value => Array.isArray(value) && value.every(item => values.includes(item)) && new Set(value).size === value.length
+const isNonEmptySubsetOf = (values: readonly string[]): Check => value => isSubsetOf(values)(value) && (value as unknown[]).length > 0
 const isGlobList: Check = value => Array.isArray(value) && value.length <= 50 && value.every(item => typeof item === 'string' && item.length > 0 && item.length <= 200 && !/[\0\n]/.test(item) && !item.startsWith('/') && !item.split('/').includes('..'))
 const isRemote: Check = value => typeof value === 'string' && (/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(value) || /^(https:\/\/|ssh:\/\/|file:\/\/\/)[^\s@]+$/.test(value))
 
@@ -123,6 +142,8 @@ const KEYS: Record<string, KeySpec> = {
   'archive.retention.live_session': { expected: 'a whole number from 1 to 1000', check: isCount(1, 1000), layers: ['workspace'], default: 3 },
   'archive.retention.deleted_session': { expected: 'a whole number from 0 to 1000', check: isCount(0, 1000), layers: ['workspace'], default: 1 },
   'archive.retention.max_age_days': { expected: 'null or a whole number of days from 1 to 36500', check: isNullableCount(1, 36_500), layers: ['workspace'], default: null },
+  'children.allowed': { expected: `a non-empty list of ${CHILD_MODES.join(', ')}`, check: isNonEmptySubsetOf(CHILD_MODES), subset: true, layers: ['workspace'], default: [...CHILD_MODES] },
+  'children.default': { expected: `null or one of ${CHILD_MODES.join(', ')}`, check: value => value === null || oneOf(CHILD_MODES)(value), layers: ['workspace'], default: null },
   'archive.sweep_interval_ms': { expected: 'milliseconds from one minute to one day', check: isCount(60_000, 86_400_000), layers: [], default: 3_600_000 },
 }
 
@@ -154,6 +175,7 @@ function parseLayer(raw: unknown, path: string, layer: 'organization' | 'workspa
       const name = `${prefix}${key}`
       if (prefix === '' && extra.includes(key)) continue
       if (name === 'archive.restore_on_wake' && value === 'ask') fail(`${path}.archive.restore_on_wake`, 'cannot be "ask" yet: the restore card needs the session UI. Use "auto" or "never".')
+      if (name === 'children.allowed' && Array.isArray(value) && value.some(mode => mode === 'own_files' || mode === 'stage_only')) fail(`${path}.children.allowed`, 'cannot list "own_files" or "stage_only" yet: per-file write limits and the outbox are not built. Use share, stacked, fresh or read_only.')
       if (name === 'tree.kind' && value === 'worktree') fail(`${path}.tree.kind`, 'cannot be "worktree" yet: a linked worktree writes the repository the Host fetches into, so session-written config and refs would reach Host Git. Use "clone".')
       if (allowed.includes(name)) {
         if (value === undefined) continue
@@ -219,6 +241,7 @@ export function resolveSettings(config: BranchesConfig, workspaceId: string | un
       const wanted = layerValues[name]
       if (wanted === value) continue
       if (config.locked.includes(name)) { ignored.push(`${name}: ${layer} sets ${String(wanted)}, but the organization locked it at ${String(value)}`); continue }
+      if (spec.subset === true && !(wanted as unknown[]).every(item => (value as unknown[]).includes(item))) { ignored.push(`${name}: ${layer} sets ${String(wanted)}, ${source} allows only ${String(value)}`); continue }
       if (spec.order !== undefined && spec.order.indexOf(wanted) < spec.order.indexOf(value)) { ignored.push(`${name}: ${layer} sets ${String(wanted)}, ${source} requires ${String(value)}`); continue }
       value = wanted; source = layer
     }
@@ -255,6 +278,7 @@ export function resolveSettings(config: BranchesConfig, workspaceId: string | un
       },
       sweepIntervalMs: values['archive.sweep_interval_ms'] as number,
     },
+    children: { allowed: values['children.allowed'] as ChildMode[], default: values['children.default'] as ChildMode | null },
     sources,
     ignored,
   }
@@ -287,6 +311,18 @@ export function placementOf(settings: TreeSettings, kind: WorkspaceKind): Placem
       : { placement: 'in_place', level: 'L1', reason: 'L1 on a checkout held by one session' }
     case 'L2': case 'L3': case 'L4': return { placement: 'tree', level: settings.level, reason: `${settings.level}: own tree` }
   }
+}
+
+/**
+ * The mode of a child that chose none: `children.default`, else `stacked` at L4 and `share` below; when
+ * that mode is not allowed, the first allowed of `stacked`, `read_only`, `fresh`, `share`.
+ * @param settings - the parent's effective settings.
+ * @returns the child mode.
+ */
+export function defaultChildMode(settings: TreeSettings): ChildMode {
+  const wanted = settings.children.default ?? (settings.level === 'L4' ? 'stacked' : 'share')
+  if (settings.children.allowed.includes(wanted)) return wanted
+  return (['stacked', 'read_only', 'fresh', 'share'] as const).find(mode => settings.children.allowed.includes(mode))!
 }
 
 /**

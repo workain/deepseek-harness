@@ -43,7 +43,24 @@ export interface TreeRecord {
   archives?: ArchiveEntry[]
   /** The archive the tree was last restored from. */
   restoredFrom?: string | null
+  /**
+   * How the tree started (W1.4/W1.5): `own` from fresh `origin/<default>`; `stacked`, `fresh` or `read_only`
+   * for a child (design §2.4); `picked` on an existing `origin/<branch>`. Absent on W1.0–W1.3 records: `own`.
+   */
+  mode?: TreeMode
+  /** A tree prepared by a parent for its next child; the first child of that parent that enters it claims it. */
+  reservedFor?: string | null
 }
+
+/** How a tree started; see {@link TreeRecord.mode}. */
+export type TreeMode = 'own' | 'stacked' | 'fresh' | 'read_only' | 'picked'
+
+/** Where a new tree starts instead of fresh `origin/<default>`. */
+export type TreeStart =
+  /** A commit already in the mirror (a parent's or another tree's branch tip). */
+  | { kind: 'commit'; commit: string }
+  /** An existing remote branch, fetched into the mirror with the base fetch bounds; the tree checks it out under the same name. */
+  | { kind: 'origin'; branch: string }
 
 /** One archive of a tree, stored in the pool mirror (design §5.3). */
 export interface ArchiveEntry {
@@ -79,6 +96,14 @@ export interface CreateTreeRequest {
   settings: TreeSettings
   vars: Omit<NameVariables, 'session'>
   signal?: AbortSignal
+  /** Registry key and tree directory label; the session id unless the tree is reserved for a parent's next child. */
+  key?: string
+  /** Start point; fresh `origin/<default>` when absent. */
+  start?: TreeStart
+  /** Branch name to use (a numeric suffix keeps it unique) instead of the template; null checks the start out detached. */
+  branch?: string | null
+  mode?: TreeMode
+  reservedFor?: string
 }
 
 export const GIT_TIMEOUT_MS = 600_000
@@ -246,7 +271,8 @@ export class TreePool {
     return this.exclusive(workspaceDir, async () => {
       await mkdir(join(workspaceDir, 'trees'), { recursive: true })
       const registry = await this.readRegistry(workspaceDir)
-      const existing = registry.trees[request.sessionId]
+      const key = request.key ?? request.sessionId
+      const existing = registry.trees[key]
       if (existing !== undefined) return existing
       const run = (cwd: string, args: string[], allow?: number[], config?: Record<string, string>) =>
         git(args, { cwd, timeoutMs: GIT_TIMEOUT_MS, allow, config: cwd === mirror ? { ...MIRROR_CONFIG, ...config } : config, signal })
@@ -272,30 +298,52 @@ export class TreePool {
           staleReason = `fetch of origin/${defaultBranch} failed: ${error.message}`
         }
       }
-      const base = await run(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${defaultBranch}^{commit}`], [0, 1])
-      if (base.code !== 0) throw new Error(`workain-forge: no origin/${defaultBranch} is known for ${source}${staleReason === null ? '' : `; ${staleReason}`}.`)
+      let baseRef = `refs/remotes/origin/${defaultBranch}`
+      const start = request.start
+      if (start?.kind === 'origin') {
+        await run(mirror, ['check-ref-format', `refs/heads/${start.branch}`])
+        baseRef = `refs/remotes/origin/${start.branch}`
+        // Bounded like the base fetch; a picked branch that cannot be fetched is never guessed from a stale copy.
+        await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', `+refs/heads/${start.branch}:${baseRef}`],
+          { cwd: mirror, timeoutMs: settings.base.fetchTimeoutMs, config: MIRROR_CONFIG, signal })
+      }
+      const base = start?.kind === 'commit'
+        ? await run(mirror, ['rev-parse', '--verify', '--quiet', `${start.commit}^{commit}`], [0, 1, 128])
+        : await run(mirror, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], [0, 1])
+      if (base.code !== 0) throw new Error(start?.kind === 'commit' ? `workain-forge: the start commit ${start.commit} is not in the pool mirror.` : `workain-forge: no ${baseRef.slice('refs/remotes/'.length)} is known for ${source}${staleReason === null ? '' : `; ${staleReason}`}.`)
       const baseCommit = base.stdout.trim()
       const taken = new Set(Object.values(registry.trees).map(record => record.branch))
-      const first = branchName(settings.branch.template, settings.branch.prefix, { ...request.vars, session: sessionLabel(request.sessionId) }, defaultBranch)
-      let branch = first
-      for (let suffix = 2; taken.has(branch); suffix++) branch = `${first}-${suffix}`
+      let branch: string
+      if (start?.kind === 'origin') {
+        if (taken.has(start.branch)) throw new Error(`workain-forge: branch ${start.branch} already has a session tree; start a stacked branch on it instead.`)
+        branch = start.branch
+      } else {
+        const first = request.branch ?? branchName(settings.branch.template, settings.branch.prefix, { ...request.vars, session: sessionLabel(request.sessionId) }, defaultBranch)
+        branch = first
+        for (let suffix = 2; taken.has(branch); suffix++) branch = `${first}-${suffix}`
+      }
       await run(mirror, ['check-ref-format', `refs/heads/${branch}`])
-      const path = join(workspaceDir, 'trees', treeDirectoryName(branch, request.sessionId))
+      const path = join(workspaceDir, 'trees', treeDirectoryName(branch, key))
       if (await exists(path)) throw new Error(`workain-forge: tree path already exists: ${path}`)
       // --shared: objects are read from the mirror through alternates and never copied or hardlinked, so the
       // tree's .git holds only files the session itself creates. The session cannot write the mirror.
       await run(workspaceDir, ['clone', '--quiet', '--shared', '--no-checkout', '--origin', 'pool', '--', mirror, path])
       await run(path, ['remote', 'remove', 'pool'])
       await run(path, ['remote', 'add', 'origin', remoteUrl])
-      await run(path, ['update-ref', `refs/remotes/origin/${defaultBranch}`, baseCommit])
-      await run(path, ['checkout', '--quiet', '--no-track', '-b', branch, baseCommit], undefined, await this.filterOverrides(path, run))
+      const defaultTip = (await run(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${defaultBranch}^{commit}`], [0, 1])).stdout.trim()
+      if (defaultTip !== '') await run(path, ['update-ref', `refs/remotes/origin/${defaultBranch}`, defaultTip])
+      if (start?.kind === 'origin') await run(path, ['update-ref', baseRef, baseCommit])
+      const filters = await this.filterOverrides(path, run)
+      if (request.branch === null) await run(path, ['checkout', '--quiet', '--detach', baseCommit], undefined, filters)
+      else await run(path, ['checkout', '--quiet', '--no-track', '-b', branch, baseCommit], undefined, filters)
       const record: TreeRecord = {
         kind: settings.tree.kind,
-        sessionId: request.sessionId, workspaceId: request.workspaceId, path, branch, defaultBranch, baseCommit,
+        sessionId: key, workspaceId: request.workspaceId, path, branch, defaultBranch, baseCommit,
         baseFetchedAt: registry.mirror.fetchedAt, staleReason, source, parentSessionId: request.parentSessionId ?? null,
         createdAt: this.now().toISOString(), archivedAt: null, state: 'active', lastActiveAt: this.now().toISOString(), archives: [],
+        mode: request.mode ?? 'own', ...request.reservedFor === undefined ? {} : { reservedFor: request.reservedFor },
       }
-      registry.trees[request.sessionId] = record
+      registry.trees[key] = record
       await this.writeRegistry(workspaceDir, registry)
       return record
     })
@@ -355,6 +403,26 @@ export class TreePool {
       const record = registry.trees[sessionId]
       if (record === undefined) return undefined
       change(record)
+      await this.writeRegistry(workspaceDir, registry)
+      return record
+    })
+  }
+
+  /**
+   * Hand a reserved tree to the child that entered it: the registry key and `sessionId` become the child's.
+   * @param workspaceDir - workspace pool directory.
+   * @param key - the reservation key.
+   * @param sessionId - the claiming child.
+   * @returns the claimed record, or undefined when the reservation is gone or already claimed.
+   */
+  async claim(workspaceDir: string, key: string, sessionId: string): Promise<TreeRecord | undefined> {
+    return this.exclusive(workspaceDir, async () => {
+      const registry = await this.readRegistry(workspaceDir)
+      const record = registry.trees[key]
+      if (record === undefined || record.reservedFor == null || registry.trees[sessionId] !== undefined) return undefined
+      delete registry.trees[key]
+      record.sessionId = sessionId; record.reservedFor = null
+      registry.trees[sessionId] = record
       await this.writeRegistry(workspaceDir, registry)
       return record
     })

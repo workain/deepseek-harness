@@ -2,6 +2,7 @@
 import { ConnectionManager, ConnectionError } from './connections.ts';
 import { requestJson, TransportError } from './transport.ts';
 import { applyTrees } from './trees/wiring.ts';
+import { startRoute } from './trees/route.ts';
 
 export const name = 'workain-forge';
 export const inject = ['credentials', 'connection', 'tools', 'approval', 'workingDirectory', 'workspaceRegistry'];
@@ -95,6 +96,7 @@ export function apply(ctx, config = {}) {
     });
   ctx.effect(() => ctx.connection.fetch.register({path:PATH,methods:['GET'],requestBody:'buffered',fetch:handle}));
   ctx.effect(() => ctx.connection.fetch.register({path:PATH+'.mutate',methods:['POST'],requestBody:'streaming',fetch:handle}));
+  if (trees !== undefined) ctx.effect(() => ctx.connection.fetch.register({path:PATH+'.trees',methods:['POST'],requestBody:'buffered',fetch:startRoute(trees, lifetime.signal)}));
 
   const context = async exec => {
     if (!exec.agent) throw new Error('A calling session is required.');

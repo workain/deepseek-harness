@@ -171,6 +171,19 @@ The outbox depends on the ceiling: it gates nothing if the agent holds a second 
 - `stacked` requires the parent to commit first; the plugin commits nothing for it, it refuses the spawn with
   "commit first" when the parent tree is dirty, unless the parent chose `share`.
 
+**Built (W1.4, dsh):** the dsh `subagent` tool has no plugin extension point for a spawn parameter, so the parent
+calls the plugin tool `child_tree { mode, task? }` and passes the returned `cwd` to `subagent`. `share` returns the
+parent's tree; `stacked`, `fresh` and `read_only` create the child's tree at once, reserved for the parent's next
+child; the first child of that parent that enters it claims it, and nobody else may. A child started without a
+prepared `cwd` in its parent's tree gets `children.default` (null: `stacked` at L4, `share` below; when that mode is
+not allowed, the first allowed of `stacked`, `read_only`, `fresh`, `share`). Settings `children.allowed` (organization,
+workspace narrows to a subset) and `children.default` (organization, workspace). `read_only` is a detached tree at
+the parent's committed tip; the child's write root is an empty Host directory beside `trees/`, so the child reads the
+tree and cannot change it. `own_files` and `stage_only` are refused at load until per-file write limits and the
+outbox exist. A session whose directory is in another session's tree is refused unless that session is its
+ancestor (ROAST R2 N1). An unclaimed child tree counts as deleted for archiving when its parent leaves the
+workspace or after a day. hc `spawn_child_session` modes ship with the hc part.
+
 ### 2.5 Where L0–L4 sits
 
 L0–L4 is the **strictness** of axis 1: how strongly a session is kept away from the shared place. For git
@@ -442,7 +455,7 @@ does ([SRC] `worktree/src/index.ts`).
 | L2-auto | at the first write or git-mutating command (W1.6). **W1.0 approximation:** at the first step, as L3 |
 
 Sessions that start *inside* an existing pool tree (a dsh subagent inherits its parent's current directory) are not
-given a new tree: that is child mode `share`, today's dsh behaviour, until W1.4 adds the spawn parameter.
+given a new tree only when the child mode says so (§2.4, W1.4); a session in a tree that is not its own or an ancestor's is refused.
 
 ### 4.5 Write guard: the sandbox root follows the tree (C2)
 
@@ -735,8 +748,8 @@ Sizes: S ≤ 1 day, M ≤ 3 days, L > 3 days.
 | W1.1 | settings: organization → workspace → session (session tightens only; a subagent inherits its parent's), `locked` keys, per-key sources, auto-L0 for non-git workspaces, effective values per workspace in the plugin card (read-only), plugin typecheck | S–M | see per workspace which level applies and why |
 | W1.2 | **built:** branch named at creation from the title or the first user message (`{slug}`, `{issue}`, `{workspace}`), tree mandatory for agent- and API-started sessions at L2+ (both L2 modes, no dialog), confinement kept when the working directory moves. **Later:** L2-ask tick in the new-session UI (the L3 create-or-pick dialog is W1.5), editable settings UI, `git_policy` handed to the gateway (§3.6 deferred, DEC-009) | M + M | branches carry readable names; agent sessions cannot skip the tree |
 | W1.3 | smart archiving lifecycle, dsh **and** hc: triggers, capture, verify, push, restore on wake/resume, order rule, retention, cap; hc wake re-provision. **Built (dsh):** triggers `session_archived`, `session_deleted`, `idle`, `cap`, `disk_pressure` on a sweep; capture in a Host-owned scratch repository; verify, reclaim, restore before the next step; retention; tracked-only push (off by default). The hc part ships after the wave-1 hc batch | M (dsh) + M (hc) | reclaim disk safely; sleeping trees stop accumulating; L3 can become the default (C6) |
-| W1.4 | child modes in dsh `subagent` and hc `spawn_child_session`, parent chooses within policy; L4 preset | M | stacked children for code |
-| W1.5 | L3 "create or pick" start dialog: pick an existing branch/tree or create one | M | attach to an existing branch/tree |
+| W1.4 | child modes in dsh `subagent` and hc `spawn_child_session`, parent chooses within policy; L4 preset. **Built (dsh):** `child_tree` tool (`share`, `stacked`, `fresh`, `read_only`), `children.allowed` / `children.default`, L4 default `stacked`, foreign-tree refusal (R2 N1) | M | stacked children for code |
+| W1.5 | L3 "create or pick" start dialog: pick an existing branch/tree or create one. **Built (dsh):** new-session option at L3/L4 (create preselected; pick lists session-tree branches and `origin` branches); a picked `origin` branch is checked out under its own name, a branch held by a session tree gets `<branch>--<session>` on its committed tip | M | attach to an existing branch/tree |
 | W1.6 | L2-auto first-write trigger | S–M | quiet default for single-user repos |
 | W2 | non-git placements: scratch (via sandbox root), draft copy, lock; workspace-kind inference beyond `.git` | L | research and documents get the same ladder |
 | W3 | outbox / `side_effects`; checkpoints covering shell edits | L | external actions gated |

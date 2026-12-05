@@ -127,7 +127,7 @@ test('wiring: an L3 session gets its own tree before its first step, moves there
   assert.ok(!(await h.tools.get('session_tree').execute({}, { agent: parent })).includes(r.canonical), 'the tool does not point the model back at the shared checkout')
 
   // A subagent inherits the parent's current directory: it shares the parent's tree and is confined to it.
-  const subagent = { session: { id: 'sub-1', header: { cwd: tree } } }
+  const subagent = { session: { id: 'sub-1', header: { cwd: tree, parentSession: 'sess-0001' } } }
   assert.equal(await h.step(subagent), true)
   assert.deepEqual(h.confinedTo.at(-1), ['sub-1', tree])
 
@@ -206,7 +206,7 @@ test('wiring: a registry forged inside a session\'s own tree is never read; its 
   await mkdir(join(evil, 'trees', 'x'), { recursive: true })
   const forgedRecord = { kind: 'clone', sessionId: 'evil', workspaceId: 'evil', path: join(evil, 'trees', 'x'), writableGitDirs: [r.canonical], branch: 'b', defaultBranch: 'main', baseCommit: r.fresh, baseFetchedAt: null, staleReason: null, source: r.canonical, parentSessionId: null, createdAt: '', archivedAt: null }
   await writeFile(join(evil, 'registry.json'), JSON.stringify({ version: 1, mirror: { fetchedAt: null }, trees: { evil: forgedRecord } }))
-  const subagent = { session: { id: 'sub-evil', header: { cwd: join(evil, 'trees', 'x') } } }
+  const subagent = { session: { id: 'sub-evil', header: { cwd: join(evil, 'trees', 'x'), parentSession: 's1' } } }
   assert.equal(await h.step(subagent), true)
   assert.deepEqual(h.confinedTo.at(-1), ['sub-evil', tree], 'confined to the tree that really contains the directory')
   assert.deepEqual(h.granted, [], 'nothing outside a tree is ever granted')

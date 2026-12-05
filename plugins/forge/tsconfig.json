@@ -11,5 +11,5 @@
     "types": ["node"]
   },
   // The remaining tests import monorepo-only packages (plugin loader, local credentials) and index.js; they run under tsx only.
-  "include": ["connections.ts", "transport.ts", "trees/*.ts", "scripts/*.d.mts", "tests/trees.test.ts", "tests/repoint.test.ts", "tests/settings.test.ts", "tests/git.test.ts", "tests/helpers.ts", "tests/archive.test.ts"]
+  "include": ["connections.ts", "transport.ts", "trees/*.ts", "scripts/*.d.mts", "tests/trees.test.ts", "tests/repoint.test.ts", "tests/settings.test.ts", "tests/git.test.ts", "tests/helpers.ts", "tests/archive.test.ts", "tests/children.test.ts"]
 }

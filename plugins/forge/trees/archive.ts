@@ -123,7 +123,7 @@ export class TreeArchiver {
    * Capture a tree's full state into a fresh Host-owned scratch repository: the branch tip H, a tree I of
    * the staged index, and a tree W of the working state with untracked files and the chosen ignored files.
    */
-  private async capture(workspaceDir: string, record: TreeRecord, settings: ArchiveSettings, signal?: AbortSignal): Promise<Capture> {
+  private async capture(workspaceDir: string, record: TreeRecord, settings: Pick<ArchiveSettings, 'captureIgnored' | 'captureIgnoredMaxBytes'>, signal?: AbortSignal): Promise<Capture> {
     const mirror = join(workspaceDir, 'mirror.git')
     const state = await readTreeState(record.path)
     const scratch = join(workspaceDir, `.scratch-${randomBytes(6).toString('hex')}`)
@@ -173,6 +173,28 @@ export class TreeArchiver {
     const work = await workTreeOf(true)
     const tracked = work.captured.length === 0 ? work : await workTreeOf(false)
     return { scratch, head: state.head, branch, indexTree, indexNote, workTree: work.tree, trackedWorkTree: tracked.tree, ignoredCaptured: work.captured, ignoredSkipped: work.skipped }
+  }
+
+  /**
+   * Put a tree's branch tip into the mirror and tell whether the tree has uncommitted work, without running
+   * Git in the tree (the same scratch-repository capture as an archive). Used to start a stacked or
+   * read-only child, or a stacked branch on a held branch, from the committed state.
+   * @param workspaceDir - workspace pool directory.
+   * @param record - the tree to read.
+   * @returns the tip, stored as `refs/dsh/branches/<session>/<branch>`, and whether index and files match it (untracked files count as changes).
+   */
+  async snapshot(workspaceDir: string, record: TreeRecord, signal?: AbortSignal): Promise<{ head: string; branch: string; clean: boolean }> {
+    const mirror = join(workspaceDir, 'mirror.git')
+    const capture = await this.capture(workspaceDir, record, { captureIgnored: [], captureIgnoredMaxBytes: 0 }, signal)
+    try {
+      const headTree = (await git(['--git-dir', capture.scratch, 'rev-parse', `${capture.head}^{tree}`], { cwd: capture.scratch, timeoutMs: GIT_TIMEOUT_MS, signal })).stdout.trim()
+      await git(['--git-dir', capture.scratch, 'update-ref', 'refs/branch', capture.head], { cwd: capture.scratch, timeoutMs: GIT_TIMEOUT_MS, signal })
+      await git(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', capture.scratch, `+refs/branch:refs/dsh/branches/${sessionRefName(record.sessionId)}/${capture.branch}`],
+        { cwd: mirror, timeoutMs: GIT_TIMEOUT_MS, signal, config: MIRROR_CONFIG })
+      return { head: capture.head, branch: capture.branch, clean: capture.workTree === headTree && capture.indexTree === headTree }
+    } finally {
+      await rm(capture.scratch, { recursive: true, force: true })
+    }
   }
 
   /**
