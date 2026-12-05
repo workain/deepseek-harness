@@ -88,3 +88,17 @@ test('redirects, oversized responses and sensitive failures are safely contained
   await assert.rejects(requestJson(resolved, { path: 'user', method: 'POST' }, { ...options, fetch: async () => { throw new Error('never-print-this') } }), error => error instanceof Error && !error.message.includes('never-print-this') && 'code' in error && error.code === 'unknown')
   await assert.rejects(requestJson(resolved, { path: 'user', method: 'POST' }, { ...options, fetch: async () => new Response('secret body', { status: 500 }) }), { code: 'unknown' })
 })
+
+test('a held token is released only for the resolved version, provider and origin', async () => {
+  const { manager, holder } = fixture()
+  await manager.saveConnection(a, 'secret-a')
+  const version = holder.version(a.id)
+  const resolution = { connectionId: a.id, label: a.name, serviceType: a.provider, host: 'https://github.com', identityMode: 'service' as const, secretVersion: version }
+  assert.equal(await holder.withSecret(resolution, async token => token), 'secret-a')
+  for (const changed of [{ host: 'https://evil.test' }, { serviceType: 'gitlab' as const }]) {
+    await assert.rejects(holder.withSecret({ ...resolution, ...changed }, async token => token), { code: 'mismatch' })
+  }
+  await manager.saveConnection(a, 'rotated')
+  await assert.rejects(holder.withHeld(a.id, version, async token => token), { code: 'mismatch' })
+  await assert.rejects(holder.withSecret(resolution, async token => token), { code: 'mismatch' })
+})

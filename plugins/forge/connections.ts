@@ -122,6 +122,8 @@ export class ConnectionManager {
       return { kind: 'grant', payload: document }
     })
   }
+  /** Move tokens persisted by an earlier version into the holder and erase them from the record. */
+  async migrateLegacyTokens(): Promise<void> { await this.document() }
   async list(): Promise<Configuration> {
     const document = await this.document()
     return { connections: document.connections.map(item => ({...item, tokenState: this.holder.version(item.id) ? 'loaded' as const : 'missing' as const})),

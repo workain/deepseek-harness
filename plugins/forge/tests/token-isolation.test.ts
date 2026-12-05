@@ -10,6 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
+import inspector from 'node:inspector'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -52,7 +53,8 @@ async function boot(t: { after: (fn: () => unknown) => void }, seed?: (root: str
     apply(scope: any) {
       scope.provide('connection', { fetch: { register(route: any) { routes.set(route.path, route); return () => routes.delete(route.path) } } })
       scope.provide('tools', { register(tool: any) { tools.set(tool.name, tool); return () => tools.delete(tool.name) } })
-      scope.provide('approval', { request: async (request: any) => { approvals.push(request); return outcome } })
+      // Models user-approval: the danger-full-access preset sets approval policy 'never', which rejects before any answerer.
+      scope.provide('approval', { request: async (request: any) => { approvals.push(request); return preset === 'danger-full-access' ? 'rejected' : outcome } })
       // A present preset service must not change the approval decision for any preset.
       scope.provide('permissionPresets', { current: () => preset })
       scope.provide('workingDirectory', { ensure: async () => root })
@@ -149,6 +151,9 @@ test('a token persisted by an earlier version is moved into memory, removed from
     const payload = { version: 1, connections: [{ id: 'old', name: 'Old', provider: 'github', host: 'https://github.com', token: legacy }], workspaceBindings: { workspace: 'old' }, folderBindings: {} }
     await writeFile(join(root, '.credentials.yaml'), `version: 1\nrecords:\n  workain-forge/configuration: ${JSON.stringify({ kind: 'grant', payload })}\n`, { mode: 0o600 })
   })
+  // Migration runs at plugin load, before any settings or tool read.
+  for (let attempt = 0; attempt < 50 && (await readFile(join(host.root, '.credentials.yaml'), 'utf8')).includes(legacy); attempt++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(!(await readFile(join(host.root, '.credentials.yaml'), 'utf8')).includes(legacy), 'the legacy token is erased at load')
   const listed = await (await host.routes.get('/api/workain-forge').fetch(new Request('http://localhost/api/workain-forge'))).json()
   assert.equal(listed.connections[0].rotateToken, true)
   assert.equal(listed.connections[0].tokenState, 'loaded')
@@ -156,6 +161,8 @@ test('a token persisted by an earlier version is moved into memory, removed from
   await host.tools.get('forge_request').execute({ path: 'repos/o/r/pulls' }, host.exec)
   assert.equal(host.calls.at(-1)!.authorization, `Bearer ${legacy}`)
 })
+
+const WRITES = [['POST', 'repos/o/r/issues'], ['PUT', 'repos/o/r/pulls/1/merge'], ['PATCH', 'repos/o/r/issues/1'], ['DELETE', 'repos/o/r/issues/1/labels/x']]
 
 test('every write needs one-time approval under every preset; GET never asks', async t => {
   const host = await boot(t)
@@ -168,15 +175,21 @@ test('every write needs one-time approval under every preset; GET never asks', a
     await request.execute({ path: 'repos/o/r/issues' }, host.exec)
     assert.equal(host.approvals.length, before.approvals, `${preset}: GET asked for approval`)
     assert.equal(host.calls.length, before.calls + 1, `${preset}: GET was not dispatched`)
-    for (const [method, path] of [['POST', 'repos/o/r/issues'], ['PUT', 'repos/o/r/pulls/1/merge'], ['PATCH', 'repos/o/r/issues/1'], ['DELETE', 'repos/o/r/issues/1/labels/x']]) {
+    for (const [method, path] of WRITES) {
       host.setApproval('rejected')
       await assert.rejects(request.execute({ path, method, body: '{}' }, host.exec), /not approved/, `${preset} ${method}`)
       host.setApproval('allowed-once')
+      if (preset === 'danger-full-access') {
+        // Approval prompts are disabled by this preset, so even an answerer that would allow cannot: the write fails closed and says why.
+        await assert.rejects(request.execute({ path, method, body: '{}' }, host.exec), /switch to a preset that asks for approval/)
+        continue
+      }
       await request.execute({ path, method, body: '{}' }, host.exec)
       assert.equal(host.calls.at(-1)!.method, method)
     }
+    const dispatched = preset === 'danger-full-access' ? 0 : 4
     assert.equal(host.approvals.length, before.approvals + 8, `${preset}: each write attempt asks exactly once`)
-    assert.equal(host.calls.length, before.calls + 5, `${preset}: only approved writes were dispatched`)
+    assert.equal(host.calls.length, before.calls + 1 + dispatched, `${preset}: only approved writes were dispatched`)
     assert.match(host.approvals.at(-1).reason, /^Work: DELETE repos\/o\/r\/issues\/1\/labels\/x/)
   }
 })
@@ -193,4 +206,40 @@ test('without a loaded key requests fail with a settings instruction and never r
   await assert.rejects(host.tools.get('forge_request').execute({ path: 'repos/o/r/issues', method: 'POST', body: '{}' }, host.exec), /not loaded in this Host/)
   assert.equal(host.approvals.length, 0)
   assert.equal(host.calls.length, 0)
+})
+
+/** ROAST R1 PoC: the agent shell sends SIGUSR1 to the Host, then takes a heap snapshot through the inspector on 127.0.0.1:9229. */
+function sigusr1Shell(canary: string): Promise<string> {
+  const probe = `
+const fs = require('node:fs'); const canary = fs.readFileSync(0, 'utf8')
+process.kill(process.ppid, 'SIGUSR1')
+;(async () => {
+  let list
+  for (let i = 0; i < 20 && !list; i++) { try { list = await (await fetch('http://127.0.0.1:9229/json/list')).json() } catch { await new Promise(r => setTimeout(r, 100)) } }
+  if (!list) { process.stdout.write('NO-INSPECTOR'); return }
+  const ws = new WebSocket(list[0].webSocketDebuggerUrl); let snap = ''
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.method === 'HeapProfiler.addHeapSnapshotChunk') snap += m.params.chunk
+    if (m.id === 1) { ws.close(); process.stdout.write('INSPECTOR-OPEN snapshot=' + snap.length + ' ' + (snap.includes(canary) ? 'TOKEN-FOUND' : 'TOKEN-ABSENT')) } }
+  ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'HeapProfiler.takeHeapSnapshot', params: {} }))
+})()`
+  return new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, ['-e', probe], { env: { PATH: process.env.PATH ?? '' } }, (error, stdout) => error ? reject(error) : resolve(stdout))
+    child.stdin!.end(canary)
+  })
+}
+
+test('an agent shell cannot open the Host inspector with SIGUSR1 to read the token from the heap', async t => {
+  t.after(() => inspector.close())
+  const host = await boot(t)
+  const canary = `ghp_canary_sigusr1_${process.pid}_${Date.now()}`
+  await host.post({ action: 'save', connection: { id: 'work', name: 'Work', provider: 'github', host: 'github.com' }, token: canary })
+  const report = await sigusr1Shell(canary)
+  assert.equal(inspector.url(), undefined, `SIGUSR1 opened the inspector; probe: ${report}`)
+  assert.ok(!report.includes('TOKEN-FOUND'), report)
+})
+
+test('the plugin refuses to load into a Host whose inspector is already open', t => {
+  inspector.open(0, '127.0.0.1')
+  t.after(() => inspector.close())
+  assert.throws(() => Forge.apply({}), /inspector is open/)
 })

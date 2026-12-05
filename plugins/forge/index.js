@@ -3,11 +3,15 @@
 import { ConnectionManager, ConnectionError } from './connections.ts';
 import { SecretHolder, localCredentialClient } from './credential.ts';
 import { requestJson, TransportError } from './transport.ts';
+import inspector from 'node:inspector';
 
 export const name = 'workain-forge';
 export const inject = ['credentials', 'connection', 'tools', 'approval', 'workingDirectory', 'workspaceRegistry'];
 const PATH = '/api/workain-forge';
 const LIMIT = 65536;
+// Node opens its inspector on SIGUSR1, and an inspector session can read every heap value, including held tokens.
+// A listener replaces that default. It stays installed after unload: dropped token strings may remain in the heap until collected.
+const ignoreInspectorSignal = () => {};
 const response = (value, status = 200) => new Response(JSON.stringify(value), {status, headers: {
   'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
 }});
@@ -18,6 +22,8 @@ export function apply(ctx, config = {}) {
   for (const [key,value] of Object.entries(options)) {
     if (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647) throw new Error(`workain-forge: ${key} must be a positive bounded integer.`);
   }
+  if (inspector.url() !== undefined) throw new Error('workain-forge: the Node inspector is open in this Host, so code-host keys would be readable through it. Start the Host without --inspect.');
+  if (!process.listeners('SIGUSR1').includes(ignoreInspectorSignal)) process.on('SIGUSR1', ignoreInspectorSignal);
   const holder = new SecretHolder();
   const manager = new ConnectionManager(ctx.credentials, holder);
   const credentials = localCredentialClient(manager, holder);
@@ -31,6 +37,8 @@ export function apply(ctx, config = {}) {
     return promise;
   };
   ctx.effect(() => async () => { lifetime.abort(); await Promise.allSettled(pending); });
+  // Move tokens persisted by 0.1.12 out of the credential file now rather than at the first settings or tool read.
+  void track(() => manager.migrateLegacyTokens()).catch(error => { void error; /* An invalid record is reported by the first settings or tool read. */ });
   const handle = request => track(async () => {
       try {
         const signal = AbortSignal.any([request.signal, lifetime.signal, AbortSignal.timeout(options.timeoutMs)]);
@@ -145,6 +153,7 @@ export function apply(ctx, config = {}) {
       if (method !== 'GET') {
         const approval = await ctx.approval.request({agent:exec.agent,toolName:'forge_request',callId:exec.callId,
           reason:`${selected.label}: ${method} ${args.path}\n${args.body ?? ''}`,signal:AbortSignal.any([exec.signal,lifetime.signal])});
+        if (approval === 'rejected') throw new Error('Code-host write was not approved. Every write needs a one-time approval; a session whose permission preset disables approval prompts (Full access) rejects all writes, so switch to a preset that asks for approval to write.');
         if (approval !== 'allowed-once') throw new Error('Code-host write was not approved.');
         // Never approve against one token/binding and dispatch using a different account after a settings edit.
         const current = await credentials.resolveCredential(credentialRequest, await context(exec));
