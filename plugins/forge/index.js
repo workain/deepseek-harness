@@ -1,6 +1,7 @@
 // Shared connections are owned by this plugin; model tools cannot configure or select credentials.
 import { ConnectionManager, ConnectionError } from './connections.ts';
 import { requestJson, TransportError } from './transport.ts';
+import { applyTrees } from './trees/wiring.ts';
 
 export const name = 'workain-forge';
 export const inject = ['credentials', 'connection', 'tools', 'approval', 'workingDirectory', 'workspaceRegistry'];
@@ -16,6 +17,8 @@ export function apply(ctx, config = {}) {
   for (const [key,value] of Object.entries(options)) {
     if (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647) throw new Error(`workain-forge: ${key} must be a positive bounded integer.`);
   }
+  // Session trees (harness-control#2263): off unless the profile configures branchesInSessions.
+  if (config.branchesInSessions !== undefined) applyTrees(ctx, config.branchesInSessions);
   const manager = new ConnectionManager(ctx.credentials);
   const settings = async () => ({...await manager.list(), workspaces: (await ctx.workspaceRegistry.list()).map(({id, title}) => ({id, title}))});
   const redact = (value, token) => JSON.stringify(value ?? null).split(JSON.stringify(token).slice(1, -1)).join('[REDACTED]').split(token).join('[REDACTED]');

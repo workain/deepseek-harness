@@ -1,0 +1,301 @@
+/**
+ * Session-tree pool outside the source checkout. Per workspace it keeps a bare mirror owned by this
+ * plugin and one self-contained clone per session whose objects are hardlinked from the mirror, so a
+ * session never needs write access to the source checkout or to another session's repository.
+ */
+
+import { randomBytes } from 'node:crypto'
+import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, sep } from 'node:path'
+import { git, GitError, sanitizeRemoteUrl } from './git.ts'
+import { branchName, sessionLabel, treeDirectoryName, type NameVariables } from './naming.ts'
+import type { TreeKind, TreeSettings } from './settings.ts'
+
+/** One session tree as recorded in the workspace registry. */
+export interface TreeRecord {
+  kind: TreeKind
+  sessionId: string
+  workspaceId: string
+  path: string
+  /** Directories outside the tree the session must also write to commit: the mirror for a linked worktree, none for a clone. */
+  writableGitDirs: string[]
+  branch: string
+  defaultBranch: string
+  baseCommit: string
+  /** When the mirror last fetched the default branch successfully, or null when it never did. */
+  baseFetchedAt: string | null
+  /** Why the base is not freshly fetched, or null when it is. */
+  staleReason: string | null
+  source: string
+  parentSessionId: string | null
+  createdAt: string
+  archivedAt: string | null
+}
+
+interface Registry {
+  version: 1
+  mirror: { fetchedAt: string | null }
+  trees: Record<string, TreeRecord>
+}
+
+/** Request to create one session tree. */
+export interface CreateTreeRequest {
+  /** Source checkout root (the workspace's canonical checkout). */
+  source: string
+  workspaceId: string
+  sessionId: string
+  parentSessionId?: string
+  settings: TreeSettings
+  vars: Omit<NameVariables, 'session'>
+  signal?: AbortSignal
+}
+
+const GIT_TIMEOUT_MS = 600_000
+const REGISTRY = 'registry.json'
+
+function inside(child: string, parent: string): boolean {
+  const rel = relative(parent, child)
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(sep) && rel !== '..')
+}
+
+async function exists(path: string): Promise<boolean> {
+  return (await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })) !== undefined
+}
+
+/** Canonical form of a path whose tail may not exist yet: realpath of the nearest existing ancestor plus the rest. */
+async function canonicalPath(path: string): Promise<string> {
+  let head = path; const tail: string[] = []
+  while (true) {
+    try { return join(await realpath(head), ...tail.reverse()) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(head) === head) throw error
+      tail.push(basename(head)); head = dirname(head)
+    }
+  }
+}
+
+/** Workspace directory component: workspace ids are opaque, so anything outside `[A-Za-z0-9_-]` is hex-encoded. */
+export function workspaceDirectoryName(workspaceId: string): string {
+  if (workspaceId.length === 0) throw new Error('workain-forge: workspace id is empty.')
+  return `ws-${/^[A-Za-z0-9_-]{1,64}$/.test(workspaceId) ? workspaceId : Buffer.from(workspaceId).toString('hex').slice(0, 64)}`
+}
+
+/** Owns the pool directories, mirrors, registries and tree creation; one instance per plugin. */
+export class TreePool {
+  private readonly locks = new Map<string, Promise<unknown>>()
+
+  constructor(private readonly now: () => Date = () => new Date()) {}
+
+  /** Serialise operations on one workspace directory within this Host. */
+  private exclusive<T>(key: string, body: () => Promise<T>): Promise<T> {
+    const run = (this.locks.get(key) ?? Promise.resolve()).then(body, body)
+    const tail = run.then(() => undefined, () => undefined)
+    this.locks.set(key, tail)
+    void tail.then(() => { if (this.locks.get(key) === tail) this.locks.delete(key) })
+    return run
+  }
+
+  /**
+   * Resolve and check the pool root for a source checkout: the configured absolute root, else
+   * `<parent of source>/.worktrees/dsh`. Refused inside the source checkout, and below any directory
+   * whose `package.json` declares npm `workspaces` (npm resolves a workspace root by walking upwards).
+   * @param source - canonical source checkout root.
+   * @param settings - effective settings.
+   * @returns the canonical pool root.
+   */
+  async poolRoot(source: string, settings: TreeSettings): Promise<string> {
+    const configured = settings.pool.root ?? join(dirname(source), '.worktrees', 'dsh')
+    const root = await canonicalPath(configured)
+    if (inside(root, source)) throw new Error(`workain-forge: the tree pool ${root} is inside the source checkout ${source}.`)
+    for (let directory = root; ; directory = dirname(directory)) {
+      const manifest = await readFile(join(directory, 'package.json'), 'utf8').catch(() => undefined)
+      if (manifest !== undefined) {
+        let workspaces: unknown
+        try { workspaces = (JSON.parse(manifest) as { workspaces?: unknown }).workspaces } catch { workspaces = undefined /* not JSON: npm cannot treat it as a workspace root either */ }
+        if (workspaces !== undefined) throw new Error(`workain-forge: the tree pool ${root} is below the npm workspace root ${directory}; npm exec would fail in every tree.`)
+      }
+      if (dirname(directory) === directory) break
+    }
+    return root
+  }
+
+  private async readRegistry(workspaceDir: string): Promise<Registry> {
+    const text = await readFile(join(workspaceDir, REGISTRY), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })
+    if (text === undefined) return { version: 1, mirror: { fetchedAt: null }, trees: {} }
+    const registry = JSON.parse(text) as Registry
+    if (registry.version !== 1 || typeof registry.trees !== 'object' || registry.trees === null) throw new Error(`workain-forge: unreadable tree registry in ${workspaceDir}.`)
+    return registry
+  }
+
+  private async writeRegistry(workspaceDir: string, registry: Registry): Promise<void> {
+    const temporary = join(workspaceDir, `.${REGISTRY}.${randomBytes(6).toString('hex')}`)
+    await writeFile(temporary, `${JSON.stringify(registry, null, 2)}\n`, { mode: 0o644, flag: 'wx' })
+    await rename(temporary, join(workspaceDir, REGISTRY))
+  }
+
+  /**
+   * Find the registered tree that contains a directory. The registry lives outside every tree, so a
+   * session cannot register a directory of its choosing.
+   * @param directory - a session's working directory.
+   * @returns the tree record, or undefined when the directory is in no registered tree.
+   */
+  async treeContaining(directory: string): Promise<TreeRecord | undefined> {
+    const path = await canonicalPath(directory)
+    const match = /^(.*\/ws-[A-Za-z0-9_-]+)\/trees\/([^/]+)(?:\/|$)/.exec(path)
+    if (match === null) return undefined
+    const registry = await this.readRegistry(match[1]!)
+    const treePath = `${match[1]}/trees/${match[2]}`
+    return Object.values(registry.trees).find(record => record.path === treePath)
+  }
+
+  /**
+   * The tree a session already owns in a workspace's pool.
+   * @param source - canonical source checkout root.
+   * @param settings - effective settings (pool location).
+   * @param workspaceId - workspace id.
+   * @param sessionId - session id.
+   * @returns the record, or undefined.
+   */
+  async treeOf(source: string, settings: TreeSettings, workspaceId: string, sessionId: string): Promise<TreeRecord | undefined> {
+    const workspaceDir = join(await this.poolRoot(source, settings), workspaceDirectoryName(workspaceId))
+    return (await this.readRegistry(workspaceDir)).trees[sessionId]
+  }
+
+  /**
+   * Record that a session was archived. Nothing is removed: reclaiming trees is the smart-archiving
+   * lifecycle (W1.3), which archives a tree's full state before removal and removes dependants first.
+   * @param record - the archived session's tree.
+   * @returns the updated record.
+   */
+  async markArchived(record: TreeRecord): Promise<TreeRecord> {
+    const workspaceDir = dirname(dirname(record.path))
+    return this.exclusive(workspaceDir, async () => {
+      const registry = await this.readRegistry(workspaceDir)
+      const current = registry.trees[record.sessionId]
+      if (current === undefined) return record
+      current.archivedAt = this.now().toISOString()
+      await this.writeRegistry(workspaceDir, registry)
+      return current
+    })
+  }
+
+  /**
+   * Create the session's tree: ensure the mirror, fetch the default branch (bounded), clone with
+   * hardlinked objects, and check out a new branch at the fetched base. Never uses the source's local HEAD.
+   * @param request - source checkout, workspace, session, settings and name variables.
+   * @returns the new record, or the existing one when the session already has a tree.
+   * @throws on a refused pool root, a missing remote, a failed fetch under `on_fetch_failure: fail`, or a Git failure.
+   */
+  async create(request: CreateTreeRequest): Promise<TreeRecord> {
+    const { source, settings, signal } = request
+    const workspaceDir = join(await this.poolRoot(source, settings), workspaceDirectoryName(request.workspaceId))
+    return this.exclusive(workspaceDir, async () => {
+      await mkdir(join(workspaceDir, 'trees'), { recursive: true })
+      const registry = await this.readRegistry(workspaceDir)
+      const existing = registry.trees[request.sessionId]
+      if (existing !== undefined) return existing
+      const run = (cwd: string, args: string[], allow?: number[], config?: Record<string, string>) =>
+        git(args, { cwd, timeoutMs: GIT_TIMEOUT_MS, allow, config, signal })
+      // The configured URL, not `remote get-url`: an insteadOf rewrite in the Host's config may carry a credential.
+      const originUrl = (await run(source, ['config', '--get', 'remote.origin.url'], [0, 1])).stdout.trim()
+      if (originUrl === '') throw new Error(`workain-forge: ${source} has no "origin" remote; a session tree needs a remote default branch as its base.`)
+      const remoteUrl = sanitizeRemoteUrl(originUrl)
+      const mirror = join(workspaceDir, 'mirror.git')
+      if (!await exists(mirror)) await this.createMirror(source, mirror, remoteUrl, run)
+      else await run(mirror, ['remote', 'set-url', 'origin', remoteUrl])
+      const defaultBranch = settings.base.defaultBranch ?? await this.defaultBranch(source, mirror, run)
+      await run(mirror, ['check-ref-format', `refs/heads/${defaultBranch}`])
+      let staleReason: string | null = null
+      const fetchedAt = registry.mirror.fetchedAt === null ? null : Date.parse(registry.mirror.fetchedAt)
+      if (fetchedAt === null || this.now().getTime() - fetchedAt >= settings.base.fetchFreshMs) {
+        try {
+          await git(['fetch', '--no-tags', '--no-write-fetch-head', 'origin', `+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`],
+            { cwd: mirror, timeoutMs: settings.base.fetchTimeoutMs, signal })
+          registry.mirror.fetchedAt = this.now().toISOString()
+        } catch (error) {
+          signal?.throwIfAborted()
+          if (!(error instanceof GitError) || settings.base.onFetchFailure === 'fail') throw error
+          staleReason = `fetch of origin/${defaultBranch} failed: ${error.message}`
+        }
+      }
+      const base = await run(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${defaultBranch}^{commit}`], [0, 1])
+      if (base.code !== 0) throw new Error(`workain-forge: no origin/${defaultBranch} is known for ${source}${staleReason === null ? '' : `; ${staleReason}`}.`)
+      const baseCommit = base.stdout.trim()
+      const taken = new Set(Object.values(registry.trees).map(record => record.branch))
+      const first = branchName(settings.branch.template, settings.branch.prefix, { ...request.vars, session: sessionLabel(request.sessionId) }, defaultBranch)
+      let branch = first
+      for (let suffix = 2; taken.has(branch); suffix++) branch = `${first}-${suffix}`
+      await run(mirror, ['check-ref-format', `refs/heads/${branch}`])
+      const path = join(workspaceDir, 'trees', treeDirectoryName(branch, request.sessionId))
+      if (await exists(path)) throw new Error(`workain-forge: tree path already exists: ${path}`)
+      const kind = settings.tree.kind
+      if (kind === 'clone') {
+        await run(workspaceDir, ['clone', '--quiet', '--local', '--no-checkout', '--origin', 'pool', '--', mirror, path])
+        await run(path, ['remote', 'add', 'origin', remoteUrl])
+        await run(path, ['update-ref', `refs/remotes/origin/${defaultBranch}`, baseCommit])
+        await run(path, ['checkout', '--quiet', '--no-track', '-b', branch, baseCommit], undefined, await this.filterOverrides(path, run))
+      } else {
+        // Linked to the plugin's mirror, never to the source checkout: the session writes the mirror to commit, not the checkout's .git.
+        await run(mirror, ['worktree', 'add', '--quiet', '--no-checkout', '-b', branch, '--', path, baseCommit])
+        await run(path, ['reset', '--quiet', '--hard', '--no-recurse-submodules', baseCommit], undefined, await this.filterOverrides(path, run))
+      }
+      const record: TreeRecord = {
+        kind, writableGitDirs: kind === 'worktree' ? [mirror] : [],
+        sessionId: request.sessionId, workspaceId: request.workspaceId, path, branch, defaultBranch, baseCommit,
+        baseFetchedAt: registry.mirror.fetchedAt, staleReason, source, parentSessionId: request.parentSessionId ?? null,
+        createdAt: this.now().toISOString(), archivedAt: null,
+      }
+      registry.trees[request.sessionId] = record
+      await this.writeRegistry(workspaceDir, registry)
+      return record
+    })
+  }
+
+  /** Bare mirror with hardlinked objects, only `origin/*` refs, and the credential-free remote URL. */
+  private async createMirror(source: string, mirror: string, remoteUrl: string, run: (cwd: string, args: string[], allow?: number[]) => Promise<{ stdout: string }>): Promise<void> {
+    const temporary = `${mirror}.tmp-${randomBytes(6).toString('hex')}`
+    try {
+      await run(dirname(mirror), ['clone', '--quiet', '--bare', '--local', '--no-tags', '--', source, temporary])
+      const heads = (await run(temporary, ['for-each-ref', '--format=%(refname)', 'refs/heads/'])).stdout.split('\n').filter(Boolean)
+      for (const ref of heads) await run(temporary, ['update-ref', '-d', ref])
+      await run(temporary, ['remote', 'set-url', 'origin', remoteUrl])
+      await run(temporary, ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'])
+      await run(temporary, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', source, '+refs/remotes/origin/*:refs/remotes/origin/*'])
+      await rename(temporary, mirror)
+    } catch (error) {
+      await rm(temporary, { recursive: true, force: true })
+      throw error
+    }
+  }
+
+  /** `origin/HEAD` of the source checkout, else `main` when the mirror knows it. */
+  private async defaultBranch(source: string, mirror: string, run: (cwd: string, args: string[], allow?: number[]) => Promise<{ code: number; stdout: string }>): Promise<string> {
+    const head = await run(source, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], [0, 1, 128])
+    if (head.code === 0 && head.stdout.trim().startsWith('refs/remotes/origin/')) return head.stdout.trim().slice('refs/remotes/origin/'.length)
+    if ((await run(mirror, ['show-ref', '--verify', '--quiet', 'refs/remotes/origin/main'], [0, 1])).code === 0) return 'main'
+    throw new Error(`workain-forge: cannot tell the default branch of ${source}; set branchesInSessions.base.default_branch.`)
+  }
+
+  /** `-c` settings that disable every configured clean, smudge and process filter for the checkout. */
+  private async filterOverrides(path: string, run: (cwd: string, args: string[], allow?: number[]) => Promise<{ stdout: string }>): Promise<Record<string, string>> {
+    const configured = (await run(path, ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], [0, 1])).stdout.split('\0')
+    const overrides: Record<string, string> = {}
+    for (const key of configured) {
+      const separator = key.lastIndexOf('.')
+      if (separator <= 'filter.'.length) continue
+      const driver = key.slice('filter.'.length, separator)
+      for (const attribute of ['clean', 'smudge', 'process']) overrides[`filter.${driver}.${attribute}`] = ''
+      overrides[`filter.${driver}.required`] = 'false'
+    }
+    return overrides
+  }
+
+  /**
+   * Whether a directory still exists and is a directory.
+   * @param path - directory path.
+   * @returns true when present.
+   */
+  async present(path: string): Promise<boolean> {
+    return (await stat(path).catch(() => undefined))?.isDirectory() === true
+  }
+}
