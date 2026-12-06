@@ -140,7 +140,8 @@ async function boot(): Promise<Host> {
     { name: '@deepseek-ai/dsh-api-gateway' },
     { name: '@deepseek-ai/dsh-experimental-tenancy' },
     { name: '@deepseek-ai/dsh-workain-identity', config: { keyFile } },
-    { name: '@deepseek-ai/dsh-workain-org-scope', config: { refreshMs: 1000 } },
+    // Longer than any case here: scope changes must arrive through the feeder's events, not its timer.
+    { name: '@deepseek-ai/dsh-workain-org-scope', config: { refreshMs: 20_000 } },
   ]
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, rows.map(row => `- ${JSON.stringify({ ...row, name: `cordis:${row.name}` })}`).join('\n') + '\n')
@@ -219,7 +220,9 @@ function assertion(host: Host, role: Role, overrides: Readonly<Record<string, un
   return `v1.${segment}.${createHmac('sha256', key).update(segment, 'ascii').digest('base64url')}`
 }
 
-async function rpc(host: Host, header: string | undefined, endpoint: string, args: object): Promise<{ status: number; ok: boolean; code: string | undefined; body: unknown }> {
+interface RpcResult { status: number; ok: boolean; code: string | undefined; body: unknown }
+
+async function rpc(host: Host, header: string | undefined, endpoint: string, args: object): Promise<RpcResult> {
   const response = await fetch(`${host.origin}/api/${endpoint}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...header === undefined ? {} : { 'x-workain-assertion': header } },

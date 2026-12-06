@@ -151,10 +151,17 @@ export function apply(ctx: Context, config: Config): void {
     sessions.add(String(session.id))
     publish()
   })
+  // The workspace domain emits inside its durable write, before the registry's `list()` reflects
+  // it; read on the next macrotask, after the registry operation has committed its own state.
+  let pendingWorkspaceRead: ReturnType<typeof setTimeout> | undefined
+  ctx.effect(() => () => { clearTimeout(pendingWorkspaceRead) }, 'workain-org-scope: pending workspace read')
   ctx.on('domain/changed', (change) => {
-    if (change.domain !== 'workspace') return
-    readWorkspaces()
-    publish()
+    if (change.domain !== 'workspace' || pendingWorkspaceRead !== undefined) return
+    pendingWorkspaceRead = setTimeout(() => {
+      pendingWorkspaceRead = undefined
+      readWorkspaces()
+      publish()
+    }, 0)
   })
   ctx.effect(() => {
     const timer = setInterval(() => { void rebuild() }, config.refreshMs)
