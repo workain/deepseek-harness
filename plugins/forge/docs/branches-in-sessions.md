@@ -508,7 +508,8 @@ too: the archive is then a single ref to the pushed commit, cheap, and keeps res
 **Built (W1.3, dsh):** capture runs in a Host-owned scratch repository beside the pool, never in the tree's own
 repository: the tree's `HEAD`, refs and `packed-refs` are read as text (a `.git` that is not a real directory is
 refused), its index is copied and read through `GIT_INDEX_FILE`, its object directory and the mirror are
-alternates of the scratch repository, and the files are read with `--work-tree`. No config, hook, filter or
+alternates of the scratch repository, and the files are read with `--work-tree` and literal pathspecs, so a file name such as
+`:(glob)*.env` names only itself. No config, hook, filter or
 fsmonitor from the tree runs on the Host. The archive commit is built there and fetched into the mirror.
 
 One **archive commit** per reclaim, built without touching the tree's index or files:

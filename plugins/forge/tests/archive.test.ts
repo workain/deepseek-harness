@@ -261,3 +261,23 @@ test('archive: a write during capture is caught by the second capture and archiv
   assert.match((await registryOf(busy.tree)).trees.s2.archiveError.reason, /kept changing/)
   assert.deepEqual(mirrorRefs(busy.tree).filter(ref => ref.startsWith('refs/dsh/archive/s2')), [], 'no unverified archive ref is left behind')
 })
+
+test('archive: ignored file names are taken literally, so a pathspec-magic name cannot pull a skipped file into the archive', async t => {
+  const r = await repos(t)
+  const h = harness({ level: 'L3', archive: { capture_ignored: ['*.env'], capture_ignored_max_bytes: 100 } }, { workspaces: [{ id: 'ws1', path: r.canonical, sessionIds: ['s1'] }] })
+  const session = agent('s1', r.canonical)
+  await h.step(session, 'magic names')
+  const tree = h.cwd.get(session.session)!
+  await writeFile(join(tree, '.gitignore'), '*.env\n')
+  await writeFile(join(tree, ':(glob)*.env'), 'small\n')
+  await writeFile(join(tree, 'big.env'), 'x'.repeat(4096))
+  h.listeners.get('agent/disposed')!({ agent: session })
+  await h.listeners.get('workspace/session-archived')!({ sessionId: 's1' })
+  await h.wiring.drain()
+  const [entry] = (await registryOf(tree)).trees.s1.archives
+  assert.deepEqual(entry.ignoredCaptured, [':(glob)*.env'])
+  assert.deepEqual(entry.ignoredSkipped.map((item: { path: string }) => item.path), ['big.env'])
+  const files = sh(join(workspaceDirOf(tree), 'mirror.git'), 'ls-tree', '-r', '--name-only', entry.ref).split('\n')
+  assert.ok(files.includes(':(glob)*.env'))
+  assert.ok(!files.includes('big.env'), 'a skipped file stays out of the archive')
+})

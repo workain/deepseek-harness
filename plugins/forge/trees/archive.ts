@@ -130,8 +130,9 @@ export class TreeArchiver {
     await mkdir(scratch)
     const run = (args: string[], options: { allow?: number[]; env?: Record<string, string>; config?: Record<string, string>; input?: string } = {}) =>
       git(['--git-dir', scratch, ...args], { cwd: scratch, timeoutMs: GIT_TIMEOUT_MS, signal, ...options, config: { ...COMMIT_CONFIG, ...MIRROR_CONFIG, ...options.config } })
+    // File names in the tree are written by the session; literal pathspecs keep a name like `:(glob)*` from matching other files.
     const inTree = (args: string[], index: string, options: { allow?: number[]; config?: Record<string, string> } = {}) =>
-      git(['--git-dir', scratch, '--work-tree', record.path, ...args], { cwd: record.path, timeoutMs: GIT_TIMEOUT_MS, signal, allow: options.allow, env: { GIT_INDEX_FILE: index }, config: { ...COMMIT_CONFIG, ...MIRROR_CONFIG, ...options.config } })
+      git(['--git-dir', scratch, '--work-tree', record.path, ...args], { cwd: record.path, timeoutMs: GIT_TIMEOUT_MS, signal, allow: options.allow, env: { GIT_INDEX_FILE: index, GIT_LITERAL_PATHSPECS: '1' }, config: { ...COMMIT_CONFIG, ...MIRROR_CONFIG, ...options.config } })
     await git(['init', '--quiet', '--bare', scratch], { cwd: workspaceDir, timeoutMs: GIT_TIMEOUT_MS, signal })
     // The tree's own objects (its new commits and blobs) and the mirror's (everything it borrowed) are read as data.
     await writeFile(join(scratch, 'objects', 'info', 'alternates'), `${await realpath(join(state.gitDir, 'objects'))}\n${join(mirror, 'objects')}\n`)
