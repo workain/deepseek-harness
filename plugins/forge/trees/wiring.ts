@@ -100,6 +100,12 @@ const GIT_PROBE_MS = 30_000
 /** A tree a parent prepared for a child that never claimed it counts as deleted after this long. */
 const RESERVATION_MS = 86_400_000
 const BRANCH_NAME = /^(?!\/|.*\/\/|.*\.\.|.*\.lock$|.*\/$|.*@\{)[A-Za-z0-9._\/-]{1,200}$/
+/** Why a branch name typed or chosen in the start dialog is refused, or undefined when it may be picked. */
+const pickRefusal = (branch: string): string | undefined =>
+  branch.startsWith('-') ? 'starts with a dash'
+    : branch.split('/').some(part => part.startsWith('.')) ? 'has a path component that starts with a dot'
+      : branch === 'HEAD' || branch.startsWith('refs/') ? 'names a ref, not a branch'
+        : BRANCH_NAME.test(branch) ? undefined : 'is not a valid branch name'
 
 /**
  * Register the session-tree hooks and the read-only `session_tree` tool.
@@ -564,9 +570,10 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
       ? (remoteError = 'no session tree exists in this workspace yet; type the branch name', undefined)
       : await git(['ls-remote', '--heads', 'origin'], { cwd: mirror, timeoutMs: settings.base.fetchTimeoutMs, signal, config: MIRROR_CONFIG })
         .catch((error: unknown) => { remoteError = error instanceof Error ? error.message : String(error); return undefined })
-    if (listed !== undefined) remote = listed.stdout.split('\n').map(line => line.split('\trefs/heads/')[1]).filter((name): name is string => name !== undefined && name !== '').slice(0, 500)
+    const defaultBranch = settings.base.defaultBranch ?? records[0]?.defaultBranch ?? null
+    if (listed !== undefined) remote = listed.stdout.split('\n').map(line => line.split('\trefs/heads/')[1]).filter((name): name is string => name !== undefined && name !== '' && name !== defaultBranch).slice(0, 500)
     return {
-      workspaceId: workspace.id, level: placement.level, tree: placement.placement === 'tree', defaultBranch: settings.base.defaultBranch ?? records[0]?.defaultBranch ?? null,
+      workspaceId: workspace.id, level: placement.level, tree: placement.placement === 'tree', defaultBranch,
       held: records.map(record => ({ branch: record.branch, sessionId: record.sessionId, state: record.state === 'archived' ? 'archived' : 'active', live: live.has(record.path) })),
       remote, remoteError, choice: startChoices.get(sessionId) ?? { kind: 'create' },
     }
@@ -577,7 +584,8 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     confinedPath: session => confinements.get(session)?.path,
     setSessionSettings: (sessionId, raw) => { sessionValues.set(sessionId, parseSessionSettings(raw)) },
     setStartChoice: (sessionId, choice) => {
-      if (choice.kind === 'pick' && !BRANCH_NAME.test(choice.branch)) throw new Error(`workain-forge: ${JSON.stringify(choice.branch)} is not a valid branch name.`)
+      const refusal = choice.kind === 'pick' ? pickRefusal(choice.branch) : undefined
+      if (refusal !== undefined) throw new Error(`workain-forge: cannot pick ${JSON.stringify(choice.kind === 'pick' ? choice.branch : '')}: it ${refusal}.`)
       if (choice.kind === 'create') startChoices.delete(sessionId)
       else startChoices.set(sessionId, choice)
     },

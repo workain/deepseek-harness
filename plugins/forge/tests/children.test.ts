@@ -1,8 +1,8 @@
 /** Children and branch pick (harness-control#2263 W1.4/W1.5): child modes, the foreign-tree rule, start choices and the start route. */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { lstat, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { lstat, readdir, readFile, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { agent, harness, repos, sh } from './helpers.ts'
 import { startRoute } from '../trees/route.ts'
 import { defaultChildMode, parseConfig, resolveSettings } from '../trees/settings.ts'
@@ -139,11 +139,12 @@ test('pick: an origin branch is checked out under its own name; a held branch ge
 
   await assert.rejects(h.wiring.pool.create({ source: r.canonical, workspaceId: 'ws1', sessionId: 'c', settings: resolveSettings(parseConfig({ level: 'L3' }), 'ws1'), vars: { slug: 'x', date: '20260101' }, start: { kind: 'origin', branch: 'feature-y' } }),
     /already has a session tree/, 'the pool never gives one branch name to two trees')
-  assert.throws(() => h.wiring.setStartChoice('c', { kind: 'pick', branch: '../evil' }), /not a valid branch name/)
+  assert.throws(() => h.wiring.setStartChoice('c', { kind: 'pick', branch: '../evil' }), /component that starts with a dot/)
   const options = (await h.wiring.startOptions('c'))!
   assert.equal(options.tree, true); assert.equal(options.level, 'L3')
   assert.deepEqual(options.held.map(item => item.branch).sort(), ['feature-y', 'feature-y--b'])
-  assert.ok(options.remote.includes('feature-y') && options.remote.includes('main'), options.remoteError ?? '')
+  assert.ok(options.remote.includes('feature-y'), options.remoteError ?? '')
+  assert.ok(!options.remote.includes('main'), 'the default branch is not offered')
   assert.deepEqual(options.choice, { kind: 'create' })
 })
 
@@ -155,8 +156,8 @@ test('start route: options and choose', async t => {
   const options = await (await post({ action: 'options', sessionId: 's' })).json()
   assert.equal(options.options.tree, true)
   assert.match(options.options.remoteError, /no session tree exists/)
-  assert.deepEqual(await (await post({ action: 'choose', sessionId: 's', choice: { kind: 'pick', branch: 'main' } })).json(), { choice: { kind: 'pick', branch: 'main' } })
-  assert.deepEqual((await h.wiring.startOptions('s'))!.choice, { kind: 'pick', branch: 'main' })
+  assert.deepEqual(await (await post({ action: 'choose', sessionId: 's', choice: { kind: 'pick', branch: 'feature-z' } })).json(), { choice: { kind: 'pick', branch: 'feature-z' } })
+  assert.deepEqual((await h.wiring.startOptions('s'))!.choice, { kind: 'pick', branch: 'feature-z' })
   assert.equal((await post({ action: 'choose', sessionId: 's', choice: { kind: 'pick', branch: 'a b' } })).status, 400)
   assert.equal((await post({ action: 'choose', sessionId: 's', choice: { kind: 'other' } })).status, 400)
   assert.equal((await route(new Request('http://host/x', { method: 'POST', body: 'x' }))).status, 415)
@@ -216,4 +217,32 @@ test('children: a claimed child tree stays while its parent is in the workspace,
   const record = (await registryOf(prepared.cwd)).trees.c1
   assert.equal(record.state, 'archived')
   assert.deepEqual(record.archives ?? [], [], 'retention.deleted_session 0 applies once the parent has left the workspace')
+})
+
+test('pick: the default branch, refs, and names starting with a dash or a dot are refused with the reason', async t => {
+  const r = await repos(t)
+  const h = harness({ level: 'L3' }, { workspaces: [{ id: 'ws1', path: r.canonical, sessionIds: ['a'] }] })
+  const refused = (branch: string, reason: RegExp) => assert.throws(() => h.wiring.setStartChoice('a', { kind: 'pick', branch }), reason, branch)
+  refused('-x', /starts with a dash/); refused('--force', /starts with a dash/)
+  refused('.hidden', /component that starts with a dot/); refused('team/.x', /component that starts with a dot/)
+  refused('HEAD', /names a ref, not a branch/); refused('refs/heads/main', /names a ref, not a branch/)
+  refused('a..b', /not a valid branch name/)
+
+  h.wiring.setStartChoice('a', { kind: 'pick', branch: 'main' })
+  const a = agent('a', r.canonical)
+  await assert.rejects(h.step(a, 'work on main'), /main is the default branch/)
+  assert.equal(h.cwd.get(a.session), undefined, 'the session is not moved into a tree')
+})
+
+test('pool: a tree whose checkout fails leaves no directory behind and no registry entry', async t => {
+  const r = await repos(t)
+  const h = harness({ level: 'L3' }, { workspaces: [{ id: 'ws1', path: r.canonical, sessionIds: ['a'] }] })
+  const a = agent('a', r.canonical)
+  await h.step(a, 'first')
+  const tree = h.cwd.get(a.session)!
+  const head = sh(tree, 'rev-parse', 'HEAD')
+  const settings = resolveSettings(parseConfig({ level: 'L3' }), 'ws1')
+  await assert.rejects(h.wiring.pool.create({ source: r.canonical, workspaceId: 'ws1', sessionId: 'b', settings, vars: { slug: 'x', date: '20260101' }, start: { kind: 'commit', commit: head }, branch: '-x' }))
+  assert.deepEqual(await readdir(dirname(tree)), [basename(tree)])
+  assert.deepEqual(Object.keys((await registryOf(tree)).trees), ['a'])
 })

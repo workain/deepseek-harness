@@ -301,6 +301,7 @@ export class TreePool {
       let baseRef = `refs/remotes/origin/${defaultBranch}`
       const start = request.start
       if (start?.kind === 'origin') {
+        if (start.branch === defaultBranch) throw new Error(`workain-forge: ${start.branch} is the default branch; a session tree never works on it. Start a new branch instead.`)
         await run(mirror, ['check-ref-format', `refs/heads/${start.branch}`])
         baseRef = `refs/remotes/origin/${start.branch}`
         // Bounded like the base fetch; a picked branch that cannot be fetched is never guessed from a stale copy.
@@ -327,25 +328,31 @@ export class TreePool {
       if (await exists(path)) throw new Error(`workain-forge: tree path already exists: ${path}`)
       // --shared: objects are read from the mirror through alternates and never copied or hardlinked, so the
       // tree's .git holds only files the session itself creates. The session cannot write the mirror.
-      await run(workspaceDir, ['clone', '--quiet', '--shared', '--no-checkout', '--origin', 'pool', '--', mirror, path])
-      await run(path, ['remote', 'remove', 'pool'])
-      await run(path, ['remote', 'add', 'origin', remoteUrl])
-      const defaultTip = (await run(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${defaultBranch}^{commit}`], [0, 1])).stdout.trim()
-      if (defaultTip !== '') await run(path, ['update-ref', `refs/remotes/origin/${defaultBranch}`, defaultTip])
-      if (start?.kind === 'origin') await run(path, ['update-ref', baseRef, baseCommit])
-      const filters = await this.filterOverrides(path, run)
-      if (request.branch === null) await run(path, ['checkout', '--quiet', '--detach', baseCommit], undefined, filters)
-      else await run(path, ['checkout', '--quiet', '--no-track', '-b', branch, baseCommit], undefined, filters)
-      const record: TreeRecord = {
-        kind: settings.tree.kind,
-        sessionId: key, workspaceId: request.workspaceId, path, branch, defaultBranch, baseCommit,
-        baseFetchedAt: registry.mirror.fetchedAt, staleReason, source, parentSessionId: request.parentSessionId ?? null,
-        createdAt: this.now().toISOString(), archivedAt: null, state: 'active', lastActiveAt: this.now().toISOString(), archives: [],
-        mode: request.mode ?? 'own', ...request.reservedFor === undefined ? {} : { reservedFor: request.reservedFor },
+      try {
+        await run(workspaceDir, ['clone', '--quiet', '--shared', '--no-checkout', '--origin', 'pool', '--', mirror, path])
+        await run(path, ['remote', 'remove', 'pool'])
+        await run(path, ['remote', 'add', 'origin', remoteUrl])
+        const defaultTip = (await run(mirror, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${defaultBranch}^{commit}`], [0, 1])).stdout.trim()
+        if (defaultTip !== '') await run(path, ['update-ref', `refs/remotes/origin/${defaultBranch}`, defaultTip])
+        if (start?.kind === 'origin') await run(path, ['update-ref', baseRef, baseCommit])
+        const filters = await this.filterOverrides(path, run)
+        if (request.branch === null) await run(path, ['checkout', '--quiet', '--detach', baseCommit], undefined, filters)
+        else await run(path, ['checkout', '--quiet', '--no-track', '-b', branch, baseCommit], undefined, filters)
+        const record: TreeRecord = {
+          kind: settings.tree.kind,
+          sessionId: key, workspaceId: request.workspaceId, path, branch, defaultBranch, baseCommit,
+          baseFetchedAt: registry.mirror.fetchedAt, staleReason, source, parentSessionId: request.parentSessionId ?? null,
+          createdAt: this.now().toISOString(), archivedAt: null, state: 'active', lastActiveAt: this.now().toISOString(), archives: [],
+          mode: request.mode ?? 'own', ...request.reservedFor === undefined ? {} : { reservedFor: request.reservedFor },
+        }
+        registry.trees[key] = record
+        await this.writeRegistry(workspaceDir, registry)
+        return record
+      } catch (error) {
+        // A failed clone or checkout leaves no half-made tree; the registry is written only after it succeeded.
+        await rm(path, { recursive: true, force: true })
+        throw error
       }
-      registry.trees[key] = record
-      await this.writeRegistry(workspaceDir, registry)
-      return record
     })
   }
 
