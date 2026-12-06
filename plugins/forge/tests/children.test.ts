@@ -193,3 +193,27 @@ test('children: an unclaimed tree is archived as deleted once its parent is gone
   const record = Object.values((await registryOf(prepared.cwd)).trees).find((item: any) => item.path === prepared.cwd) as any
   assert.equal(record.state, 'archived'); assert.equal(record.archives.at(-1).reason, 'session_deleted')
 })
+
+test('children: a claimed child tree stays while its parent is in the workspace, after the child returns and after a restart', async t => {
+  const raw = { level: 'L3', archive: { retention: { deleted_session: 0 } } }
+  const { r, h, parent } = await parentWithCommit(t, raw)
+  const prepared = await childTree(h, parent, { mode: 'stacked' })
+  const child = subagent('c1', prepared.cwd, 'p')
+  await h.step(child)
+  await writeFile(join(prepared.cwd, 'child.txt'), 'child\n')
+  const work = commitIn(prepared.cwd, 'child.txt')
+  h.listeners.get('agent/disposed')!({ agent: child })
+  await h.wiring.sweep()
+  assert.ok((await lstat(join(prepared.cwd, 'child.txt'))).isFile(), 'kept after the child returns while its parent is a member')
+  const workspaces = [{ id: 'ws1', path: r.canonical, sessionIds: ['p'] }]
+  const restarted = harness(raw, { workspaces })
+  await restarted.wiring.sweep()
+  assert.ok((await lstat(join(prepared.cwd, 'child.txt'))).isFile(), 'kept after a restart, with no session live in memory')
+  assert.equal(sh(prepared.cwd, 'rev-parse', 'HEAD'), work)
+  workspaces[0]!.sessionIds = []
+  await restarted.wiring.sweep()
+  await assert.rejects(lstat(prepared.cwd), { code: 'ENOENT' })
+  const record = (await registryOf(prepared.cwd)).trees.c1
+  assert.equal(record.state, 'archived')
+  assert.deepEqual(record.archives ?? [], [], 'retention.deleted_session 0 applies once the parent has left the workspace')
+})

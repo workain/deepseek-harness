@@ -497,7 +497,7 @@ too: the archive is then a single ref to the pushed commit, cheap, and keeps res
 | Trigger | Fires when | Notes |
 |---|---|---|
 | `session_archived` | the user archives the session | dsh `workspace/session-archived`; hc folder/session archive |
-| `session_deleted` | the session is deleted | dsh has no delete event (U7); the plugin's sweep detects a session id that left its workspace's session list |
+| `session_deleted` | the session is deleted | dsh has no delete event (U7); the plugin's sweep detects a session id that left its workspace's session list. A subagent is never in that list, so its tree counts as deleted only when the nearest ancestor that is in the list (followed through recorded parents) has left it |
 | `idle` | the session has been **sleeping** ≥ `idle_after_days` | replaces "delete after N days" (decision 6): archive, never delete; a live session is never touched |
 | `disk_pressure` | free space on the pool's filesystem < `disk_pressure_free_percent` | longest-sleeping trees first; never a live session |
 | `cap` | a workspace exceeds `trees_per_workspace` (`bytes_per_workspace` comes with the quotas, W1.8) | same order as disk pressure |

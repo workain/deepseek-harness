@@ -48,6 +48,17 @@ export async function repos(t: { after: (fn: () => Promise<void>) => void }) {
   return { root, home, origin, seed, projects, canonical, fresh, stale, snapshot }
 }
 
+/**
+ * The configuration with `archive.disk_pressure_free_percent` at 1 unless the test sets it, so a sweep does not
+ * archive trees because the machine running the tests has less than the default 10 % free.
+ */
+function pinDiskPressure(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
+  const archive: unknown = Reflect.get(raw, 'archive')
+  if (archive !== undefined && (typeof archive !== 'object' || archive === null || Array.isArray(archive))) return raw
+  return { ...raw, archive: { disk_pressure_free_percent: 1, ...archive } }
+}
+
 /** A capture context: Cordis hooks, working directories and sandbox confinements as plain maps. */
 export function harness(raw: unknown, options: { guard?: boolean; workspaces?: Array<{ id: string; title?: string; path?: string; sessionIds: string[] }> } = {}) {
   const listeners = new Map<string, (...args: any[]) => unknown>() // Captured Cordis listeners.
@@ -72,7 +83,7 @@ export function harness(raw: unknown, options: { guard?: boolean; workspaces?: A
     tools: { register(tool: any) { tools.set(tool.name, tool); return () => tools.delete(tool.name) } },
     logger: { warn: () => undefined },
   }
-  const wiring = applyTrees(ctx, raw)
+  const wiring = applyTrees(ctx, pinDiskPressure(raw))
   const step = async (agent: { session: unknown }, text?: string) => {
     let entered = false
     const messages = text === undefined ? [] : [{ role: 'user', content: [{ type: 'text', text }] }]

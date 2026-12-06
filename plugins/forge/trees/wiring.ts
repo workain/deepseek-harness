@@ -454,11 +454,21 @@ export function applyTrees(ctx: TreeContext, raw: unknown, pool = new TreePool()
     for (const [workspaceDir, entries] of byWorkspace) {
       const settings = entries[0]!.settings
       const idleSince = (record: TreeRecord) => Date.parse(record.lastActiveAt ?? record.createdAt)
-      const member = (entry: (typeof entries)[number], sessionId: string) => (entry.workspace.sessionIds ?? []).some(id => String(id) === sessionId)
+      const records = Object.fromEntries(entries.map(entry => [entry.record.sessionId, entry.record]))
+      // A subagent is never a workspace member (its cwd is a tree, not the workspace path), so a session
+      // counts as present while it, or the nearest ancestor reached through recorded parents, is a member.
+      const inWorkspace = (entry: (typeof entries)[number], sessionId: string): boolean => {
+        const seen = new Set<string>()
+        for (let current: string | undefined = sessionId; current !== undefined && !seen.has(current); current = parentOf(current, records)) {
+          if ((entry.workspace.sessionIds ?? []).some(id => String(id) === current)) return true
+          seen.add(current)
+        }
+        return false
+      }
       // An unclaimed child tree counts as deleted once its parent is gone or nobody claimed it for a day.
       const deleted = (entry: (typeof entries)[number]) => entry.record.reservedFor != null
-        ? !member(entry, entry.record.reservedFor) || now - Date.parse(entry.record.createdAt) >= RESERVATION_MS
-        : !member(entry, entry.record.sessionId)
+        ? !inWorkspace(entry, entry.record.reservedFor) || now - Date.parse(entry.record.createdAt) >= RESERVATION_MS
+        : !inWorkspace(entry, entry.record.sessionId)
       const active = entries.filter(entry => entry.record.state !== 'archived' && !live.has(entry.record.path)).sort((a, b) => idleSince(a.record) - idleSince(b.record))
       const done = new Set<TreeRecord>()
       const run = async (entry: (typeof entries)[number], reason: string) => {
