@@ -109,3 +109,44 @@ export const ORG_ADMIN_HOST_REFUSED: Readonly<Partial<Record<RemoteAccessAction,
   'account/watchExpiry': 'DeepSeek web account of the Host owner',
   'account/watchState': 'DeepSeek web account of the Host owner',
 }
+
+/**
+ * Daily-use Remote actions of bundled plugins and of `schedule`, for members and admins.
+ *
+ * - `schedule/*` except `deleteInactive`: reading, creating, editing and running scheduled tasks
+ *   is normal use. `edit` and `run` cannot be limited to the caller's own tasks here, because tasks
+ *   carry no owner the policy can read (ROLES.md, F5).
+ * - `extendedSchedules/invoke`: one method carrying every operation; granted whole. The plugin
+ *   itself still refuses non-owner callers until `workain/dsh-automation-plugins` changes that.
+ * - `betterWorkspaceTitles/read`: titles of sessions; also bound per in-scope session below.
+ */
+export const ORG_MEMBER_PLUGIN_ROLE: RemoteAccessRole<'global'> = {
+  name: 'workain:org-member-plugins',
+  resource: 'global',
+  actions: [
+    'schedule/deliveryLimits',
+    'schedule/list',
+    'schedule/catalog',
+    'schedule/view',
+    'schedule/history',
+    'schedule/create',
+    'schedule/edit',
+    'schedule/run',
+    'extendedSchedules/invoke',
+    'betterWorkspaceTitles/read',
+  ],
+}
+
+/** The session half of `betterWorkspaceTitles/read`, which names the sessions it reads. */
+export const ORG_MEMBER_PLUGIN_SESSION_ROLE: RemoteAccessRole<'session'> = {
+  name: 'workain:org-member-plugins-session',
+  resource: 'session',
+  actions: ['betterWorkspaceTitles/read'],
+}
+
+/** Plugin actions that remove other people's work: admin only. */
+export const ORG_ADMIN_PLUGIN_ROLE: RemoteAccessRole<'global'> = {
+  name: 'workain:org-admin-plugins',
+  resource: 'global',
+  actions: ['schedule/deleteInactive'],
+}

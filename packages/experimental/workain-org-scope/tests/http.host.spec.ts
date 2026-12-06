@@ -68,6 +68,45 @@ class PluginManagerStandIn extends TypertRemoteService {
   }
 }
 
+/** Stand-in for the `schedule` namespace (upstream Schedule and the extended-schedules clock). */
+class ScheduleStandIn extends TypertRemoteService {
+  constructor(ctx: Context) {
+    super(ctx, 'scheduleStandIn', { namespace: 'schedule' })
+  }
+
+  @Remote('create')
+  remoteCreate(request: { readonly title: string }): { readonly created: string } {
+    return { created: request.title }
+  }
+
+  @Remote
+  deleteInactive(): { readonly deleted: number } {
+    return { deleted: 0 }
+  }
+}
+
+/** Stand-in for `betterWorkspaceTitles/read`, which names the sessions it reads. */
+class TitlesStandIn extends TypertRemoteService {
+  constructor(ctx: Context) {
+    super(ctx, 'titlesStandIn', { namespace: 'betterWorkspaceTitles' })
+  }
+
+  @Remote({ resources: { session: (request: { readonly sessionIds: readonly string[] }) => request.sessionIds } })
+  read(request: { readonly sessionIds: readonly string[] }): { readonly count: number } {
+    return { count: request.sessionIds.length }
+  }
+}
+
+/** Exact routes registered at granted paths; the admission decides by path, method and session. */
+const GRANTED_FIXTURE_ROUTES = [
+  ['/api/session/uploadFileBinary', 'POST'],
+  ['/api/dsh-board', 'GET'],
+  ['/api/dsh-board.mutate', 'POST'],
+  ['/api/better-workspace/presets/list', 'POST'],
+  ['/api/better-workspace/presets/set', 'POST'],
+  ['/api/plugin-manager/detail-file', 'GET'],
+] as const
+
 interface Host {
   readonly ctx: Context
   readonly origin: string
@@ -141,6 +180,13 @@ async function boot(): Promise<Host> {
     await ctx.plugin(WorkspaceController, { documentsDirectory: root })
     await ctx.plugin(SettingsController)
     const plugins = new PluginManagerStandIn(ctx)
+    new ScheduleStandIn(ctx)
+    new TitlesStandIn(ctx)
+    for (const [path, method] of GRANTED_FIXTURE_ROUTES) {
+      ctx.effect(() => ctx.connection.fetch.register({
+        path, methods: [method], requestBody: 'buffered', fetch: () => Promise.resolve(new Response(`reached ${path}`)),
+      }))
+    }
     // One route of each owner-only class (F3): an exact Fetch route and a raw route gated by requestRejection.
     ctx.effect(() => ctx.connection.fetch.register({
       path: '/api/workain-fixture.owner', methods: ['GET'], requestBody: 'buffered', fetch: () => Promise.resolve(new Response('owner route')),
@@ -291,6 +337,44 @@ describe('AC1.4 owner-only routes are refused for every human', () => {
       expect((await fetch(`${host.origin}/workain-fixture/raw`, { headers })).status, role).toBe(403)
     }
     expect((await fetch(`${host.origin}/workain-fixture/raw`)).status).toBe(401)
+  })
+})
+
+describe('F5 daily-use grants: members keep chat and plugin use; configuration stays with admins', () => {
+  async function route(host: Host, header: string, path: string, method: string): Promise<number> {
+    return (await fetch(`${host.origin}${path}`, { method, headers: { 'x-workain-assertion': header } })).status
+  }
+
+  it('opens member routes to members and admins and admin routes to admins only', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const member = assertion(host, 'member')
+    const admin = assertion(host, 'admin')
+    const upload = `/api/session/uploadFileBinary?sessionId=${SESSION}`
+    expect(await route(host, member, upload, 'POST')).toBe(200)
+    expect(await route(host, member, '/api/session/uploadFileBinary?sessionId=not-in-this-org', 'POST')).toBe(403)
+    for (const path of ['/api/dsh-board', '/api/dsh-board.mutate', '/api/better-workspace/presets/list']) {
+      const method = path === '/api/dsh-board' ? 'GET' : 'POST'
+      expect({ path, status: await route(host, member, path, method) }).toEqual({ path, status: 200 })
+      expect({ path, status: await route(host, admin, path, method) }).toEqual({ path, status: 200 })
+    }
+    for (const [path, method] of [['/api/better-workspace/presets/set', 'POST'], ['/api/plugin-manager/detail-file', 'GET']] as const) {
+      expect({ path, status: await route(host, member, path, method) }).toEqual({ path, status: 403 })
+      expect({ path, status: await route(host, admin, path, method) }).toEqual({ path, status: 200 })
+    }
+  })
+
+  it('lets members use schedules and session titles, and keeps deleteInactive with admins', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const member = assertion(host, 'member')
+    const admin = assertion(host, 'admin')
+    expect((await rpc(host, member, 'schedule/create', { request: { title: 'daily' } })).ok).toBe(true)
+    expect((await rpc(host, member, 'schedule/deleteInactive', {})).code).toBe('remote-access/denied')
+    expect((await rpc(host, admin, 'schedule/deleteInactive', {})).ok).toBe(true)
+    expect((await rpc(host, member, 'betterWorkspaceTitles/read', { request: { sessionIds: [SESSION] } })).ok).toBe(true)
+    expect((await rpc(host, member, 'betterWorkspaceTitles/read', { request: { sessionIds: ['not-in-this-org'] } })).code)
+      .toBe('remote-access/denied')
   })
 })
 

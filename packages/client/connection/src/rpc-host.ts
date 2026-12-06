@@ -20,6 +20,8 @@ import type {
   ConnectionAdmission,
   ConnectionIndexRequest,
   ConnectionIndexResponse,
+  ConnectionFetchAdmission,
+  ConnectionFetchAdmissionRequest,
   ConnectionFetchRoute,
   ConnectionFetchHandler,
   HostConnectionFetch,
@@ -76,6 +78,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
   private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
   private readonly fetchRoutes = new Map<string, RegisteredFetchRoute>()
+  /** Non-owner admission for exact Fetch routes; absent means owner-only. */
+  private fetchAdmission: ConnectionFetchAdmission | undefined
   /** Multi-tenant caller-identity resolver; absent on a single-owner Host. */
   private principalResolver: PeerPrincipalResolver | undefined
   /** One Peer per resolved caller key, so a caller's streams and interactions stay one Peer. */
@@ -126,6 +130,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
     const owner = this.ctx
     return {
       register: route => this.registerFetchRoute(owner, route),
+      registerAdmission: admission => this.registerFetchAdmission(owner, admission),
     }
   }
 
@@ -303,9 +308,12 @@ export class HostConnectionService extends Service implements HostConnectionHand
         const pathname = new URL(request.url).pathname
         const route = this.fetchRoutes.get(pathname)
         if (route?.methods.has(request.method) === true) {
-          // Exact routes bypass Gateway access checks, so only the owner reaches them.
+          // Exact routes bypass Gateway access checks, so a non-owner reaches one only when the
+          // deployment's admission admits that request.
           // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
-          if (peer.principal.kind !== 'owner') return Promise.resolve(new Response('forbidden', { status: 403 }))
+          if (peer.principal.kind !== 'owner' && !this.admitsFetch({ path: pathname, method: request.method, url: new URL(request.url), peer })) {
+            return Promise.resolve(new Response('forbidden', { status: 403 }))
+          }
           return route.fetch(request)
         }
         const endpoint = endpointFromPath(channel, pathname)
@@ -316,6 +324,28 @@ export class HostConnectionService extends Service implements HostConnectionHand
         return interceptor.fetchHandler.fetch(request, peer)
       },
     }
+  }
+
+  /** The registered admission's answer; absent, false or throwing all refuse. */
+  private admitsFetch(request: ConnectionFetchAdmissionRequest): boolean {
+    const admission = this.fetchAdmission
+    if (admission === undefined) return false
+    try {
+      return admission(request)
+    } catch (error) {
+      this.owner.logger.warn(`client-connection: the Fetch admission threw for ${request.path}; refusing the request`)
+      this.owner.logger.warn(error)
+      return false
+    }
+  }
+
+  private registerFetchAdmission(owner: Context, admission: ConnectionFetchAdmission): () => void {
+    const dispose = owner.effect(() => {
+      if (this.fetchAdmission !== undefined) throw new Error('connection: a Fetch admission is already registered')
+      this.fetchAdmission = admission
+      return () => { this.fetchAdmission = undefined }
+    }, 'client-connection: Fetch admission')
+    return () => { void dispose() }
   }
 
   private registerFetchRoute(

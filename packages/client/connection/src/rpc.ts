@@ -180,11 +180,33 @@ export interface ConnectionFetchRoute {
   readonly requestBody: ConnectionRequestBodyMode
   /**
    * Handle one request after the physical carrier has applied its trust and
-   * authentication policy. Only owner Peers reach an exact route; the shared
-   * handler answers 403 for every other principal.
+   * authentication policy. Owner Peers always reach an exact route; any other
+   * principal reaches it only when the registered {@link ConnectionFetchAdmission}
+   * admits that request, and the shared handler answers 403 otherwise.
    */
   readonly fetch: (request: Request) => Promise<Response>
 }
+
+/** One non-owner request for an exact Fetch route, as a {@link ConnectionFetchAdmission} sees it. */
+export interface ConnectionFetchAdmissionRequest {
+  /** The registered route path. */
+  readonly path: string
+  readonly method: string
+  /** Complete request URL; query parameters such as `sessionId` are read from it. */
+  readonly url: URL
+  /** The non-owner Peer the request speaks for. */
+  readonly peer: PeerScope
+}
+
+/**
+ * Deployment decision whether a non-owner Peer may reach one exact Fetch route.
+ *
+ * Exact routes bypass the Gateway's `remoteAccess` decision, so by default only the owner reaches
+ * them. A multi-tenant deployment that registers a principal resolver registers this alongside it
+ * to open specific routes to specific principals. It is called synchronously before the route's
+ * handler; `false` or a throw answers 403.
+ */
+export type ConnectionFetchAdmission = (request: ConnectionFetchAdmissionRequest) => boolean
 
 /** Host registry for exact Fetch routes that cannot use JSON Remote invocation. */
 export interface HostConnectionFetch {
@@ -194,6 +216,15 @@ export interface HostConnectionFetch {
    * @returns asynchronous disposer removing this exact contribution.
    */
   register(route: ConnectionFetchRoute): () => Promise<void>
+
+  /**
+   * Register the deployment's non-owner admission for exact routes; at most one per Host.
+   * Without one, every non-owner request for an exact route is refused.
+   * @param admission - the decision for each non-owner request.
+   * @returns disposer removing the admission.
+   * @throws Error when an admission is already registered.
+   */
+  registerAdmission(admission: ConnectionFetchAdmission): () => void
 }
 
 /** Host registry for logical RPC channels carried by the current transport. */

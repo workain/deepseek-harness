@@ -1,7 +1,8 @@
 /**
  * harness-control#2268 F3 / AC1.4: every owner-only admission path and every direct `browserPeer`
  * reader in the fork's product sources has a written decision. With workain-identity registered,
- * nobody is the owner, so an owner-only path is refused (403) for every human, member and admin.
+ * nobody is the owner: an exact Fetch route is reachable by a person only when workain-org-scope's
+ * admission grants it, and a `requestRejection` route is refused (403) for every person.
  *
  * The scan fails when a call site appears, moves to another file, or disappears, until the table
  * below is updated with a decision. Behaviour over HTTP is in
@@ -16,8 +17,12 @@ import { describe, expect, it } from 'vitest'
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 
 type Decision =
-  /** Stays owner-only: refused 403 for every human in R1. */
-  | 'refused-r1'
+  /** Opened by `workain-org-scope`'s exact-route admission (`FETCH_ROUTE_GRANTS`) for the named audience. */
+  | 'granted'
+  /** Some routes in the file granted, the rest refused. */
+  | 'partly-granted'
+  /** Stays owner-only: refused 403 for every human. */
+  | 'refused'
   /** Not reachable on a harness-control Host. */
   | 'not-on-hc-host'
 
@@ -32,16 +37,16 @@ interface Site {
 
 /** The decided inventory, by repository-relative file. */
 const DECIDED: Readonly<Record<string, Site>> = {
-  'packages/client/file-upload/src/index.ts': { fetchRoutes: 1, decision: 'refused-r1', why: 'chat attachment upload; R2 opts it in with a per-session check' },
-  'packages/api/session-controller/src/media-references.ts': { fetchRoutes: 1, decision: 'refused-r1', why: '/api/file serves workspace files and images by path; needs a per-session check before any human may read it' },
-  'packages/session-query/session-log-export/src/index.ts': { fetchRoutes: 2, decision: 'refused-r1', why: 'session log export; R2 opts it in with a per-session check' },
-  'packages/client/ui-deliverables/src/present-open.ts': { fetchRoutes: 3, decision: 'refused-r1', why: 'opens deliverables with Host desktop applications' },
-  'packages/boot/plugin-manager/src/index.ts': { fetchRoutes: 1, decision: 'refused-r1', why: 'plugin detail files; R2 opens it for tenant-admin with the plugin manager page' },
-  'packages/boot/plugin-market/src/index.ts': { fetchRoutes: 1, decision: 'refused-r1', why: 'market detail files; same as the plugin manager' },
+  'packages/client/file-upload/src/index.ts': { fetchRoutes: 1, decision: 'granted', why: 'chat attachment upload: member, session must be in scope' },
+  'packages/api/session-controller/src/media-references.ts': { fetchRoutes: 1, decision: 'granted', why: '/api/file shows files and images in chat: member; reads stay under the fs access policy' },
+  'packages/session-query/session-log-export/src/index.ts': { fetchRoutes: 2, decision: 'granted', why: 'session export (log and markdown): member, session must be in scope' },
+  'packages/client/ui-deliverables/src/present-open.ts': { fetchRoutes: 3, decision: 'partly-granted', why: 'present.host, changes.summary and changes.diff: member; present.open and changes.open start Host desktop applications: refused' },
+  'packages/boot/plugin-manager/src/index.ts': { fetchRoutes: 1, decision: 'granted', why: 'plugin detail files: admin, with the plugin manager' },
+  'packages/boot/plugin-market/src/index.ts': { fetchRoutes: 1, decision: 'granted', why: 'market detail files: admin, with the plugin manager' },
   'packages/experimental/deepseek-chat-import/src/index.ts': { fetchRoutes: 1, decision: 'not-on-hc-host', why: 'optional bundle, not installed on harness-control Hosts' },
   'packages/experimental/liveshare/src/host/owner-http-routes.ts': { fetchRoutes: 3, decision: 'not-on-hc-host', why: 'optional bundle; owner credential relay' },
   'packages/experimental/inspector/src/host/plugin.ts': { fetchRoutes: 1, requestRejection: 1, decision: 'not-on-hc-host', why: 'optional inspector profile; its index uses authorizeIndex, which stays owner-only' },
-  'packages/host/open-in-app/src/index.ts': { requestRejection: 2, decision: 'refused-r1', why: 'starts applications on the Host machine; never meaningful for a remote person' },
+  'packages/host/open-in-app/src/index.ts': { requestRejection: 2, decision: 'refused', why: 'starts applications on the Host machine; never meaningful for a remote person' },
   'packages/experimental/webworker-runtime/src/worker-host.ts': { browserPeer: 1, decision: 'not-on-hc-host', why: 'Host tree running inside the page\'s own Web Worker; single user by construction, no resolver' },
   'apps/desktop-host/src/index.ts': { browserPeer: 1, decision: 'not-on-hc-host', why: 'desktop app index injections; not in the web build' },
 }
