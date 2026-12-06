@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import { ConnectionManager, type CredentialStore } from '../connections.ts'
 import { apply } from '../index.js'
+import { SecretHolder } from '../credential.ts'
 
 function fixture() {
   let stored: CredentialRecord | undefined
@@ -10,7 +11,8 @@ function fixture() {
     readRecord: async () => structuredClone(stored),
     modifyRecord: async (_key, mutate) => { const next = await mutate(structuredClone(stored)); if(next)stored=next;return stored },
   }
-  return {store,manager:new ConnectionManager(store,async path=>path)}
+  const holder=new SecretHolder()
+  return {store,holder,manager:new ConnectionManager(store,holder,async path=>path)}
 }
 const input = {id:'work',name:'Work',provider:'github' as const,host:'github.com'}
 
@@ -18,15 +20,17 @@ test('legacy records normalize unverified; rotation cannot carry old verificatio
   const {store,manager}=fixture()
   await store.modifyRecord('ignored' as never,async()=>({kind:'grant',payload:{version:1,connections:[{...input,token:'old'}],workspaceBindings:{},folderBindings:{}}}))
   assert.deepEqual((await manager.list()).connections[0]!.verification,{state:'unverified'})
+  assert.equal((await manager.list()).connections[0]!.rotateToken,true)
   await manager.saveConnection(input,undefined,async()=>({state:'verified',checkedAt:'2026-11-10T12:00:00Z',login:'account'}))
   assert.equal((await manager.list()).connections[0]!.verification!.state,'verified')
   await manager.saveConnection(input,'rotated')
   assert.deepEqual((await manager.list()).connections[0]!.verification,{state:'unverified'})
+  assert.equal((await manager.list()).connections[0]!.rotateToken,undefined,'a newly entered token clears the rotation flag')
   assert.ok(!JSON.stringify(await manager.list()).includes('rotated'))
 })
 
 test('verification runs outside store lock and refuses stale concurrent token commit', async () => {
-  const {manager}=fixture()
+  const {manager,holder}=fixture()
   await manager.saveConnection(input,'first')
   const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>()
   const pending=manager.saveConnection({...input,name:'Slow'},'slow',async()=>{
@@ -37,7 +41,7 @@ test('verification runs outside store lock and refuses stale concurrent token co
   await manager.saveConnection(input,'newer')
   release.resolve()
   await assert.rejects(pending,/changed during verification/)
-  assert.equal((await manager.resolve({folder:'/repo',connectionId:'work'})).token,'newer')
+  assert.equal(await holder.withHeld('work',holder.version('work'),async token=>token),'newer')
   assert.equal((await manager.list()).connections[0]!.verification!.state,'unverified')
 })
 

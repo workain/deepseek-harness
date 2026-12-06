@@ -23,6 +23,7 @@ window.__ModuleLoader__.load({
       startCreate:'Create a new branch from fresh {base}', startPick:'Pick an existing branch', startHint:'Works in its own copy; the shared folder stays untouched.',
       startHeld:'in use by a session: starts a stacked branch on it', startRemote:'on the server', startType:'Branch name', startFailed:'The branch choice was not saved.',
       tree:'Own tree', in_place:'In place', git:'git', folder:'folder', default:'default', organization:'organization', session:'session', none:'—',
+      notLoaded:'Key not loaded: keys are kept in memory only. Enter it again after a Harness restart.', rotate:'An earlier version stored this key in plain text. Revoke it at the code host and enter a new one.',
     };
     const ru = {
       description:'Общие токены доступа GitHub и GitLab с привязкой к воркспейсам.',
@@ -41,6 +42,7 @@ window.__ModuleLoader__.load({
       startCreate:'Новая ветка от свежей {base}', startPick:'Выбрать существующую ветку', startHint:'Работа идёт в своей копии; общая папка не меняется.',
       startHeld:'занята сессией: будет создана ветка поверх неё', startRemote:'на сервере', startType:'Имя ветки', startFailed:'Выбор ветки не сохранён.',
       tree:'Своё дерево', in_place:'На месте', git:'git', folder:'папка', default:'по умолчанию', organization:'организация', session:'сессия', none:'—',
+      notLoaded:'Ключ не загружен: ключи хранятся только в памяти. Введите его снова после перезапуска Harness.', rotate:'Прежняя версия хранила этот ключ открытым текстом. Отзовите его в сервисе и введите новый.',
     };
     const styles = `
 .workain-forge-settings{padding:20px;max-width:1100px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5}
@@ -106,7 +108,9 @@ window.__ModuleLoader__.load({
           placeholder:newRow?t('enter'):t('stored'),disabled:busy,onChange:edit(setToken)}),
           h('p',{className:'forge-hint'},t(provider==='github'?'githubHint':'gitlabHint'),' ',h('a',{href:docs,target:'_blank',rel:'noopener noreferrer'},t('tokenDocs'))),
           h('span',{title:[t('verificationDetail'),connection.verification?.checkedAt].filter(Boolean).join(' ')},h(Tag,{tone:status==='verified'?'success':status==='failed'?'warning':'neutral'},label)),
-          status==='verified'&&connection.verification?.login?h('div',{className:'forge-hint'},connection.verification.login):null),
+          status==='verified'&&connection.verification?.login?h('div',{className:'forge-hint'},connection.verification.login):null,
+          !newRow&&!token&&connection.tokenState==='missing'?h('div',null,h(Tag,{tone:'warning'},t('notLoaded'))):null,
+          !newRow&&!token&&connection.rotateToken?h('div',null,h(Tag,{tone:'warning'},t('rotate'))):null),
         h('td',null,h('div',{className:'forge-chips'},...selected.map(id=>{const title=workspaces.find(w=>w.id===id)?.title||id;return h('span',{key:id,className:'forge-chip'},h('span',{className:'forge-chip-label',title},title),h(Button,{size:'sm',type:'button','aria-label':t('removeWorkspace')+': '+title,disabled:busy,onClick:()=>{setSelected(selected.filter(item=>item!==id));setDirty(true);}},'×'));})),
           h('details',null,h('summary',null,t('choose')),
             h('div',{className:'forge-actions'},h(Button,{size:'sm',type:'button',disabled:busy,onClick:chooseAll},t('all')),h(Button,{size:'sm',type:'button',disabled:busy,onClick:()=>{setSelected([]);setDirty(true);}},t('clear'))),

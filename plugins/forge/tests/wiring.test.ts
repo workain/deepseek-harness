@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
-import { ConnectionManager, type CredentialStore } from '../connections.ts'
+import type { CredentialStore } from '../connections.ts'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
@@ -16,10 +16,6 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
     async readRecord() { return structuredClone(record) },
     async modifyRecord(_key, mutate) { const next = await mutate(structuredClone(record)); if (next) record = next; return record },
   }
-  const manager = new ConnectionManager(credentials)
-  await manager.saveConnection({ id: 'first', name: 'First', provider: 'github', host: 'github.com' }, 'first-secret')
-  await manager.saveConnection({ id: 'second', name: 'Second', provider: 'gitlab', host: 'gitlab.example.test' }, 'second-secret')
-  await manager.bindFolder(first, 'first'); await manager.bindFolder(second, 'second')
   const tools = new Map<string, any>() // Test harness captures the plugin's JavaScript tool registrations.
   const routes: any[] = [] // Test harness captures the JavaScript fetch route.
   const dispose: Array<() => unknown> = []
@@ -39,8 +35,20 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
     workspaceRegistry: { list: () => [{ id: 'workspace', sessionIds: ['session'] }] },
   }
   apply(ctx)
+  // Tokens exist only in the plugin's memory, so they are entered through the owner settings route like a real owner would.
+  const post = async (input: object) => {
+    const route = routes.find(item => item.path === '/api/workain-forge.mutate')
+    const response = await route.fetch(new Request('http://localhost/api/workain-forge.mutate', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(input)}))
+    assert.equal(response.status, 200, await response.clone().text())
+    return response.json()
+  }
+  const save = (id: string, provider: string, host: string, token: string) => post({action:'save', connection:{id, name:id[0]!.toUpperCase()+id.slice(1), provider, host}, token})
+  await save('first', 'github', 'github.com', 'first-secret')
+  await save('second', 'gitlab', 'gitlab.example.test', 'second-secret')
+  await post({action:'bindFolder', folder:first, connectionId:'first'}); await post({action:'bindFolder', folder:second, connectionId:'second'})
+  fetches = 0
   const exec = { agent: { session: { id: 'session' } }, signal: new AbortController().signal, callId: 'call' }
-  return { manager, tools, routes, exec, first, second, dispose, setFolder: (value: string) => { folder = value }, setApproval: (fn: () => Promise<string>) => { approve = fn }, fetches: () => fetches }
+  return { record: () => record, save, post, tools, routes, exec, first, second, dispose, setFolder: (value: string) => { folder = value }, setApproval: (fn: () => Promise<string>) => { approve = fn }, fetches: () => fetches }
 }
 
 test('caller cwd chooses connection; tools cannot return or select tokens', async t => {
@@ -76,13 +84,14 @@ test('rejected, unavailable or cancelled approval cannot dispatch a write', asyn
 test('approval is invalidated by token rotation and folder/connection changes', async t => {
   const f = await fixture(t)
   f.setApproval(async () => {
-    await f.manager.saveConnection({ id: 'first', name: 'First', provider: 'github', host: 'github.com' }, 'rotated')
+    await f.save('first', 'github', 'github.com', 'rotated')
     return 'allowed-once'
   })
+  const before = f.fetches()
   await assert.rejects(f.tools.get('forge_request').execute({ path: 'repos/o/r/issues', method: 'POST' }, f.exec), /Connection changed/)
   f.setApproval(async () => { f.setFolder(f.second); return 'allowed-once' })
   await assert.rejects(f.tools.get('forge_request').execute({ path: 'repos/o/r/issues', method: 'POST' }, f.exec), /Connection changed/)
-  assert.equal(f.fetches(), 0)
+  assert.equal(f.fetches(), before + 1, 'only the owner verification of the rotated key reached the network')
 })
 
 test('only repository APIs dispatch; output redacts token and no response is shared between accounts', async t => {
