@@ -246,3 +246,40 @@ test('pool: a tree whose checkout fails leaves no directory behind and no regist
   assert.deepEqual(await readdir(dirname(tree)), [basename(tree)])
   assert.deepEqual(Object.keys((await registryOf(tree)).trees), ['a'])
 })
+
+test('children: trees down a three-level chain of subagents stay while the root parent is in the workspace, also after a restart', async t => {
+  const raw = { level: 'L3', archive: { retention: { deleted_session: 0 } } }
+  const { r, h, parent } = await parentWithCommit(t, raw)
+  const t1 = (await childTree(h, parent, { mode: 'stacked' })).cwd
+  const c1 = subagent('c1', t1, 'p'); await h.step(c1)
+  await writeFile(join(t1, 'c.txt'), 'c\n'); commitIn(t1, 'c.txt')
+  const t2 = (await childTree(h, c1, { mode: 'stacked' })).cwd
+  const g1 = subagent('g1', t2, 'c1'); await h.step(g1)
+  await writeFile(join(t2, 'g.txt'), 'g\n'); commitIn(t2, 'g.txt')
+  const t3 = (await childTree(h, g1, { mode: 'fresh', task: 'k' })).cwd
+  const k1 = subagent('k1', t3, 'g1'); await h.step(k1)
+  await writeFile(join(t3, 'k.txt'), 'k\n'); commitIn(t3, 'k.txt')
+  for (const child of [k1, g1, c1]) h.listeners.get('agent/disposed')!({ agent: child })
+  const present = async () => Promise.all([t1, t2, t3].map(tree => lstat(tree).then(() => true, () => false)))
+  await h.wiring.sweep()
+  assert.deepEqual(await present(), [true, true, true], 'kept after the subagents return')
+  const workspaces = [{ id: 'ws1', path: r.canonical, sessionIds: ['p'] }]
+  const restarted = harness(raw, { workspaces })
+  await restarted.wiring.sweep()
+  assert.deepEqual(await present(), [true, true, true], 'kept after a restart, through recorded parents')
+  workspaces[0]!.sessionIds = []
+  await restarted.wiring.sweep()
+  assert.deepEqual(await present(), [false, false, false], 'archived once the root parent left')
+})
+
+test('children: a tree a non-member subagent prepared for its own child stays until that child claims it', async t => {
+  const { h, parent } = await parentWithCommit(t, { level: 'L3' })
+  const t1 = (await childTree(h, parent, { mode: 'stacked' })).cwd
+  const c1 = subagent('c1', t1, 'p'); await h.step(c1)
+  const prepared = (await childTree(h, c1, { mode: 'fresh', task: 'g' })).cwd
+  await h.wiring.sweep()
+  assert.ok((await lstat(prepared)).isDirectory(), 'the reservation of c1, whose parent p is a member, is not deleted')
+  const g1 = subagent('g1', prepared, 'c1')
+  await h.step(g1)
+  assert.equal(h.wiring.confinedPath(g1.session), prepared)
+})
