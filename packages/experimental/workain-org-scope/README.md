@@ -2,7 +2,7 @@
 
 Organization scope and Host administration for a Host that serves one organization.
 
-- Feeds `ctx.tenantScope` with every session and workspace this Host holds: at boot, when a session is created, when the workspace domain changes, and every `refreshMs`. No control-plane call is made. A failed rebuild keeps the previous projection, which expires on tenancy's clock and then refuses.
+- Feeds `ctx.tenantScope` with every session and workspace this Host holds: at boot, when a session is created, when the workspace domain commits a change (taken from the `domain/changed` snapshot, because `workspaceRegistry.list()` is updated only after that event), and every `refreshMs`. No control-plane call is made. A failed rebuild keeps the previous projection, which expires on tenancy's clock and then refuses.
 - Contributes the organization roles through `ctx.tenantBindings`: daily-use plugin actions (`schedule/*` except `deleteInactive`, `extendedSchedules/invoke`, `betterWorkspaceTitles/read`) for members and admins; `workain:org-admin-host` (plugins, settings, credentials, dynamic plugins) and `schedule/deleteInactive` for admins. `tests/census.spec.ts` fails when one of the Host-admin namespaces gains an action that is neither granted nor refused in `src/roles.ts`.
 - Registers the exact-route admission (`connection.fetch.registerAdmission`): the Fetch routes in `src/routes.ts` open to members or admins; every other exact route stays owner-only, which means refused for every person.
 

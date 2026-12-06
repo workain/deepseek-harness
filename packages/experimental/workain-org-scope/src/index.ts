@@ -25,7 +25,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-storage-domain'
-import type {} from '@deepseek-ai/dsh-workspace'
+import { workspaceDomainSpec, workspaceDomainState, workspaceRecord } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-experimental-tenancy'
 import { hasRole, type TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import type {} from '@deepseek-ai/dsh-workain-identity'
@@ -151,17 +151,17 @@ export function apply(ctx: Context, config: Config): void {
     sessions.add(String(session.id))
     publish()
   })
-  // The workspace domain emits inside its durable write, before the registry's `list()` reflects
-  // it; read on the next macrotask, after the registry operation has committed its own state.
-  let pendingWorkspaceRead: ReturnType<typeof setTimeout> | undefined
-  ctx.effect(() => () => { clearTimeout(pendingWorkspaceRead) }, 'workain-org-scope: pending workspace read')
+  // The workspace domain emits during the registry's write, before `workspaceRegistry.list()`
+  // reflects it, so the scope is taken from the event's committed snapshot instead. The domain
+  // validated the value before the write, as `workspace-controller`'s feed also relies on.
   ctx.on('domain/changed', (change) => {
-    if (change.domain !== 'workspace' || pendingWorkspaceRead !== undefined) return
-    pendingWorkspaceRead = setTimeout(() => {
-      pendingWorkspaceRead = undefined
-      readWorkspaces()
-      publish()
-    }, 0)
+    if (change.domain !== workspaceDomainSpec.name || change.operation !== 'put') return
+    if (change.table === '') {
+      workspaces = workspaceDomainState.parse(change.value).workspaceIds.map(String)
+    } else {
+      for (const id of workspaceRecord.parse(change.value).sessionIds) sessions.add(String(id))
+    }
+    publish()
   })
   ctx.effect(() => {
     const timer = setInterval(() => { void rebuild() }, config.refreshMs)
