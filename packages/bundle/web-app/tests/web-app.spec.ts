@@ -80,6 +80,7 @@ function provideConnection(ctx: Context): void {
       return url.href
     },
     authorizeIndex: () => true,
+    admitIndex: () => ({ principal: { kind: 'owner' } }),
     requestRejection: () => undefined,
     rpc: {},
   } as never)

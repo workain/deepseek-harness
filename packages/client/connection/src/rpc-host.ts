@@ -261,7 +261,24 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    const peer = this.admitIndex(request, response)
+    if (peer === undefined) return false
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+    if (peer.principal.kind === 'owner') return true
+    writeIndexRefusal(response, 403)
+    return false
+  }
+
+  admitIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): PeerScope | undefined {
+    if (this.principalResolver === undefined) {
+      return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+        ? this.browserPeer
+        : undefined
+    }
+    const admission = this.admit(request)
+    if ('peer' in admission) return admission.peer
+    writeIndexRefusal(response, admission.rejection)
+    return undefined
   }
 
   /** Add this process's launch token to the clean application URL. */
@@ -479,4 +496,10 @@ function assertFetchRoute(route: ConnectionFetchRoute): void {
   if (methods.size !== route.methods.length) {
     throw new Error(`connection: exact Fetch route ${JSON.stringify(route.path)} repeats a method`)
   }
+}
+
+/** Write a plain refusal for an index request the resolver did not admit. */
+function writeIndexRefusal(response: ConnectionIndexResponse, status: 401 | 403): void {
+  response.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' })
+  response.end(status === 401 ? 'unauthorized' : 'forbidden')
 }

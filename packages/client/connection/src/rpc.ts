@@ -310,6 +310,18 @@ export interface HostConnectionHandle {
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean
 
   /**
+   * Admit one frontend index request and name the Peer the page speaks for.
+   * Without a principal resolver this is {@link authorizeIndex} answering with the owner's browser
+   * Peer. With one, the resolver alone decides, as on every other admission path, and the page is
+   * rendered for the Peer it admitted; a refusal writes 401 or 403. {@link authorizeIndex} stays
+   * owner-only, so an owner tool that serves its own index page is never widened by a resolver.
+   * @param request - root or configured-index HTTP request.
+   * @param response - response owned when the result is undefined.
+   * @returns the admitted Peer, or undefined after the refusal was written.
+   */
+  admitIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): PeerScope | undefined
+
+  /**
    * Add the fresh process token to an ordinary Web application URL.
    * @param baseUrl - clean application URL whose authority and mount are preserved.
    * @returns tokenized URL for initial login; a mount proxy strips its prefix before {@link authorizeIndex}.

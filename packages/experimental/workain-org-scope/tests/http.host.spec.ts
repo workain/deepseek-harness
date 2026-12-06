@@ -1,0 +1,290 @@
+/**
+ * Organization admission and roles over real HTTP (harness-control#2268 R1 AC1.1, AC1.2, AC1.6).
+ *
+ * The Host core boots through the Loader exactly as a profile composes it: webserver, connection,
+ * typert registry, remote access, gateway, tenancy, workain-identity and workain-org-scope. The
+ * Session, Workspace, settings and credentials controllers are the production services, mounted on
+ * the same root. `pluginManager` is a same-namespace stand-in: the production manager needs the
+ * Loader's profile context and a package manager, and the access decision depends only on the
+ * action name, which the stand-in declares identically (`pluginManager/installBundle`, ...).
+ */
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import Include from '@deepseek-ai/cordis-plugin-include'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import TypertGateway from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
+import SettingsController from '@deepseek-ai/dsh-api-settings-controller'
+import WorkspaceController from '@deepseek-ai/dsh-api-workspace-controller'
+import * as Connection from '@deepseek-ai/dsh-client-connection'
+import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
+import * as Tenancy from '@deepseek-ai/dsh-experimental-tenancy'
+import * as FrontendStatic from '@deepseek-ai/dsh-host-frontend-static'
+import WebServer from '@deepseek-ai/dsh-host-webserver'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import Storage from '@deepseek-ai/dsh-storage'
+import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import * as WorkainIdentity from '@deepseek-ai/dsh-workain-identity'
+import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
+import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import * as OrgScope from '../src/index.ts'
+
+const ORGANIZATION = 7
+const GENERATION = 3
+const SESSION = SessionId('workain-http-session')
+
+/** Stand-in for the production plugin manager's Remote namespace; see the module comment. */
+class PluginManagerStandIn extends TypertRemoteService {
+  readonly calls: string[] = []
+  constructor(ctx: Context) {
+    super(ctx, 'pluginManagerStandIn', { namespace: 'pluginManager' })
+  }
+
+  @Remote
+  installBundle(spec: string): { readonly ok: true } {
+    this.calls.push(`install:${spec}`)
+    return { ok: true }
+  }
+
+  @Remote
+  setPluginEnabled(id: string, enabled: boolean): { readonly ok: true } {
+    this.calls.push(`plugin:${id}:${String(enabled)}`)
+    return { ok: true }
+  }
+
+  @Remote
+  setBundleEnabled(name: string, enabled: boolean): { readonly ok: true } {
+    this.calls.push(`bundle:${name}:${String(enabled)}`)
+    return { ok: true }
+  }
+}
+
+interface Host {
+  readonly ctx: Context
+  readonly origin: string
+  readonly key: Buffer
+  readonly root: string
+  readonly plugins: PluginManagerStandIn
+}
+
+const hosts: Host[] = []
+afterEach(async () => {
+  for (const host of hosts.splice(0)) {
+    await host.ctx.fiber.dispose()
+    await rm(host.root, { recursive: true, force: true })
+  }
+})
+
+async function boot(): Promise<Host> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-workain-http-')))
+  const key = randomBytes(32)
+  const keyFile = join(root, 'identity.key')
+  await writeFile(keyFile, JSON.stringify({ v: 1, ws: ORGANIZATION, hgen: GENERATION, key: key.toString('base64url') }), { mode: 0o600 })
+  const distIndex = join(root, 'index.html')
+  await writeFile(distIndex, '<head></head><body>workain fixture</body>')
+  const rows = [
+    { name: '@deepseek-ai/dsh-credentials-local', config: { path: join(root, '.credentials.yaml'), watch: false } },
+    { name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
+    { name: '@deepseek-ai/dsh-client-connection' },
+    { name: '@deepseek-ai/dsh-host-frontend-static', config: { distIndex } },
+    { name: '@deepseek-ai/dsh-typert-registry' },
+    { name: '@deepseek-ai/dsh-api-remote-access' },
+    { name: '@deepseek-ai/dsh-api-gateway' },
+    { name: '@deepseek-ai/dsh-experimental-tenancy' },
+    { name: '@deepseek-ai/dsh-workain-identity', config: { keyFile } },
+    { name: '@deepseek-ai/dsh-workain-org-scope', config: { refreshMs: 1000 } },
+  ]
+  const configPath = join(root, 'cordis.yml')
+  await writeFile(configPath, rows.map(row => `- ${JSON.stringify({ ...row, name: `cordis:${row.name}` })}`).join('\n') + '\n')
+  const ctx = new Context()
+  ctx.baseUrl = pathToFileURL(root).href + '/'
+  try {
+    await ctx.plugin(Loader)
+    Object.assign(ctx.loader.builtins, {
+      include: Include,
+      '@deepseek-ai/dsh-credentials-local': LocalCredentials,
+      '@deepseek-ai/dsh-host-webserver': WebServer,
+      '@deepseek-ai/dsh-client-connection': Connection,
+      '@deepseek-ai/dsh-host-frontend-static': FrontendStatic,
+      '@deepseek-ai/dsh-typert-registry': TypertRegistry,
+      '@deepseek-ai/dsh-api-remote-access': RemoteAccess,
+      '@deepseek-ai/dsh-api-gateway': TypertGateway,
+      '@deepseek-ai/dsh-experimental-tenancy': Tenancy,
+      '@deepseek-ai/dsh-workain-identity': WorkainIdentity,
+      '@deepseek-ai/dsh-workain-org-scope': OrgScope,
+    })
+    await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
+    await ctx.loader.await()
+
+    // Production Session, Workspace and settings controllers on the same root.
+    await mountAgentLoopTestDependencies(ctx)
+    const loop = await mountAgentLoopTestHarness(ctx)
+    await createSessionTestController(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: root })
+    // Created before the Workspace stand-in for session persistence below, which only lists.
+    await loop.create(SESSION, {}, { cwd: root })
+    await ctx.plugin(Storage)
+    ctx.storage.backend.register('memory', new MemoryStorageBackend())
+    const storageDomain = new DomainFacility(ctx, { backend: 'memory', routes: {} })
+    ctx.storage.mount('domain', storageDomain)
+    ctx.provide('storageDomain', storageDomain)
+    ctx.provide('sessionPersistence', { list: () => Promise.resolve([]) } as never)
+    await ctx.plugin(WorkspaceRegistry)
+    await ctx.plugin(WorkspaceController, { documentsDirectory: root })
+    await ctx.plugin(SettingsController)
+    const plugins = new PluginManagerStandIn(ctx)
+    expect(ctx.webServer.port).toBeGreaterThan(0)
+    const host = { ctx, origin: `http://127.0.0.1:${ctx.webServer.port}`, key, root, plugins }
+    hosts.push(host)
+    return host
+  } catch (error) {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+    throw error
+  }
+}
+
+type Role = 'admin' | 'member'
+
+function assertion(host: Host, role: Role, overrides: Readonly<Record<string, unknown>> = {}, key: Buffer = host.key): string {
+  const now = Math.floor(Date.now() / 1000)
+  const payload = { exp: now + 60, hgen: GENERATION, iat: now, role, uid: role === 'admin' ? 11 : 12, username: role, ws: ORGANIZATION, ...overrides }
+  const segment = Buffer.from(JSON.stringify(payload)).toString('base64url')
+  return `v1.${segment}.${createHmac('sha256', key).update(segment, 'ascii').digest('base64url')}`
+}
+
+async function rpc(host: Host, header: string | undefined, endpoint: string, args: object): Promise<{ status: number; ok: boolean; code: string | undefined; body: unknown }> {
+  const response = await fetch(`${host.origin}/api/${endpoint}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...header === undefined ? {} : { 'x-workain-assertion': header } },
+    body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method: endpoint, payload: { args } }),
+  })
+  const text = await response.text()
+  let body: unknown = text
+  try { body = JSON.parse(text) } catch { /* plain-text refusal (401/403 from admission) stays text */ }
+  const result = typeof body === 'object' && body !== null && 'result' in body
+    ? (body as { result?: { ok?: boolean; error?: { code?: string } } }).result
+    : undefined
+  return { status: response.status, ok: result?.ok === true, code: result?.error?.code, body }
+}
+
+/** Wait until the feeder has published this Host's organization scope. */
+async function scopeReady(host: Host, workspaceId?: string): Promise<void> {
+  await vi.waitFor(() => {
+    expect(host.ctx.tenantScope.isFresh(String(ORGANIZATION), Date.now())).toBe(true)
+    expect(host.ctx.tenantScope.allowsSession(String(ORGANIZATION), SESSION)).toBe(true)
+    if (workspaceId !== undefined) expect(host.ctx.tenantScope.allowsWorkspace(String(ORGANIZATION), workspaceId)).toBe(true)
+  })
+}
+
+describe('AC1.1 admission refuses 401 without a valid assertion', () => {
+  it('refuses missing, forged, expired, other-organization and stale-generation assertions and admits a valid one', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const call = (header: string | undefined) => rpc(host, header, 'session/list', {})
+    const now = Math.floor(Date.now() / 1000)
+    expect((await call(undefined)).status).toBe(401)
+    expect((await call(assertion(host, 'member', {}, randomBytes(32)))).status).toBe(401)
+    expect((await call(assertion(host, 'member', { iat: now - 120, exp: now - 60 }))).status).toBe(401)
+    expect((await call(assertion(host, 'member', { ws: ORGANIZATION + 1 }))).status).toBe(401)
+    expect((await call(assertion(host, 'member', { hgen: GENERATION - 1 }))).status).toBe(401)
+    // The door's retry carries a fresh assertion for this generation and is admitted.
+    expect((await call(assertion(host, 'member'))).ok).toBe(true)
+    // The Host's own cookie path is not a fall-through once the resolver is registered.
+    const cookie = await fetch(host.ctx.connection.authenticatedUrl(`${host.origin}/`), { redirect: 'manual' })
+    const setCookie = cookie.headers.get('set-cookie')?.split(';')[0]
+    if (setCookie !== undefined) {
+      const owner = await fetch(`${host.origin}/api/session/list`, {
+        method: 'POST', headers: { cookie: setCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method: 'session/list', payload: { args: {} } }),
+      })
+      expect(owner.status).toBe(401)
+    }
+  })
+
+  it('serves the index only to an admitted caller, rendered with that caller and not the owner', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    expect((await fetch(`${host.origin}/`)).status).toBe(401)
+    const page = await fetch(`${host.origin}/`, { headers: { 'x-workain-assertion': assertion(host, 'member') } })
+    expect(page.status).toBe(200)
+    const html = await page.text()
+    expect(html).toContain('workain fixture')
+    expect(html).not.toMatch(/"owner":true/)
+  })
+})
+
+describe('AC1.2 a member is refused Host administration that an org admin is allowed', () => {
+  it('decides plugins, settings, credentials and workspace delete by role, over HTTP', async () => {
+    const host = await boot()
+    const workspace = await host.ctx.workspaceRegistry.create(host.root)
+    await scopeReady(host, String(workspace.id))
+    const member = assertion(host, 'member')
+    const admin = assertion(host, 'admin')
+    const cases: readonly (readonly [string, object])[] = [
+      ['pluginManager/installBundle', { spec: 'dsh-example@1.0.0' }],
+      ['pluginManager/setPluginEnabled', { id: 'example', enabled: true }],
+      ['pluginManager/setBundleEnabled', { name: 'dsh-example', enabled: false }],
+      ['settings/update', { ns: 'example', patch: { a: 1 }, expectedRevision: undefined }],
+      ['credentials/describe', { refs: ['EXAMPLE_KEY'] }],
+      ['credentials/set', { ref: 'EXAMPLE_KEY', value: 'example-value' }],
+      ['credentials/unset', { ref: 'EXAMPLE_KEY' }],
+    ]
+    for (const [endpoint, args] of cases) {
+      const refused = await rpc(host, member, endpoint, args)
+      expect({ endpoint, code: refused.code }).toEqual({ endpoint, code: 'remote-access/denied' })
+      const allowed = await rpc(host, admin, endpoint, args)
+      expect({ endpoint, code: allowed.code }).not.toEqual({ endpoint, code: 'remote-access/denied' })
+    }
+    // Every admin call reached its service; no member call did.
+    expect(host.plugins.calls).toEqual(['install:dsh-example@1.0.0', 'plugin:example:true', 'bundle:dsh-example:false'])
+    // Credentials are the production controller over the local credential file.
+    expect((await rpc(host, admin, 'credentials/set', { ref: 'EXAMPLE_KEY', value: 'v' })).ok).toBe(true)
+
+    const deleteArgs = { request: { workspaceId: workspace.id } }
+    expect((await rpc(host, member, 'workspace/delete', deleteArgs)).code).toBe('remote-access/denied')
+    expect(host.ctx.workspaceRegistry.get(workspace.id)).toBeDefined()
+    const deleted = await rpc(host, admin, 'workspace/delete', deleteArgs)
+    expect(deleted.ok).toBe(true)
+    expect(host.ctx.workspaceRegistry.get(workspace.id)).toBeUndefined()
+  })
+
+  it('leaves a member the session surface: list and prompt are allowed', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const member = assertion(host, 'member')
+    expect((await rpc(host, member, 'session/list', {})).ok).toBe(true)
+    const prompt = await rpc(host, member, 'session/prompt', {
+      request: { sessionId: SESSION, requestId: 'member-1', mode: 'queue', content: [{ type: 'text', text: 'hello' }] },
+    })
+    expect(prompt.ok).toBe(true)
+  })
+})
+
+describe('AC1.6 a prompt records the prompting member', () => {
+  it('writes the member principal onto the accepted prompt source', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const result = await rpc(host, assertion(host, 'member'), 'session/prompt', {
+      request: { sessionId: SESSION, requestId: 'member-attributed', mode: 'queue', content: [{ type: 'text', text: 'who am I' }] },
+    })
+    expect(result.ok).toBe(true)
+    const session = host.ctx.sessions.get(SESSION)
+    if (session === undefined) throw new Error('fixture session is not live')
+    const sources = session.snapshotEvents()
+      .flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted.map(item => item.source) : [])
+    expect(sources).toContainEqual({
+      kind: 'user',
+      rpcId: 'member-attributed',
+      principal: { kind: 'tenant', tenantId: String(ORGANIZATION), subjectId: '12', roles: ['tenant-member'], displayName: 'member' },
+    })
+  })
+})
