@@ -23,10 +23,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import { createTenantAccessPolicy, type TenantClock } from './access-policy.ts'
 import { TenantScopeStore } from './scope.ts'
+import { TenantBindingRegistry } from './contributions.ts'
 
 export type * from './principal.ts'
 export type * from './scope.ts'
 export { TenantScopeStore } from './scope.ts'
+export { TenantBindingRegistry, type TenantBindingContributor } from './contributions.ts'
 export { createTenantAccessPolicy } from './access-policy.ts'
 export type { TenantRefusal, TenantClock } from './access-policy.ts'
 export * from './roles.ts'
@@ -51,6 +53,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Per-tenant scope projections, as the control plane last reported them. */
     tenantScope: TenantScopeStore
+    /** Extra `tenant` bindings contributed by other packages; see `contributions.ts`. */
+    tenantBindings: TenantBindingRegistry
   }
 }
 
@@ -69,9 +73,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   // swallows it, and DELETES the service from the dependent's store, so `tenantScope` reads as
   // absent to every injector. Omitting it is what `true` meant: always available.
   ctx.provide('tenantScope', store)
+  const contributions = new TenantBindingRegistry()
+  ctx.provide('tenantBindings', contributions)
 
   ctx.inject(['remoteAccess'], (scope) => {
-    scope.remoteAccess.registerPolicy('tenant', createTenantAccessPolicy(store, clock))
+    scope.remoteAccess.registerPolicy('tenant', createTenantAccessPolicy(store, clock, principal => contributions.bindings(principal)))
     // Every refresh, drop and revocation must reach open snapshot streams, which recompute only
     // after `invalidate()`. Without this, a revoked object keeps its grant on an open page until
     // something unrelated changes -- the same latency upstream documents for `workspace/follow`.
@@ -79,6 +85,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       scope.remoteAccess.invalidate()
       scope.logger.debug(`tenancy: scope projection changed for tenant ${JSON.stringify(tenantId)}`)
     }), 'tenancy: scope invalidation')
+    scope.effect(() => contributions.onChange(() => { scope.remoteAccess.invalidate() }), 'tenancy: contribution invalidation')
   })
 }
 

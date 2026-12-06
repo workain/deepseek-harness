@@ -32,6 +32,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { hasRole, type TenantPrincipal } from './principal.ts'
 import type { TenantScopeFacts } from './scope.ts'
+import type { TenantBindingContributor } from './contributions.ts'
 import {
   TENANT_GLOBAL_ROLE,
   TENANT_SESSION_ADMIN_ROLE,
@@ -69,11 +70,13 @@ export interface TenantClock {
  *
  * @param facts - the synchronous scope projection; the control plane is its authority.
  * @param clock - reads the current time for the freshness rule.
+ * @param contributed - extra bindings other packages add; appended only while the projection is fresh.
  * @returns the policy to register for the `tenant` principal kind.
  */
 export function createTenantAccessPolicy(
   facts: TenantScopeFacts,
   clock: TenantClock,
+  contributed: TenantBindingContributor = () => [],
 ): RemoteAccessPolicy<TenantPrincipal> {
   return {
     bindings(principal): readonly RemoteAccessBinding[] {
@@ -131,6 +134,7 @@ export function createTenantAccessPolicy(
           condition: () => (admin ? ALLOW : deny('tenant-admin-required')),
         })
       }
+      bindings.push(...contributed(principal))
       return bindings
     },
 
