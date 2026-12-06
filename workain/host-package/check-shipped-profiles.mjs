@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// Fail if any shipped profile of an installed dsh tree mounts the fork's tenancy or
-// frontdoor-identity packages. Both are carried in the fork but must stay OFF until REL-11
-// (harness-control#2235 B2); a profile that mounts either would switch them on for every Host.
+// Fail if any shipped profile of an installed dsh tree mounts the fork's identity and tenancy
+// packages. They are switched on only by the organization-roles overlay harness-control passes at
+// launch (<tree>/workain-roles.patch.yml, harness-control#2268 R1), never by a profile: a profile that
+// mounts them would switch admission on for every dsh run of this build, including ones with no key
+// file. frontdoor-identity (unsigned header) is never mounted at all (harness-control#2235 B2).
 //
 //   node workain/host-package/check-shipped-profiles.mjs <installed tree> [--with-plugins <dir>]
 //
@@ -17,7 +19,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-export const FORBIDDEN = ['@deepseek-ai/dsh-experimental-tenancy', '@deepseek-ai/dsh-experimental-frontdoor-identity']
+export const FORBIDDEN = [
+  '@deepseek-ai/dsh-experimental-tenancy',
+  '@deepseek-ai/dsh-experimental-frontdoor-identity',
+  '@deepseek-ai/dsh-workain-identity',
+  '@deepseek-ai/dsh-workain-org-scope',
+]
 // Relative to node_modules, the root configFiles walks.
 const OWN_DIRS = FORBIDDEN.map(name => join(...name.split('/')))
 const PROFILES = ['acp', 'web', 'headless', 'sdk', 'sdk-minimal']
@@ -107,10 +114,10 @@ function main() {
   }
 
   if (failures.length > 0) {
-    console.error(`FAIL: a shipped profile can mount tenancy/frontdoor-identity:\n  ${failures.join('\n  ')}`)
+    console.error(`FAIL: a shipped profile can mount an identity/tenancy package:\n  ${failures.join('\n  ')}`)
     process.exit(1)
   }
-  console.log('PASS: no shipped profile mounts tenancy or frontdoor-identity')
+  console.log('PASS: no shipped profile mounts an identity/tenancy package')
 }
 
 main()

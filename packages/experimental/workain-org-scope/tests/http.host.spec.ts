@@ -141,6 +141,18 @@ async function boot(): Promise<Host> {
     await ctx.plugin(WorkspaceController, { documentsDirectory: root })
     await ctx.plugin(SettingsController)
     const plugins = new PluginManagerStandIn(ctx)
+    // One route of each owner-only class (F3): an exact Fetch route and a raw route gated by requestRejection.
+    ctx.effect(() => ctx.connection.fetch.register({
+      path: '/api/workain-fixture.owner', methods: ['GET'], requestBody: 'buffered', fetch: () => Promise.resolve(new Response('owner route')),
+    }))
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact', path: '/workain-fixture/raw',
+      handler: (request, response) => {
+        const rejection = ctx.connection.requestRejection(request)
+        response.writeHead(rejection ?? 200)
+        response.end(rejection === undefined ? 'raw route' : 'refused')
+      },
+    }))
     expect(ctx.webServer.port).toBeGreaterThan(0)
     const host = { ctx, origin: `http://127.0.0.1:${ctx.webServer.port}`, key, root, plugins }
     hosts.push(host)
@@ -266,6 +278,19 @@ describe('AC1.2 a member is refused Host administration that an org admin is all
       request: { sessionId: SESSION, requestId: 'member-1', mode: 'queue', content: [{ type: 'text', text: 'hello' }] },
     })
     expect(prompt.ok).toBe(true)
+  })
+})
+
+describe('AC1.4 owner-only routes are refused for every human', () => {
+  it('refuses exact Fetch routes and requestRejection routes for a member and an admin', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    for (const role of ['member', 'admin'] as const) {
+      const headers = { 'x-workain-assertion': assertion(host, role) }
+      expect((await fetch(`${host.origin}/api/workain-fixture.owner`, { headers })).status, role).toBe(403)
+      expect((await fetch(`${host.origin}/workain-fixture/raw`, { headers })).status, role).toBe(403)
+    }
+    expect((await fetch(`${host.origin}/workain-fixture/raw`)).status).toBe(401)
   })
 })
 

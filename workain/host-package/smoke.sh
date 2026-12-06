@@ -7,7 +7,10 @@
 #   3. the Host boots on loopback (`--profile web --no-open --host 127.0.0.1 --port P`),
 #      answers HTTP, the composed config names every bundled plugin, and the log
 #      has no plugin load failure;
-#   4. the Host is stopped by its own pid (never by command-line matching).
+#   4. the Host is stopped by its own pid (never by command-line matching);
+#   5. booted again with the organization-roles overlay (workain-roles.patch.yml, hc#2268 R1) and a
+#      generated identity key, the Host refuses GET / without X-Workain-Assertion (401) and serves it
+#      with a valid one (200).
 # Needs node and pnpm on PATH. Everything lives under a scratch DSH_HOME removed on exit.
 #
 #   workain/host-package/smoke.sh <tree> <expected version> [port]
@@ -78,4 +81,42 @@ const absent = want.filter(n => !cfg.includes(n))
 if (absent.length) { console.error("FAIL: composed web config does not mount:", absent.join(", ")); process.exit(1) }
 console.log("   composed web config mounts:", want.join(", "))
 ' "$CONFIG" "$TREE/bundled-plugins/index.json"
+
+echo "== 4. stop the Host by its pid"
+stop_host() {
+  kill -TERM -- "-$HOST_PID" 2>/dev/null || kill -TERM "$HOST_PID" 2>/dev/null || true
+  for _ in $(seq 1 20); do kill -0 "$HOST_PID" 2>/dev/null || break; sleep 0.5; done
+  kill -KILL -- "-$HOST_PID" 2>/dev/null || true
+  HOST_PID=""
+}
+stop_host
+
+echo "== 5. organization roles overlay"
+ROLES="$TREE/workain-roles.patch.yml"
+[ -f "$ROLES" ] || { echo "FAIL: $ROLES is missing from the tree" >&2; exit 1; }
+mkdir -p "$DSH_HOME/.workain"
+KEY="$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))')"
+( umask 077 && printf '{"v":1,"ws":1,"hgen":1,"key":"%s"}' "$KEY" > "$DSH_HOME/.workain/identity.key" )
+( cd "$SCRATCH/project" && exec setsid node "$BIN" --profile web --patch "$ROLES" --no-open --host 127.0.0.1 --port "$PORT" ) \
+  >"$SCRATCH/host-roles.log" 2>&1 &
+HOST_PID=$!
+CODE=000
+for _ in $(seq 1 180); do
+  kill -0 "$HOST_PID" 2>/dev/null || { cat "$SCRATCH/host-roles.log" >&2; echo "FAIL: Host exited during roles boot" >&2; exit 1; }
+  CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)"
+  [ "$CODE" != 000 ] && break
+  sleep 1
+done
+echo "   GET / without an assertion -> $CODE"
+[ "$CODE" = 401 ] || { tail -40 "$SCRATCH/host-roles.log" >&2; echo "FAIL: expected 401 without an assertion" >&2; exit 1; }
+ASSERTION="$(KEY="$KEY" node -e '
+const c = require("crypto"), now = Math.floor(Date.now() / 1000)
+const seg = Buffer.from(JSON.stringify({ exp: now + 60, hgen: 1, iat: now, role: "member", uid: 1, username: "smoke", ws: 1 })).toString("base64url")
+process.stdout.write(`v1.${seg}.${c.createHmac("sha256", Buffer.from(process.env.KEY, "base64url")).update(seg, "ascii").digest("base64url")}`)')"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/" || true)"
+echo "   GET / with a member assertion -> $CODE"
+[ "$CODE" = 200 ] || { tail -40 "$SCRATCH/host-roles.log" >&2; echo "FAIL: expected 200 with a valid assertion" >&2; exit 1; }
+if grep -iE 'failed to load|workain-identity: cannot use' "$SCRATCH/host-roles.log"; then
+  echo "FAIL: the roles boot logged a plugin failure (above)" >&2; exit 1
+fi
 echo "PASS: smoke $EXPECTED"

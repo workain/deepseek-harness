@@ -1005,4 +1005,36 @@ describe('multi-tenant principal resolver', () => {
       expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer })
     } finally { await dispose() }
   })
+
+  it('admits the index for the browser Peer without a resolver and for the resolved Peer with one', async () => {
+    const { connection, dispose } = await mounted()
+    try {
+      const cookie = browserCookie(connection, 'localhost')
+      // No resolver (a local or dev Host): the cookie admits the owner's browser Peer, as before.
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost', cookie }, '/'), fakeResponse().response)).toBe(connection.browserPeer)
+      const anonymous = fakeResponse()
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost' }, '/'), anonymous.response)).toBeUndefined()
+      expect(anonymous.state.status).toBe(401)
+
+      const remove = connection.registerPrincipalResolver((request) => {
+        const name = (request.headers as Record<string, string | undefined>)['x-tenant']
+        return name === undefined
+          ? { rejection: 401 }
+          : { principal: { kind: 'test-tenant', tenant: name }, peerKey: `tenant:${name}` }
+      })
+      // The cookie is no longer an identity, and the page is rendered for the resolved caller.
+      const refused = fakeResponse()
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost', cookie }, '/'), refused.response)).toBeUndefined()
+      expect(refused.state.status).toBe(401)
+      const tenant = connection.admitIndex(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }, '/'), fakeResponse().response)
+      expect(tenant?.principal).toEqual({ kind: 'test-tenant', tenant: 'a' })
+      // authorizeIndex stays owner-only: an admitted tenant is refused 403 there.
+      const ownerOnly = fakeResponse()
+      expect(connection.authorizeIndex(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }, '/'), ownerOnly.response)).toBe(false)
+      expect(ownerOnly.state.status).toBe(403)
+      remove()
+      await Promise.resolve()
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost', cookie }, '/'), fakeResponse().response)).toBe(connection.browserPeer)
+    } finally { await dispose() }
+  })
 })

@@ -1,0 +1,22 @@
+# Organization roles for a Host that harness-control launches for one organization
+# (harness-control#2268 R1). harness-control passes this overlay at launch:
+#
+#   dsh --profile web --patch <tree>/workain-roles.patch.yml --no-open --host 127.0.0.1 --port P
+#
+# after writing DSH_HOME/.workain/identity.key for this launch. With it, every request must carry a
+# gateway-signed X-Workain-Assertion; nobody is the Host owner. Without it the Host behaves as an
+# unmodified dsh Host (owner cookie admission). No shipped profile mounts these packages
+# (check-shipped-profiles.mjs enforces that); this overlay is the only place that does.
+- insert:
+    - id: tenancy
+      name: '@deepseek-ai/dsh-experimental-tenancy'
+      config:
+        scopeMaxAgeMs: 30000
+    - id: workain-identity
+      name: '@deepseek-ai/dsh-workain-identity'
+      config:
+        keyFile: !!js dshHomePath('.workain', 'identity.key')
+    - id: workain-org-scope
+      name: '@deepseek-ai/dsh-workain-org-scope'
+      config:
+        refreshMs: 10000
