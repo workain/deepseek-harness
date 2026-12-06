@@ -385,3 +385,56 @@ describe('the sandbox/mode session kit', () => {
     expect(modeEvents[0]?.data).toEqual({ mode: 'danger-full-access' })
   })
 })
+
+describe('session workspace-root confinements', () => {
+  it('replaces the recorded cwd for one live Session only, newest first, and restores on disposal', async ({ onTestFinished }) => {
+    const ctx = await mounted({ mode: 'workspace-write', additionalWritableRoots: ['/shared'] })
+    onTestFinished(() => ctx.fiber.dispose())
+    const confined = session('confined', '/canonical')
+    const neighbour = session('neighbour', '/canonical')
+    const before = ctx.sandboxPolicy.resolve({ session: confined })
+    const first = ctx.sandboxPolicy.confineWorkspaceRoot(confined, '/pool/tree-a')
+    const grant = ctx.sandboxPolicy.registerWritableRoot(confined, '/memory')
+
+    expect(ctx.sandboxPolicy.resolve({ session: confined })).toMatchObject({ workspaceRoot: '/pool/tree-a', additionalWritableRoots: ['/shared', '/memory'] })
+    expect(before.workspaceRoot).toBe('/canonical')
+    expect(ctx.sandboxPolicy.resolve({ session: neighbour }).workspaceRoot).toBe('/canonical')
+    expect(ctx.sandboxPolicy.resolve().workspaceRoot).toBe(ctx.sandboxPolicy.workspaceRoot)
+    const resumed = Session.create(confined.id, confined.snapshotEvents(), confined.header)
+    expect(ctx.sandboxPolicy.resolve({ session: resumed }).workspaceRoot).toBe('/canonical')
+
+    const second = ctx.sandboxPolicy.confineWorkspaceRoot(confined, '/pool/tree-b')
+    expect(ctx.sandboxPolicy.resolve({ session: confined }).workspaceRoot).toBe('/pool/tree-b')
+    second()
+    expect(ctx.sandboxPolicy.resolve({ session: confined }).workspaceRoot).toBe('/pool/tree-a')
+    first()
+    grant()
+    expect(ctx.sandboxPolicy.resolve({ session: confined }).workspaceRoot).toBe('/canonical')
+  })
+
+  it('ends with the registering plugin and describes the confined root to the model', async ({ onTestFinished }) => {
+    const ctx = await mounted({ mode: 'workspace-write' })
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SystemPrompt)
+    const active = session('plugin-owned', '/canonical')
+    const fiber = await ctx.plugin({
+      inject: ['sandboxPolicy'],
+      apply(scope: Context) { scope.sandboxPolicy.confineWorkspaceRoot(active, '/pool/tree') },
+    })
+    expect(await policyContext(ctx, active)).toContain('"/pool/tree"')
+    expect(await policyContext(ctx, active)).not.toContain('"/canonical"')
+    await fiber.dispose()
+    expect(ctx.sandboxPolicy.resolve({ session: active }).workspaceRoot).toBe('/canonical')
+  })
+
+  it.each(['relative/tree', '/tree\0invalid'])('rejects an invalid directory without confining: %j', async (directory) => {
+    const ctx = await mounted({ mode: 'workspace-write' })
+    try {
+      const active = session('invalid-confinement', '/canonical')
+      expect(() => ctx.sandboxPolicy.confineWorkspaceRoot(active, directory)).toThrow('absolute execution-world path')
+      expect(ctx.sandboxPolicy.resolve({ session: active }).workspaceRoot).toBe('/canonical')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})

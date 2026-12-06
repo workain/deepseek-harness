@@ -3,6 +3,8 @@
 import { ConnectionManager, ConnectionError } from './connections.ts';
 import { SecretHolder, localCredentialClient } from './credential.ts';
 import { requestJson, TransportError } from './transport.ts';
+import { applyTrees } from './trees/wiring.ts';
+import { startRoute } from './trees/route.ts';
 import inspector from 'node:inspector';
 
 export const name = 'workain-forge';
@@ -27,7 +29,10 @@ export function apply(ctx, config = {}) {
   const holder = new SecretHolder();
   const manager = new ConnectionManager(ctx.credentials, holder);
   const credentials = localCredentialClient(manager, holder);
-  const settings = async () => ({...await manager.list(), workspaces: (await ctx.workspaceRegistry.list()).map(({id, title}) => ({id, title}))});
+  // Session trees (harness-control#2263): off unless the profile configures branchesInSessions.
+  const trees = config.branchesInSessions === undefined ? undefined : applyTrees(ctx, config.branchesInSessions);
+  const settings = async () => ({...await manager.list(), workspaces: (await ctx.workspaceRegistry.list()).map(({id, title}) => ({id, title})),
+    ...(trees === undefined ? {} : {branchesInSessions: await trees.workspaceSettings()})});
   const lifetime = new AbortController();
   const pending = new Set();
   const track = operation => {
@@ -102,6 +107,7 @@ export function apply(ctx, config = {}) {
     });
   ctx.effect(() => ctx.connection.fetch.register({path:PATH,methods:['GET'],requestBody:'buffered',fetch:handle}));
   ctx.effect(() => ctx.connection.fetch.register({path:PATH+'.mutate',methods:['POST'],requestBody:'streaming',fetch:handle}));
+  if (trees !== undefined) ctx.effect(() => ctx.connection.fetch.register({path:PATH+'.trees',methods:['POST'],requestBody:'buffered',fetch:startRoute(trees, lifetime.signal)}));
 
   const context = async exec => {
     if (!exec.agent) throw new Error('A calling session is required.');

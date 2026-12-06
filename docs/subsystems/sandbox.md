@@ -207,7 +207,7 @@ The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mo
 /**
  * Resolve the complete policy for one capability call. An approved explicit
  * mode outranks the session's last `sandbox/mode` event, which outranks the
- * deployment default. A session cwd is its workspace-write boundary; the
+ * deployment default. A confined root, else the session cwd, is its workspace-write boundary; the
  * configured root is the fallback for agentless calls and sessions without a
  * cwd. Configured extra roots and this Session's active registrations are
  * snapshotted together; existing operations and processes keep their policy.
@@ -231,6 +231,21 @@ resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy
  * @throws when the directory is relative or contains a NUL byte.
  */
 registerWritableRoot(session: Session, directory: string): () => void
+
+/**
+ * Replace one live Session's `workspace-write` root with a directory, so its
+ * recorded cwd stops being writable while the registration exists. The newest
+ * live registration applies; disposing it restores the previous one, then the
+ * recorded cwd. Configured extra roots and writable-root registrations still
+ * apply. The calling context owns the effect. Existing operations and
+ * persistent processes retain their resolved permissions. Confinements are
+ * runtime-only and must be registered again after resume or fork.
+ * @param session - exact live Session whose root is replaced; other Sessions and agentless calls are unaffected.
+ * @param directory - absolute execution-world path; execution rejects missing, non-directory, or symlinked paths.
+ * @returns the exact Cordis effect disposer for this confinement.
+ * @throws when the directory is relative or contains a NUL byte.
+ */
+confineWorkspaceRoot(session: Session, directory: string): () => void
 
 /**
  * Read the session override without applying the deployment default.

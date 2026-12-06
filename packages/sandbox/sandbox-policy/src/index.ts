@@ -152,6 +152,8 @@ export class SandboxPolicyService extends Service {
   readonly additionalWritableRoots: readonly string[] | undefined
   /** Independently owned grants for each live Session; never restored from its log. */
   private readonly writableRootRegistrations = new WeakMap<Session, Map<symbol, string>>()
+  /** Live replacements of each Session's `workspace-write` root; the newest registration applies. */
+  private readonly workspaceRootConfinements = new WeakMap<Session, Map<symbol, string>>()
   private sandboxModeProjectionHandle!: ProjectionHandle<SandboxMode | null>
 
   constructor(ctx: Context, config: Config) {
@@ -196,7 +198,7 @@ export class SandboxPolicyService extends Service {
   /**
    * Resolve the complete policy for one capability call. An approved explicit
    * mode outranks the session's last `sandbox/mode` event, which outranks the
-   * deployment default. A session cwd is its workspace-write boundary; the
+   * deployment default. A confined root, else the session cwd, is its workspace-write boundary; the
    * configured root is the fallback for agentless calls and sessions without a
    * cwd. Configured extra roots and this Session's active registrations are
    * snapshotted together; existing operations and processes keep their policy.
@@ -219,8 +221,10 @@ export class SandboxPolicyService extends Service {
     }
   }
 
-  /** The session's recorded cwd, or the configured root, as the workspace-write boundary. */
+  /** The newest confinement, else the session's recorded cwd, else the configured root, as the workspace-write boundary. */
   private sessionWorkspaceRoot(session: Session | undefined): string {
+    const confined = session === undefined ? undefined : [...this.workspaceRootConfinements.get(session)?.values() ?? []].at(-1)
+    if (confined !== undefined) return confined
     const cwd = session?.header.cwd
     if (cwd === undefined) return this.workspaceRoot
     if (!isExecutionWorldPath(cwd)) {
@@ -257,6 +261,39 @@ export class SandboxPolicyService extends Service {
       }
     }, 'sandboxPolicy.registerWritableRoot()')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup preserves the exact Cordis effect disposer
+    return dispose
+  }
+
+  /**
+   * Replace one live Session's `workspace-write` root with a directory, so its
+   * recorded cwd stops being writable while the registration exists. The newest
+   * live registration applies; disposing it restores the previous one, then the
+   * recorded cwd. Configured extra roots and writable-root registrations still
+   * apply. The calling context owns the effect. Existing operations and
+   * persistent processes retain their resolved permissions. Confinements are
+   * runtime-only and must be registered again after resume or fork.
+   * @param session - exact live Session whose root is replaced; other Sessions and agentless calls are unaffected.
+   * @param directory - absolute execution-world path; execution rejects missing, non-directory, or symlinked paths.
+   * @returns the exact Cordis effect disposer for this confinement.
+   * @throws when the directory is relative or contains a NUL byte.
+   */
+  confineWorkspaceRoot(session: Session, directory: string): () => void {
+    if (!isExecutionWorldPath(directory)) {
+      throw new Error('sandbox-policy: a confined workspace root must be an absolute execution-world path without NUL bytes')
+    }
+    const dispose = this.ctx.effect(() => {
+      let confinements = this.workspaceRootConfinements.get(session)
+      if (confinements === undefined) {
+        confinements = new Map()
+        this.workspaceRootConfinements.set(session, confinements)
+      }
+      const key = Symbol()
+      confinements.set(key, directory)
+      return () => {
+        confinements.delete(key)
+        if (confinements.size === 0) this.workspaceRootConfinements.delete(session)
+      }
+    }, 'sandboxPolicy.confineWorkspaceRoot()')
     return dispose
   }
 
