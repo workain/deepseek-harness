@@ -86,6 +86,8 @@ export class StubHc {
   readonly intents = new Map<string, PendingIntent>()
   readonly requests: StubRequest[] = []
   private nextId = 1
+  /** The `confirm_url` the door adds to a held write; a misrouted relay could answer with any other. */
+  confirmUrl: (id: string) => string | undefined = id => `https://app.example.test/api/connection-intents/${id}/confirm`
   private nextIntent = 1
 
   /**
@@ -272,7 +274,7 @@ export class StubHc {
     }
     const id = String(this.nextIntent++)
     this.intents.set(id, { status: 'pending', summary, apply })
-    return { status: 202, body: JSON.stringify({ intent: { intent_id: id, status: 'pending', expires_at: '2026-12-07T10:02:00Z', summary, confirm_path: `/api/connection-intents/${id}/confirm`, confirm_url: `https://app.example.test/api/connection-intents/${id}/confirm` } }) }
+    return { status: 202, body: JSON.stringify({ intent: { intent_id: id, status: 'pending', expires_at: '2026-12-07T10:02:00Z', summary, confirm_path: `/api/connection-intents/${id}/confirm`, confirm_url: this.confirmUrl(id) } }) }
   }
 }
 

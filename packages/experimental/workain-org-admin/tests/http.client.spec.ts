@@ -57,11 +57,11 @@ afterEach(async () => {
 })
 
 function admin(): HcAdminApi {
-  return createHcAdminApi(base, (input, init) => fetch(input, init), () => ORG_ID)
+  return createHcAdminApi(base, (input, init) => fetch(input, init), () => ORG_ID, () => undefined)
 }
 
 function user(): HcUserApi {
-  return createHcUserApi(base, (input, init) => fetch(input, init), () => ORG_ID)
+  return createHcUserApi(base, (input, init) => fetch(input, init), () => ORG_ID, () => undefined)
 }
 
 describe('connection APIs over HTTP through the relay path', () => {
@@ -107,7 +107,7 @@ describe('connection APIs over HTTP through the relay path', () => {
   })
 
   it('refuses a stale tab\'s write with 409 organization_mismatch', async () => {
-    const stale = createHcAdminApi(base, (input, init) => fetch(input, init), () => '8')
+    const stale = createHcAdminApi(base, (input, init) => fetch(input, init), () => '8', () => undefined)
     await expect(stale.remove(1 as ConnectionId)).rejects.toMatchObject({ status: 409, code: 'organization_mismatch' })
   })
 

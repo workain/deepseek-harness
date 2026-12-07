@@ -9,6 +9,7 @@ import { ClientRoster, createClientTest, webApp, type TestClient } from '@deepse
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import manifest from '../package.json' with { type: 'json' }
 import type { MyConnectionsInjected } from '../src/client/panels.tsx'
+import { apply as applyClient, Config, inject } from '../src/client/index.ts'
 import { ME_PANEL, ORG_PANEL } from '../src/client/routes.ts'
 import { apply as applyHost } from '../src/index.ts'
 import { StubHc, stubFetch } from './stub-hc.client.ts'
@@ -18,6 +19,11 @@ const roster = ClientRoster.of([...webApp.rows, { name: SELF, inject: manifest.d
 const asAdmin = createClientTest({ roster })
 const asMember = createClientTest({ roster }, { access: action => action !== 'credentials/describe' })
 const mounted = createClientTest({ roster }, { mount: true })
+// The same plugin, applied with a deployment's `hcOrigin` set.
+const configured = createClientTest({
+  roster,
+  provide: { [SELF]: { inject, apply: (ctx) => { applyClient(ctx, Config({ hcApiBase: '/_frontdoor/hc', hcOrigin: 'https://configured.test' })) } } },
+}, { access: action => action !== 'credentials/describe' })
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -69,7 +75,18 @@ asMember('calls harness-control at the door relay, with the organization the doo
   const relayed = calls.filter(call => call.url.includes('/_frontdoor/hc/'))
   expect(relayed.map(call => call.url)).toEqual([new URL('/_frontdoor/hc/api/me/connections', document.baseURI).href])
   expect(relayed[0]!.init.headers).toMatchObject({ 'X-Workain-Expected-Workspace': '7' })
+  // No hcOrigin configured and none on the badge: the page knows no origin, so it opens no confirmation.
+  expect(api.confirmOrigin()).toBeUndefined()
+  document.getElementById('__hc_door_id')!.setAttribute('data-hc-origin', 'https://door.test')
+  expect(api.confirmOrigin()).toBe('https://door.test')
   document.getElementById('__hc_door_id')!.remove()
+}, 60_000)
+
+configured('trusts the configured harness-control origin when the badge names none', async ({ start }) => {
+  const c = await start()
+  const entry = c.ctx.slots.entries('main').find(candidate => candidate.options.key === ME_PANEL)!
+  const face: object = entry.inject!()
+  expect((face as MyConnectionsInjected).api.confirmOrigin()).toBe('https://configured.test')
 }, 60_000)
 
 mounted('renders both pages when they are selected, from the door relay', async ({ start }) => {

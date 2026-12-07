@@ -88,6 +88,18 @@ describe('Organization connections', () => {
     expect(stub.intents.size).toBe(0)
   })
 
+  it('refuses a held write whose confirm_url is not on the harness-control origin, and never opens it (F1)', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const stub = new StubHc()
+    stub.confirmUrl = id => `https://evil.example/api/connection-intents/${id}/confirm`
+    renderOrg(stub)
+    await create('GitHub (org)', 'github.com', 'ghp_typed')
+    const panel = await screen.findByRole('status', { name: 'Confirm in harness-control' })
+    expect(within(panel).getByRole('alert').textContent).toBe('harness-control asked for a confirmation at an address this page will not open.')
+    expect(within(panel).queryByRole('button', { name: 'Open confirmation' })).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it('offers Retry after an expired confirmation, which sends the write again', async () => {
     const stub = new StubHc()
     renderOrg(stub)
@@ -221,12 +233,12 @@ describe('Organization connections', () => {
     const real = clients(stub).admin
     const api: HcAdminApi = {
       ...real,
-      test: async () => { throw new HcApiError(503, 'control_unavailable', 'x') },
+      test: async () => { throw new HcApiError(502, 'control_unavailable', 'x') },
       setVisibility: async () => { throw new HcApiError(403, 'admin_required', 'x') },
     }
     render(<OrgConnections api={api} t={t} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Test' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('cannot be reached')
+    expect((await screen.findByRole('alert')).textContent).toContain('temporarily unavailable')
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     const editor = screen.getByRole('region', { name: 'Projects that can use Shared' })
     fireEvent.click(within(editor).getByRole('checkbox', { name: 'Backend' }))

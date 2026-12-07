@@ -122,7 +122,7 @@ describe('RotateForm', () => {
     expect(within(rotate).getByRole('alert').textContent).toBe('Fill in password.')
     fireEvent.change(within(rotate).getByLabelText('password'), { target: { value: 'new' } })
     fireEvent.click(within(rotate).getByRole('button', { name: 'Save' }))
-    await vi.waitFor(() => expect(within(rotate).getByRole('alert').textContent).toBe('harness-control cannot be reached right now.'))
+    await vi.waitFor(() => expect(within(rotate).getByRole('alert').textContent).toBe('harness-control is temporarily unavailable. Try again in a moment.'))
     expect(onSubmit).toHaveBeenCalledWith({ password: 'new' })
   })
 })

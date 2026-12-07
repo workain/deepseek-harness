@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import { HcApiError, type ConnectionMeta, type Intent, type IntentStatus, type WriteOutcome, type WriteWarning } from './hc-api.ts'
+import { HcApiError, type ConnectionMeta, type HcCommonApi, type Intent, type IntentStatus, type WriteOutcome, type WriteWarning } from './hc-api.ts'
 import type { OrgAdminT } from './locales.ts'
 import css from './OrgAdmin.module.css'
 
@@ -61,6 +61,14 @@ export function DataTable<Row>({ columns, rows, rowKey, empty }: {
 }
 
 /**
+ * Statuses that mean harness-control is not answering now, not that it refused: no response (0); the door's relay
+ * outage, 502 `control_unavailable` or `bad_upstream` (contract errors table; it was 503 before harness-control#2327);
+ * 503 `master_key_unavailable`; and a 504 from a proxy on the way. Each is shown as an outage to retry, never as a
+ * refusal.
+ */
+const UNAVAILABLE: ReadonlySet<number> = new Set([0, 502, 503, 504])
+
+/**
  * The text a page shows for a failed call.
  * @param error - what the call threw.
  * @param t - translate.
@@ -69,24 +77,34 @@ export function DataTable<Row>({ columns, rows, rowKey, empty }: {
 export function errorText(error: unknown, t: OrgAdminT): string {
   if (!(error instanceof HcApiError)) return t('error.failed', { detail: String(error) })
   if (error.status === 401) return t('error.unauthenticated')
-  if (error.status === 0 || error.status === 503) return t('error.unavailable')
+  if (UNAVAILABLE.has(error.status)) return t('error.unavailable')
   if (error.code === 'admin_required') return t('error.forbidden')
   if (error.code === 'organization_mismatch') return t('error.orgMismatch')
   if (error.code === 'too_many_intents') return t('error.tooManyIntents')
   return t('error.failed', { detail: error.message })
 }
 
+/** An intent id as harness-control issues it; anything else names no confirmation page. */
+const INTENT_ID = /^[A-Za-z0-9_-]+$/u
+
 /**
- * Accept a confirmation address only when it is an absolute http(s) URL, so a response cannot make the page open a
- * `javascript:` or other scheme link.
- * @param url - `confirm_url` from harness-control, if any.
- * @returns the URL to open, or undefined.
+ * The confirmation address to open for a held write, or undefined to refuse it. It must be the intent's own
+ * confirmation page (`/api/connection-intents/{intent_id}/confirm`) on the trusted harness-control origin
+ * (`HcCommonApi.confirmOrigin`): a `confirm_url` on any other origin or path, a `confirm_path` naming another page, or
+ * an unknown origin is refused, never followed. Without `confirm_url` the page is built from `confirm_path` on that
+ * origin, as contract §5 asks.
+ * @param intent - the 202 answer.
+ * @param origin - the trusted harness-control origin, or undefined when the page does not know it.
+ * @returns the absolute URL to open, or undefined.
  */
-export function safeConfirmUrl(url: string | undefined): string | undefined {
-  if (url === undefined) return undefined
+export function confirmTarget(intent: Pick<Intent, 'intent_id' | 'confirm_path' | 'confirm_url'>, origin: string | undefined): string | undefined {
+  if (origin === undefined || !INTENT_ID.test(intent.intent_id)) return undefined
+  const path = `/api/connection-intents/${intent.intent_id}/confirm`
+  if (intent.confirm_path !== path) return undefined
+  const expected = `${origin}${path}`
+  if (intent.confirm_url === undefined) return expected
   try {
-    const parsed = new URL(url)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : undefined
+    return new URL(intent.confirm_url).href === expected ? expected : undefined
   } catch (parseError) {
     // A relative or malformed address is not a confirmation page this page may open.
     void parseError
@@ -142,6 +160,7 @@ export type IntentEnd =
  * origin, and polling until the person confirms or cancels or the intent expires. Cancelled and expired end here
  * with a retry; confirmed and failed are handed to `onEnd`.
  * @param props.intent - the 202 answer.
+ * @param props.origin - the trusted harness-control origin; see {@link confirmTarget}.
  * @param props.poll - read the intent again.
  * @param props.t - translate.
  * @param props.onEnd - the intent was confirmed or failed.
@@ -149,8 +168,9 @@ export type IntentEnd =
  * @param props.onClose - give up without retrying.
  * @returns the panel.
  */
-export function IntentPanel({ intent, poll, t, onEnd, onRetry, onClose }: {
+export function IntentPanel({ intent, origin, poll, t, onEnd, onRetry, onClose }: {
   intent: Intent
+  origin: string | undefined
   poll: (intentId: string) => Promise<Intent>
   t: OrgAdminT
   onEnd: (end: IntentEnd) => void
@@ -185,7 +205,7 @@ export function IntentPanel({ intent, poll, t, onEnd, onRetry, onClose }: {
       clearTimeout(timer)
     }
   }, [status, tick, intent.intent_id, poll])
-  const url = safeConfirmUrl(intent.confirm_url)
+  const url = confirmTarget(intent, origin)
   const over = status === 'cancelled' || status === 'expired' || status === 'lost'
   return (
     <section role="status" className={css.form} aria-label={t('confirm.summary')}>
@@ -203,7 +223,9 @@ export function IntentPanel({ intent, poll, t, onEnd, onRetry, onClose }: {
         )
         : (
           <>
-            <p>{url === undefined ? t('confirm.invalid') : t('confirm.pending')}</p>
+            {url === undefined
+              ? <p role="alert" className={css.notice} data-tone="error">{t(origin === undefined ? 'confirm.noOrigin' : 'confirm.invalid')}</p>
+              : <p>{t('confirm.pending')}</p>}
             <div className={css.actions}>
               {url !== undefined && <Button variant="primary" onClick={() => { window.open(url, '_blank', 'noopener,noreferrer') }}>{t('confirm.open')}</Button>}
               <Button onClick={onClose}>{t('action.close')}</Button>
@@ -225,12 +247,12 @@ interface Pending {
  * it); `run` shows a refusal as a notice. A done write shows its warnings and reloads; a held write shows
  * {@link IntentPanel} until it ends. The retry closure, which may hold a typed secret, is dropped when the panel
  * closes or the write ends.
- * @param poll - read an intent.
+ * @param api - reads an intent, and names the origin its confirmation may be opened on.
  * @param t - translate.
  * @param reload - reload the list after a change.
  * @returns the actions and the view to render above the list.
  */
-export function useWriteFlow(poll: (intentId: string) => Promise<Intent>, t: OrgAdminT, reload: () => void): {
+export function useWriteFlow(api: Pick<HcCommonApi, 'intent' | 'confirmOrigin'>, t: OrgAdminT, reload: () => void): {
   submit: (write: () => Promise<WriteOutcome>) => Promise<void>
   run: (write: () => Promise<WriteOutcome>) => Promise<void>
   setNotice: (notice: Notice) => void
@@ -263,7 +285,8 @@ export function useWriteFlow(poll: (intentId: string) => Promise<Intent>, t: Org
         <IntentPanel
           key={pending.intent.intent_id}
           intent={pending.intent}
-          poll={poll}
+          origin={api.confirmOrigin()}
+          poll={api.intent}
           t={t}
           onEnd={(end) => {
             setPending(undefined)

@@ -206,7 +206,7 @@ function ConnectionList({ api, catalog, projects, filter, t }: {
   const [list, reload] = useLoaded(() => api.list(filter), JSON.stringify(filter))
   const [mode, setMode] = useState<Mode>({ kind: 'list' })
   const [deleteAcknowledged, setDeleteAcknowledged] = useState(false)
-  const writes = useWriteFlow(api.intent, t, reload)
+  const writes = useWriteFlow(api, t, reload)
   const close = (): void => {
     setMode({ kind: 'list' })
     setDeleteAcknowledged(false)

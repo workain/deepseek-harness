@@ -26,7 +26,7 @@ import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: merges the Remote namespaces, so `credentials/describe` is a known endpoint.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import z from '@deepseek-ai/schemastery'
-import { createHcAdminApi, createHcUserApi, relayBase, renderedOrganization } from './hc-api.ts'
+import { createHcAdminApi, createHcUserApi, relayBase, renderedOrganization, trustedHcOrigin } from './hc-api.ts'
 import { de, en, es, fr, ja, NS, pt, ru, zh, type OrgAdminKey } from './locales.ts'
 import { MyConnectionsPanel, OrgConnectionsPanel, OrgPanelIcon, MePanelIcon, type MyConnectionsInjected, type OrgConnectionsInjected } from './panels.tsx'
 import { panelForHash, hashForPanel, ME_PANEL, ORG_PANEL } from './routes.ts'
@@ -46,10 +46,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export interface Config {
   /** Path of the door's harness-control relay, resolved against the page's base URI. */
   readonly hcApiBase: string
+  /**
+   * The harness-control app origin (`https://app.example`) confirmation pages open on, used when the door's badge
+   * names none (`data-hc-origin`). Empty: only the badge decides, and without it no confirmation is opened.
+   */
+  readonly hcOrigin: string
 }
 
 export const Config: z<Config> = z.object({
   hcApiBase: z.string().pattern(/^\/[A-Za-z0-9_./-]*$/u).default('/_frontdoor/hc'),
+  hcOrigin: z.string().pattern(/^(https?:\/\/[^/?#\s]+\/?)?$/u).default(''),
 })
 
 /** The Remote action whose access marks an organization admin; see the module documentation. */
@@ -69,8 +75,9 @@ export function apply(ctx: Context, config: Config): void {
   const base = relayBase(document.baseURI, config.hcApiBase)
   const fetchImpl = (input: string, init: RequestInit): Promise<Response> => fetch(input, init)
   const organization = (): string | undefined => renderedOrganization(document)
-  const userFace: MyConnectionsInjected = { api: createHcUserApi(base, fetchImpl, organization) }
-  const adminFace: OrgConnectionsInjected = { api: createHcAdminApi(base, fetchImpl, organization) }
+  const confirmOrigin = (): string | undefined => trustedHcOrigin(document, config.hcOrigin)
+  const userFace: MyConnectionsInjected = { api: createHcUserApi(base, fetchImpl, organization, confirmOrigin) }
+  const adminFace: OrgConnectionsInjected = { api: createHcAdminApi(base, fetchImpl, organization, confirmOrigin) }
 
   const followHash = (): void => {
     const panel = panelForHash(window.location.hash)
