@@ -2,11 +2,15 @@
 // (harness-control#2263, merge-policy design P0, agent-lab-manager Tasks/20261207_dsh_forge_merge_policy/design.md §5).
 // A one-time approval is not a merge policy: any Host-side answerer can grant it, so these paths are closed outright.
 
-const PROTECTION = /^repos\/[^/]+\/[^/]+\/branches\/.+\/protection(\/|$)/;
+// Case-insensitive: GitHub routes `PROTECTION`, `Protection` and `%50rotection` (already decoded) to the protection endpoint.
+const PROTECTION = /^repos\/[^/]+\/[^/]+\/branches\/.+\/protection(\/|$)/i;
 const CONTENTS = /^repos\/([^/]+)\/([^/]+)\/contents(\/|$)/;
 
-/** Branch name as the contents API accepts it, compared case-insensitively so `Main` cannot pass for `main`. */
-const branchName = value => value.replace(/^refs\/heads\//, '').toLowerCase();
+/**
+ * Branch name as the contents API may resolve it: surrounding whitespace trimmed, a `refs/heads/` or `heads/` prefix
+ * removed, compared case-insensitively, so `Main`, ` main` and `heads/main` cannot pass for `main`.
+ */
+const branchName = value => value.trim().replace(/^(refs\/)?heads\//i, '').toLowerCase();
 
 /**
  * @param {object} request

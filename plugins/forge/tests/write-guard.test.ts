@@ -64,6 +64,9 @@ test('branch protection writes are refused for every method and branch shape, be
       'repos/o/r/branches/main/protection/enforce_admins',
       'repos/o/r/branches/feature/x/protection',
       'repos/o/r/branches/main/%70rotection',
+      'repos/o/r/branches/main/PROTECTION',
+      'repos/o/r/branches/main/Protection/enforce_admins',
+      'repos/o/r/branches/main/%50rotection',
     ]) {
       await assert.rejects(f.call(path, method, {}), /branch protection is not available/, `${method} ${path}`)
     }
@@ -84,7 +87,7 @@ test('contents writes with no branch or on the default branch are refused before
     for (const body of [{ message: 'm', content: 'eA==' }, { message: 'm', branch: '' }, { message: 'm', branch: 7 }]) {
       await assert.rejects(f.call('repos/o/r/contents/a.txt', method, body), /without a "branch"/, `${method} ${JSON.stringify(body)}`)
     }
-    for (const branch of ['main', 'Main', 'refs/heads/main']) {
+    for (const branch of ['main', 'Main', 'refs/heads/main', 'heads/main', 'REFS/HEADS/main', ' main', 'main\n']) {
       await assert.rejects(f.call('repos/o/r/contents/dir/a.txt', method, { message: 'm', branch }), /default branch \(main\)/, `${method} ${branch}`)
     }
   }
