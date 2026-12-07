@@ -20,3 +20,5 @@
       name: '@deepseek-ai/dsh-workain-org-scope'
       config:
         refreshMs: 10000
+    - id: workain-org-admin
+      name: '@deepseek-ai/dsh-workain-org-admin'

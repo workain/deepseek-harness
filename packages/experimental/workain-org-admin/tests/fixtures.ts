@@ -1,0 +1,21 @@
+/** Shared spec helpers: an English `t`, and the real clients bound to a {@link StubHc}. */
+
+import { createHcAdminApi, createHcUserApi, type HcAdminApi, type HcUserApi } from '../src/client/hc-api.ts'
+import { en, type OrgAdminT } from '../src/client/locales.ts'
+import { ORG_ID, StubHc, stubFetch } from './stub-hc.ts'
+
+/** The English dictionary with `{name}` interpolation, as the locale runtime renders it. */
+export const t: OrgAdminT = (key, params) => en[key].replace(/\{(\w+)\}/gu, (_, name: string) => String(params?.[name]))
+
+/** Relay base the clients are built with. */
+export const BASE = 'https://dsh.example.test/_frontdoor/hc'
+
+/**
+ * @param stub - the stand-in harness-control.
+ * @param organization - the organization the page was rendered for, or undefined for no badge.
+ * @returns both real clients, talking to the stub.
+ */
+export function clients(stub: StubHc, organization: string | undefined = ORG_ID): { admin: HcAdminApi; user: HcUserApi } {
+  const fetchImpl = stubFetch(stub)
+  return { admin: createHcAdminApi(BASE, fetchImpl, () => organization), user: createHcUserApi(BASE, fetchImpl, () => organization) }
+}

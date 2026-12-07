@@ -98,6 +98,7 @@ describe('release families', () => {
       '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice',
       '@deepseek-ai/dsh-experimental-speech-to-text',
       '@deepseek-ai/dsh-experimental-subagent-oar',
+      '@deepseek-ai/dsh-experimental-tenancy',
       '@deepseek-ai/dsh-experimental-terminal-bundle',
       '@deepseek-ai/dsh-terminal-panel',
       '@deepseek-ai/dsh-tool-ralph',
@@ -111,6 +112,9 @@ describe('release families', () => {
       '@deepseek-ai/dsh-webhook',
       '@deepseek-ai/dsh-experimental-webworker-packer',
       '@deepseek-ai/dsh-experimental-webworker-runtime',
+      '@deepseek-ai/dsh-workain-identity',
+      '@deepseek-ai/dsh-workain-org-admin',
+      '@deepseek-ai/dsh-workain-org-scope',
       '@deepseek-ai/dsh-experimental-worktree',
     ])
   })
