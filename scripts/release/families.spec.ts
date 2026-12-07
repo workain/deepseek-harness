@@ -113,7 +113,6 @@ describe('release families', () => {
       '@deepseek-ai/dsh-experimental-webworker-packer',
       '@deepseek-ai/dsh-experimental-webworker-runtime',
       '@deepseek-ai/dsh-workain-identity',
-      '@deepseek-ai/dsh-workain-org-admin',
       '@deepseek-ai/dsh-workain-org-scope',
       '@deepseek-ai/dsh-experimental-worktree',
     ])
