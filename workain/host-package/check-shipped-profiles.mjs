@@ -24,6 +24,7 @@ export const FORBIDDEN = [
   '@deepseek-ai/dsh-experimental-frontdoor-identity',
   '@deepseek-ai/dsh-workain-identity',
   '@deepseek-ai/dsh-workain-org-scope',
+  '@deepseek-ai/dsh-workain-org-admin',
 ]
 // Relative to node_modules, the root configFiles walks.
 const OWN_DIRS = FORBIDDEN.map(name => join(...name.split('/')))
