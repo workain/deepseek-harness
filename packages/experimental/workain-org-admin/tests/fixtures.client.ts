@@ -2,7 +2,7 @@
 
 import { createHcAdminApi, createHcUserApi, type HcAdminApi, type HcUserApi } from '../src/client/hc-api.ts'
 import { en, type OrgAdminT } from '../src/client/locales.ts'
-import { ORG_ID, StubHc, stubFetch } from './stub-hc.ts'
+import { ORG_ID, StubHc, stubFetch } from './stub-hc.client.ts'
 
 /** The English dictionary with `{name}` interpolation, as the locale runtime renders it. */
 export const t: OrgAdminT = (key, params) => en[key].replace(/\{(\w+)\}/gu, (_, name: string) => String(params?.[name]))

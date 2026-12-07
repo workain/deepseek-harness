@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HcApiError, type ConnectionId, type HcAdminApi, type ProjectId } from '../src/client/hc-api.ts'
 import { adminRequest, OrgConnections, projectChoices, parseProjectId } from '../src/client/OrgConnectionsPage.tsx'
-import { clients, t } from './fixtures.ts'
-import { StubHc } from './stub-hc.ts'
+import { clients, t } from './fixtures.client.ts'
+import { StubHc } from './stub-hc.client.ts'
 
 afterEach(() => {
   cleanup()

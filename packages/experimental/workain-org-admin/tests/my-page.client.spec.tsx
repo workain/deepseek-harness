@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it } from 'vitest'
 import { HcApiError, type HcUserApi } from '../src/client/hc-api.ts'
 import { effectiveText, MyConnections, userRequest } from '../src/client/MyConnectionsPage.tsx'
-import { clients, t } from './fixtures.ts'
-import { ME, StubHc } from './stub-hc.ts'
+import { clients, t } from './fixtures.client.ts'
+import { ME, StubHc } from './stub-hc.client.ts'
 
 afterEach(cleanup)
 

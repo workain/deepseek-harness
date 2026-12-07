@@ -11,7 +11,7 @@ import manifest from '../package.json' with { type: 'json' }
 import type { MyConnectionsInjected } from '../src/client/panels.tsx'
 import { ME_PANEL, ORG_PANEL } from '../src/client/routes.ts'
 import { apply as applyHost } from '../src/index.ts'
-import { StubHc, stubFetch } from './stub-hc.ts'
+import { StubHc, stubFetch } from './stub-hc.client.ts'
 
 const SELF = '@deepseek-ai/dsh-workain-org-admin'
 const roster = ClientRoster.of([...webApp.rows, { name: SELF, inject: manifest.dsh.client.inject, immediately: false }])

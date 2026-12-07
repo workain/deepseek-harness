@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { configOf, CreateForm, RotateForm, type CreateDraft } from '../src/client/ConnectionForm.tsx'
 import { HcApiError, type KindMeta, type ServiceTypeMeta } from '../src/client/hc-api.ts'
-import { t } from './fixtures.ts'
+import { t } from './fixtures.client.ts'
 
 afterEach(cleanup)
 

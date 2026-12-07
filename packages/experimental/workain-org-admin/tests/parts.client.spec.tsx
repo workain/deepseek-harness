@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HcApiError, type Intent } from '../src/client/hc-api.ts'
 import { errorText, IntentPanel, LoadedView, NoticeBar, safeConfirmUrl, savedNotice, useLoaded, useWriteFlow } from '../src/client/parts.tsx'
-import { t } from './fixtures.ts'
+import { t } from './fixtures.client.ts'
 
 afterEach(cleanup)
 

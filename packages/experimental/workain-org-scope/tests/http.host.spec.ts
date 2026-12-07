@@ -91,8 +91,8 @@ class TitlesStandIn extends TypertRemoteService {
     super(ctx, 'titlesStandIn', { namespace: 'betterWorkspaceTitles' })
   }
 
-  @Remote({ resources: { session: (request: { readonly sessionIds: readonly string[] }) => request.sessionIds } })
-  read(request: { readonly sessionIds: readonly string[] }): { readonly count: number } {
+  @Remote({ resources: { session: (request: { readonly sessionIds: readonly SessionId[] }) => request.sessionIds } })
+  read(request: { readonly sessionIds: readonly SessionId[] }): { readonly count: number } {
     return { count: request.sessionIds.length }
   }
 }

@@ -6,7 +6,7 @@
 import { createServer, type Server } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHcAdminApi, createHcUserApi, type ConnectionId, type HcAdminApi, type HcUserApi } from '../src/client/hc-api.ts'
-import { ORG_ID, StubHc } from './stub-hc.ts'
+import { ORG_ID, StubHc } from './stub-hc.client.ts'
 
 const RELAY = '/_frontdoor/hc'
 const CANARY = 'ghp_http_canary_0000'
