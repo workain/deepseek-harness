@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Catalog, ServiceTypeMeta } from '../src/client/hc-api.ts'
 import { checkLabel, isOrgOnlyKind, isPublicSuffixWildcard, personalTypes } from '../src/client/warnings.ts'
-import { CATALOG } from './stub-hc.ts'
+import { CATALOG } from './stub-hc.client.ts'
 
 // The stub's catalog literal follows the contract's response fields.
 const catalog = CATALOG as Catalog
