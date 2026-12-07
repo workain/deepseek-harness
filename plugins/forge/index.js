@@ -4,6 +4,7 @@ import { ConnectionManager, ConnectionError } from './connections.ts';
 import { SecretHolder, localCredentialClient } from './credential.ts';
 import { requestJson, TransportError } from './transport.ts';
 import { applyTrees } from './trees/wiring.ts';
+import { refuseProtectedWrite } from './write-guard.js';
 import { startRoute } from './trees/route.ts';
 import inspector from 'node:inspector';
 
@@ -155,6 +156,10 @@ export function apply(ctx, config = {}) {
       if (method === 'GET' && args.body !== undefined && args.body !== '') throw new Error('GET requests cannot have a body.');
       if (args.body !== undefined && (typeof args.body !== 'string' || Buffer.byteLength(args.body) > LIMIT)) throw new Error('Invalid request body.');
       const body = args.body === undefined || args.body === '' ? undefined : JSON.parse(args.body);
+      // Paths that land code on the default branch without review are refused before any approval prompt.
+      const refusal = await refuseProtectedWrite({provider:selected.serviceType, pathname, method, body,
+        read:path => credentials.callWithCredential(selected,{path,signal:AbortSignal.any([exec.signal,lifetime.signal])},options)});
+      if (refusal !== undefined) throw new Error(refusal);
       // Every write needs a one-time human approval; no permission preset, including full access, skips it.
       if (method !== 'GET') {
         const approval = await ctx.approval.request({agent:exec.agent,toolName:'forge_request',callId:exec.callId,
