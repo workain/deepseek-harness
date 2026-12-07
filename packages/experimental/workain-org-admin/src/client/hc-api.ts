@@ -257,7 +257,7 @@ export interface AdminList {
 }
 
 /** Calls both screens make. */
-interface HcCommonApi {
+export interface HcCommonApi {
   /** @returns the type catalog. */
   catalog(): Promise<Catalog>
   /** @param id - connection. @param changes - fields to change. @returns the outcome. */
@@ -270,6 +270,11 @@ interface HcCommonApi {
   test(id: ConnectionId): Promise<TestResult>
   /** @param intentId - a held write. @returns its current state. */
   intent(intentId: string): Promise<Intent>
+  /**
+   * The harness-control origin a confirmation page may be opened on, read when asked (see {@link trustedHcOrigin}).
+   * @returns the origin, such as `https://app.example`, or undefined when the page does not know it.
+   */
+  confirmOrigin(): string | undefined
 }
 
 /** The admin calls (contract §3). harness-control answers a member's write with 403 `admin_required`. */
@@ -326,6 +331,40 @@ export const EXPECTED_ORGANIZATION_HEADER = 'X-Workain-Expected-Workspace'
 export function renderedOrganization(doc: Document): string | undefined {
   const value = doc.getElementById('__hc_door_id')?.getAttribute('data-hc-ws')
   return value !== null && value !== undefined && /^-?\d+$/u.test(value) ? value : undefined
+}
+
+/**
+ * An absolute http(s) origin, exactly: no path, query, fragment or credentials (a trailing `/` is allowed).
+ * @param value - candidate text.
+ * @returns the normalized origin, or undefined for anything else.
+ */
+export function exactOrigin(value: string | null | undefined): string | undefined {
+  if (value === null || value === undefined || value === '') return undefined
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return undefined
+    // `href` keeps any path, query, fragment or credentials, so it equals `origin/` only for a bare origin.
+    return parsed.href === `${parsed.origin}/` ? parsed.origin : undefined
+  } catch (parseError) {
+    // Not a URL, so not an origin a confirmation may be opened on.
+    void parseError
+    return undefined
+  }
+}
+
+/**
+ * The harness-control origin this page may open a confirmation on (contract §5: `confirm_url` "is on the hc
+ * origin"). The door's badge decides when it names one (`data-hc-origin` on `#__hc_door_id`); a badge attribute that
+ * is present but not an origin trusts nothing, rather than falling back. Without the attribute, the deployment's
+ * `hcOrigin` setting is used. Read on every confirmation, so a badge the door re-renders is followed.
+ * @param doc - the page document.
+ * @param configured - `Config.hcOrigin`; empty when unset.
+ * @returns the origin, or undefined when neither names one, and then no confirmation is opened.
+ */
+export function trustedHcOrigin(doc: Document, configured: string): string | undefined {
+  const fromDoor = doc.getElementById('__hc_door_id')?.getAttribute('data-hc-origin')
+  if (fromDoor !== null && fromDoor !== undefined) return exactOrigin(fromDoor)
+  return exactOrigin(configured)
 }
 
 /** Read a JSON body; an empty or unreadable body is `undefined`. */
@@ -424,8 +463,9 @@ export function relayBase(baseUri: string, hcApiBase: string): string {
 const seg = (value: number | string): string => encodeURIComponent(String(value))
 
 /** Calls shared by both clients, under the admin (`/api/connections`) or user (`/api/me/connections`) prefix. */
-function common(http: Transport, prefix: string): HcCommonApi {
+function common(http: Transport, prefix: string, confirmOrigin: () => string | undefined): HcCommonApi {
   return {
+    confirmOrigin,
     catalog: () => http.read('/api/connection-types'),
     update: (id, changes) => http.write('PATCH', `${prefix}/${seg(id)}`, changes),
     rotateSecret: (id, secret) => http.write('PUT', `${prefix}/${seg(id)}/secret`, { secret }),
@@ -441,13 +481,19 @@ function common(http: Transport, prefix: string): HcCommonApi {
  * @param fetchImpl - the browser `fetch`.
  * @param expectedOrganization - {@link renderedOrganization} bound to the page; its value is sent as
  *   {@link EXPECTED_ORGANIZATION_HEADER} when present.
+ * @param confirmOrigin - {@link trustedHcOrigin} bound to the page and configuration.
  * @returns the contract §3 client.
  */
-export function createHcAdminApi(base: string, fetchImpl: FetchLike, expectedOrganization: () => string | undefined): HcAdminApi {
+export function createHcAdminApi(
+  base: string,
+  fetchImpl: FetchLike,
+  expectedOrganization: () => string | undefined,
+  confirmOrigin: () => string | undefined,
+): HcAdminApi {
   const http = new Transport(base, fetchImpl, expectedOrganization)
   const prefix = '/api/connections'
   return {
-    ...common(http, prefix),
+    ...common(http, prefix, confirmOrigin),
     projects: () => http.read('/api/projects'),
     list: filter => http.read(filter.scope === 'org' ? `${prefix}?scope=org` : `${prefix}?scope=project&project_id=${seg(filter.projectId)}`),
     create: request => http.write('POST', prefix, request),
@@ -462,13 +508,19 @@ export function createHcAdminApi(base: string, fetchImpl: FetchLike, expectedOrg
  * @param fetchImpl - the browser `fetch`.
  * @param expectedOrganization - {@link renderedOrganization} bound to the page; its value is sent as
  *   {@link EXPECTED_ORGANIZATION_HEADER} when present.
+ * @param confirmOrigin - {@link trustedHcOrigin} bound to the page and configuration.
  * @returns the contract §4 client.
  */
-export function createHcUserApi(base: string, fetchImpl: FetchLike, expectedOrganization: () => string | undefined): HcUserApi {
+export function createHcUserApi(
+  base: string,
+  fetchImpl: FetchLike,
+  expectedOrganization: () => string | undefined,
+  confirmOrigin: () => string | undefined,
+): HcUserApi {
   const http = new Transport(base, fetchImpl, expectedOrganization)
   const prefix = '/api/me/connections'
   return {
-    ...common(http, prefix),
+    ...common(http, prefix, confirmOrigin),
     list: async () => (await http.read<{ connections: readonly MyConnectionMeta[] }>(prefix)).connections,
     create: request => http.write('POST', prefix, request),
     effective: (serviceType, target) => http.read(`${prefix}/effective?${new URLSearchParams({ type: serviceType, target }).toString()}`),

@@ -142,7 +142,7 @@ export function MyConnections({ api, t }: { api: HcUserApi; t: OrgAdminT }): Rea
   }, 'mine')
   const [mode, setMode] = useState<Mode>({ kind: 'list' })
   const [deleteAcknowledged, setDeleteAcknowledged] = useState(false)
-  const writes = useWriteFlow(api.intent, t, reload)
+  const writes = useWriteFlow(api, t, reload)
   const close = (): void => {
     setMode({ kind: 'list' })
     setDeleteAcknowledged(false)
