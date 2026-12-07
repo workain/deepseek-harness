@@ -811,6 +811,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true only when the frontend may serve index.html.',
       },
       {
+        signature: 'admitIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): PeerScope | undefined',
+        description: 'Admit one frontend index request and name the Peer the page speaks for. Without a principal resolver this is authorizeIndex answering with the owner\'s browser Peer. With one, the resolver alone decides, as on every other admission path, and the page is rendered for the Peer it admitted; a refusal writes 401 or 403. An admitted request that carries the launch-token query then runs the token exchange (303 with the cookie, or 401), so a front door can still mint the cookie it routes on; that cookie admits nobody while the resolver is registered. authorizeIndex stays owner-only, so an owner tool that serves its own index page is never widened by a resolver.',
+        parameters: [{ name: 'request', description: 'root or configured-index HTTP request.' }, { name: 'response', description: 'response owned when the result is undefined.' }],
+        returns: 'the admitted Peer, or undefined after the refusal was written.',
+      },
+      {
         signature: 'authenticatedUrl(baseUrl: string): string',
         description: 'Add the fresh process token to an ordinary Web application URL.',
         parameters: [{ name: 'baseUrl', description: 'clean application URL whose authority and mount are preserved.' }],
@@ -4103,6 +4109,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'tenantBindings',
+    summary: 'Registry of TenantBindingContributors, exposed as `ctx.tenantBindings`.',
+    description: 'Registry of TenantBindingContributors, exposed as `ctx.tenantBindings`.',
+    methods: [
+      {
+        signature: 'register(contributor: TenantBindingContributor): () => void',
+        description: 'Add one contributor. Call it inside `ctx.effect()` so fiber disposal removes it.',
+        parameters: [{ name: 'contributor', description: 'extra bindings for a principal.' }],
+        returns: 'disposer removing `contributor`.',
+      },
+      {
+        signature: 'bindings(principal: TenantPrincipal): readonly RemoteAccessBinding[]',
+        description: 'Every contributed binding for one principal, in registration order.',
+        parameters: [{ name: 'principal', description: 'the tenant caller being decided.' }],
+        returns: 'the concatenated contributions.',
+      },
+      {
+        signature: 'onChange(listener: () => void): () => void',
+        description: 'Observe registration changes; the plugin wires `remoteAccess.invalidate()` to this.',
+        parameters: [{ name: 'listener', description: 'called after each effective register or removal.' }],
+        returns: 'disposer removing `listener`.',
+      },
+    ],
+  },
+  {
     key: 'tenantScope',
     summary: 'In-memory store of per-tenant scope projections.',
     description: 'In-memory store of per-tenant scope projections.\n\nHolds one snapshot per tenant. Deliberately has no fetch of its own: whoever owns the transport to the control plane calls `put()`, and `onChange` lets the plugin call `remoteAccess.invalidate()` so open snapshot streams recompute. Keeping the fetch out means this class can be unit-tested with no network and no clock.',
@@ -4730,6 +4761,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Render one index.html body for one Peer: the structured injection table first, then the raw `tapIndex` transforms over the result.',
         parameters: [{ name: 'html', description: 'the raw index.html body.' }, { name: 'peer', description: 'the Peer the page speaks for.' }],
         returns: 'the transformed body.',
+      },
+    ],
+  },
+  {
+    key: 'workainIdentity',
+    summary: 'What this Host knows about the organization it serves.',
+    description: 'What this Host knows about the organization it serves.',
+    methods: [
+      {
+        signature: 'readonly organizationId: string | undefined',
+        description: 'The organization id from the key file, as a decimal string; the `tenantId` of every admitted principal. `undefined` when the key file could not be read, in which case every request is refused.',
+        parameters: [],
       },
     ],
   },
@@ -6339,6 +6382,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ConnectionAdmission = {\n    readonly peer: PeerScope;\n    readonly release: () => Promise<void>;\n} | {\n    readonly rejection: 401 | 403 | 409;\n};',
   },
   {
+    name: 'ConnectionFetchAdmission',
+    declaration: 'export type ConnectionFetchAdmission = (request: ConnectionFetchAdmissionRequest) => boolean;',
+  },
+  {
+    name: 'ConnectionFetchAdmissionRequest',
+    declaration: 'export interface ConnectionFetchAdmissionRequest {\n    readonly path: string;\n    readonly method: string;\n    readonly url: URL;\n    readonly peer: PeerScope;\n}',
+  },
+  {
     name: 'ConnectionFetchHandler',
     declaration: 'export interface ConnectionFetchHandler {\n    requestBodyMode(request: {\n        readonly method: string;\n        readonly url: URL;\n    }): ConnectionRequestBodyMode;\n    fetch(request: Request, peer: PeerScope): Promise<Response>;\n}',
   },
@@ -7180,7 +7231,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'HostConnectionFetch',
-    declaration: 'export interface HostConnectionFetch {\n    register(route: ConnectionFetchRoute): () => Promise<void>;\n}',
+    declaration: 'export interface HostConnectionFetch {\n    register(route: ConnectionFetchRoute): () => Promise<void>;\n    registerAdmission(admission: ConnectionFetchAdmission): () => void;\n}',
   },
   {
     name: 'HostConnectionRpc',
@@ -9985,6 +10036,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TeamTaskView',
     declaration: 'export interface TeamTaskView {\n    readonly id: TeamTaskId;\n    readonly revision: number;\n    readonly subject: string;\n    readonly description: string;\n    readonly status: TeamTaskStatus;\n    readonly blockedBy: TeamTaskId[];\n    readonly writeScopes: string[];\n    readonly ownerId?: SessionId;\n    readonly ownerName?: string;\n    readonly ready: boolean;\n    readonly writeScopeWarnings: string[];\n}',
+  },
+  {
+    name: 'TenantBindingContributor',
+    declaration: 'export type TenantBindingContributor = (principal: TenantPrincipal) => readonly RemoteAccessBinding[];',
+  },
+  {
+    name: 'TenantPrincipal',
+    declaration: 'export interface TenantPrincipal {\n    readonly kind: \'tenant\';\n    readonly tenantId: string;\n    readonly subjectId: string;\n    readonly roles: readonly TenantRole[];\n    readonly displayName?: string;\n}',
   },
   {
     name: 'TenantRole',

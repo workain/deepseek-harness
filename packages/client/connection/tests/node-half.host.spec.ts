@@ -1005,4 +1005,69 @@ describe('multi-tenant principal resolver', () => {
       expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer })
     } finally { await dispose() }
   })
+
+  it('admits the index for the browser Peer without a resolver and for the resolved Peer with one', async () => {
+    const { connection, dispose } = await mounted()
+    try {
+      const cookie = browserCookie(connection, 'localhost')
+      // No resolver (a local or dev Host): the cookie admits the owner's browser Peer, as before.
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost', cookie }, '/'), fakeResponse().response)).toBe(connection.browserPeer)
+      const anonymous = fakeResponse()
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost' }, '/'), anonymous.response)).toBeUndefined()
+      expect(anonymous.state.status).toBe(401)
+
+      const remove = connection.registerPrincipalResolver((request) => {
+        const name = (request.headers as Record<string, string | undefined>)['x-tenant']
+        return name === undefined
+          ? { rejection: 401 }
+          : { principal: { kind: 'test-tenant', tenant: name }, peerKey: `tenant:${name}` }
+      })
+      // The cookie is no longer an identity, and the page is rendered for the resolved caller.
+      const refused = fakeResponse()
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost', cookie }, '/'), refused.response)).toBeUndefined()
+      expect(refused.state.status).toBe(401)
+      const tenant = connection.admitIndex(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }, '/'), fakeResponse().response)
+      expect(tenant?.principal).toEqual({ kind: 'test-tenant', tenant: 'a' })
+      // authorizeIndex stays owner-only: an admitted tenant is refused 403 there.
+      const ownerOnly = fakeResponse()
+      expect(connection.authorizeIndex(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }, '/'), ownerOnly.response)).toBe(false)
+      expect(ownerOnly.state.status).toBe(403)
+      remove()
+      await Promise.resolve()
+      expect(connection.admitIndex(fakeRequest({ host: 'localhost', cookie }, '/'), fakeResponse().response)).toBe(connection.browserPeer)
+    } finally { await dispose() }
+  })
+
+  it('opens an exact Fetch route to a non-owner only when the registered admission admits it', async () => {
+    const { connection, dispose } = await mounted()
+    try {
+      const reached: string[] = []
+      const removeRoute = connection.fetch.register({
+        path: '/api/admission.fixture', methods: ['GET'], requestBody: 'buffered',
+        fetch: (request) => { reached.push(new URL(request.url).search); return Promise.resolve(new Response('ok')) },
+      })
+      const handler = connection.createSharedFetchHandler('/api')
+      const tenant = connection.createPeer({ principal: { kind: 'test-tenant', tenant: 'a' } })
+      const get = (query: string) => handler.fetch(new Request(`http://localhost/api/admission.fixture${query}`), tenant)
+      // No admission: owner-only, as upstream.
+      expect((await get('?a')).status).toBe(403)
+      expect((await handler.fetch(new Request('http://localhost/api/admission.fixture?owner'), connection.browserPeer)).status).toBe(200)
+      const seen: string[] = []
+      const remove = connection.fetch.registerAdmission(({ path, method, url, peer }) => {
+        seen.push(`${method} ${path}`)
+        if (url.searchParams.has('throw')) throw new Error('admission failure')
+        return peer.principal.kind === 'test-tenant' && url.searchParams.has('allowed')
+      })
+      expect(() => connection.fetch.registerAdmission(() => true)).toThrow(/already registered/)
+      expect((await get('?allowed')).status).toBe(200)
+      expect((await get('?other')).status).toBe(403)
+      expect((await get('?throw')).status).toBe(403)
+      expect(seen).toEqual(['GET /api/admission.fixture', 'GET /api/admission.fixture', 'GET /api/admission.fixture'])
+      remove()
+      await Promise.resolve()
+      expect((await get('?allowed')).status).toBe(403)
+      expect(reached).toEqual(['?owner', '?allowed'])
+      await removeRoute()
+    } finally { await dispose() }
+  })
 })

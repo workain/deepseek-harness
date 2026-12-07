@@ -589,6 +589,37 @@ snapshotFor(principal: Principal): RemoteAccessBaseline
 
 Source: [`packages/api/remote-access/src/index.ts`](../../packages/api/remote-access/src/index.ts)
 
+<a id="ctxtenantbindings--tenantbindingregistry"></a>
+
+### `ctx.tenantBindings` — `TenantBindingRegistry`
+
+Registry of TenantBindingContributors, exposed as `ctx.tenantBindings`.
+
+```ts cordis-catalog
+/**
+ * Add one contributor. Call it inside `ctx.effect()` so fiber disposal removes it.
+ * @param contributor - extra bindings for a principal.
+ * @returns disposer removing `contributor`.
+ */
+register(contributor: TenantBindingContributor): () => void
+
+/**
+ * Every contributed binding for one principal, in registration order.
+ * @param principal - the tenant caller being decided.
+ * @returns the concatenated contributions.
+ */
+bindings(principal: TenantPrincipal): readonly RemoteAccessBinding[]
+
+/**
+ * Observe registration changes; the plugin wires `remoteAccess.invalidate()` to this.
+ * @param listener - called after each effective register or removal.
+ * @returns disposer removing `listener`.
+ */
+onChange(listener: () => void): () => void
+```
+
+Source: [`packages/experimental/tenancy/src/contributions.ts`](../../packages/experimental/tenancy/src/contributions.ts)
+
 <a id="ctxtenantscope--tenantscopestore"></a>
 
 ### `ctx.tenantScope` — `TenantScopeStore`
@@ -737,4 +768,12 @@ async stream(request: InvokeRemoteRequest): Promise<AsyncIterable<unknown>>
 ```
 
 Source: [`packages/api/gateway/src/index.ts`](../../packages/api/gateway/src/index.ts)
+
+<a id="ctxworkainidentity--workainidentity"></a>
+
+### `ctx.workainIdentity` — `WorkainIdentity`
+
+What this Host knows about the organization it serves.
+
+Source: [`packages/experimental/workain-identity/src/index.ts`](../../packages/experimental/workain-identity/src/index.ts)
 <!-- END GENERATED cordis-surface -->

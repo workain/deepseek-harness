@@ -1,0 +1,167 @@
+/**
+ * Host admission for a dsh Host that harness-control launches for one organization.
+ *
+ * Registers the Host's principal resolver. Every HTTP request and WebSocket upgrade must carry
+ * `X-Workain-Assertion`, minted per request by the harness-control gateway and forwarded by the
+ * front door. The resolver verifies it against this launch's key and admits the caller as a
+ * `tenant` principal whose role comes from the assertion; anything else is refused 401. No human is
+ * ever admitted as the Host owner: the owner principal stays reserved for in-process Host code.
+ *
+ * ## Failure direction
+ *
+ * A registered resolver has no fall-through (`client/connection/src/rpc-host.ts` `admit()`), so a
+ * resolver that refuses everything closes the Host. When the key file is missing or invalid, this
+ * plugin therefore still registers a resolver, one that refuses every request, and logs the cause.
+ * It does not throw: a failed plugin would leave no resolver at all, which admits every request as
+ * the owner.
+ *
+ * ## What the signature does and does not buy
+ *
+ * The key file is readable by every process running under the Host's uid, agents included, so a
+ * local process can mint an assertion for this Host. The signature stops a caller that can reach the
+ * loopback port but cannot read the file, and it stops replay across organizations and launches.
+ * It is not a boundary against code running as the Host's uid; that needs separate OS users
+ * (harness-control#2268 design §5 A4).
+ *
+ * @module @deepseek-ai/dsh-workain-identity
+ */
+
+import { readFileSync } from 'node:fs'
+import type { Context } from '@deepseek-ai/cordis'
+import type { ConnectionTrustRequest, PeerPrincipalResolver } from '@deepseek-ai/dsh-client-connection'
+import { tenantIdentityKey, type TenantPrincipal, type TenantRole } from '@deepseek-ai/dsh-experimental-tenancy/types'
+import z from '@deepseek-ai/schemastery'
+import { parseHostKey, verifyAssertion, type HostKey, type VerifiedAssertion } from './assertion.ts'
+
+export {
+  ASSERTION_VERSION,
+  CLOCK_SKEW_SECONDS,
+  MAX_LIFETIME_SECONDS,
+  MIN_KEY_BYTES,
+  parseHostKey,
+  verifyAssertion,
+  type AssertionRefusal,
+  type AssertionResult,
+  type HostKey,
+  type VerifiedAssertion,
+} from './assertion.ts'
+
+/** The header the front door sets from the gateway's answer; the proxy strips any client copy. */
+export const ASSERTION_HEADER = 'x-workain-assertion'
+
+/** What this Host knows about the organization it serves. */
+export interface WorkainIdentity {
+  /**
+   * The organization id from the key file, as a decimal string; the `tenantId` of every admitted
+   * principal. `undefined` when the key file could not be read, in which case every request is refused.
+   */
+  readonly organizationId: string | undefined
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** The organization this Host admits callers for; see {@link WorkainIdentity}. */
+    workainIdentity: WorkainIdentity
+  }
+}
+
+/** Deployment configuration. */
+export interface Config {
+  /** Absolute path of the key file the gateway writes before launch: `DSH_HOME/.workain/identity.key`. */
+  readonly keyFile: string
+}
+
+export const Config: z<Config> = z.object({
+  keyFile: z.string().required(),
+})
+
+/**
+ * Map a harness-control membership role onto the tenancy role it grants inside this Host.
+ * @param role - the membership role in the assertion.
+ * @returns the tenancy roles the principal holds.
+ */
+export function tenantRolesOf(role: VerifiedAssertion['role']): readonly TenantRole[] {
+  switch (role) {
+    case 'admin':
+      return ['tenant-admin']
+    case 'member':
+      return ['tenant-member']
+    /* v8 ignore next 2 -- closed union. */
+    default:
+      throw new Error(`workain-identity: unknown role ${JSON.stringify(role satisfies never)}`)
+  }
+}
+
+/** Read one header from either representation `ConnectionTrustRequest` allows; ambiguous reads as absent. */
+function header(headers: ConnectionTrustRequest['headers'], name: string): string | undefined {
+  if (typeof (headers as Headers).get === 'function') return (headers as Headers).get(name) ?? undefined
+  const value = (headers as Readonly<Record<string, string | readonly string[] | undefined>>)[name]
+  if (Array.isArray(value)) return value.length === 1 ? value[0] : undefined
+  return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * Build the resolver for one launch.
+ * @param hostKey - this launch's key, or `undefined` to refuse every request.
+ * @param nowSeconds - clock, in Unix seconds.
+ * @param onRefusal - observer of each refusal's cause, for logging.
+ * @returns the resolver to register.
+ */
+export function createResolver(
+  hostKey: HostKey | undefined,
+  nowSeconds: () => number,
+  onRefusal: (cause: string) => void = () => {},
+): PeerPrincipalResolver {
+  return (request) => {
+    if (hostKey === undefined) {
+      onRefusal('no-key')
+      return { rejection: 401 }
+    }
+    const result = verifyAssertion(header(request.headers, ASSERTION_HEADER), hostKey, nowSeconds())
+    if (!result.ok) {
+      onRefusal(result.refusal)
+      return { rejection: 401 }
+    }
+    const { assertion } = result
+    const principal: TenantPrincipal = {
+      kind: 'tenant',
+      tenantId: assertion.organizationId,
+      subjectId: String(assertion.userId),
+      roles: tenantRolesOf(assertion.role),
+      displayName: assertion.username,
+    }
+    // The role is part of the Peer key, so a role change admits the next request as a new Peer
+    // instead of reusing one whose access snapshot was computed for the old role.
+    return { principal, peerKey: `${tenantIdentityKey(principal)}:${assertion.role}` }
+  }
+}
+
+/** Read the key file; `undefined` with a logged cause when it is missing or invalid. */
+function readHostKey(ctx: Context, path: string): HostKey | undefined {
+  try {
+    return parseHostKey(readFileSync(path, 'utf8'))
+  } catch (error) {
+    ctx.logger.error(`workain-identity: cannot use the key file ${JSON.stringify(path)}; every request is refused until the Host restarts with a valid one`)
+    ctx.logger.error(error)
+    return undefined
+  }
+}
+
+/**
+ * Mount organization admission.
+ * @param ctx - owning Host plugin Context; must provide `connection`.
+ * @param config - deployment configuration.
+ */
+export function apply(ctx: Context, config: Config): void {
+  const hostKey = readHostKey(ctx, config.keyFile)
+  ctx.provide('workainIdentity', { organizationId: hostKey?.organizationId } satisfies WorkainIdentity)
+  ctx.inject(['connection'], (scope) => {
+    const resolver = createResolver(hostKey, () => Math.floor(Date.now() / 1000), (cause) => {
+      scope.logger.debug(`workain-identity: refused a request (${cause})`)
+    })
+    scope.effect(() => scope.connection.registerPrincipalResolver(resolver), 'workain-identity: principal resolver')
+  })
+}
+
+export const name = 'workain-identity'
+export const inject = ['connection']

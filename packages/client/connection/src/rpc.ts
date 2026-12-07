@@ -180,11 +180,33 @@ export interface ConnectionFetchRoute {
   readonly requestBody: ConnectionRequestBodyMode
   /**
    * Handle one request after the physical carrier has applied its trust and
-   * authentication policy. Only owner Peers reach an exact route; the shared
-   * handler answers 403 for every other principal.
+   * authentication policy. Owner Peers always reach an exact route; any other
+   * principal reaches it only when the registered {@link ConnectionFetchAdmission}
+   * admits that request, and the shared handler answers 403 otherwise.
    */
   readonly fetch: (request: Request) => Promise<Response>
 }
+
+/** One non-owner request for an exact Fetch route, as a {@link ConnectionFetchAdmission} sees it. */
+export interface ConnectionFetchAdmissionRequest {
+  /** The registered route path. */
+  readonly path: string
+  readonly method: string
+  /** Complete request URL; query parameters such as `sessionId` are read from it. */
+  readonly url: URL
+  /** The non-owner Peer the request speaks for. */
+  readonly peer: PeerScope
+}
+
+/**
+ * Deployment decision whether a non-owner Peer may reach one exact Fetch route.
+ *
+ * Exact routes bypass the Gateway's `remoteAccess` decision, so by default only the owner reaches
+ * them. A multi-tenant deployment that registers a principal resolver registers this alongside it
+ * to open specific routes to specific principals. It is called synchronously before the route's
+ * handler; `false` or a throw answers 403.
+ */
+export type ConnectionFetchAdmission = (request: ConnectionFetchAdmissionRequest) => boolean
 
 /** Host registry for exact Fetch routes that cannot use JSON Remote invocation. */
 export interface HostConnectionFetch {
@@ -194,6 +216,15 @@ export interface HostConnectionFetch {
    * @returns asynchronous disposer removing this exact contribution.
    */
   register(route: ConnectionFetchRoute): () => Promise<void>
+
+  /**
+   * Register the deployment's non-owner admission for exact routes; at most one per Host.
+   * Without one, every non-owner request for an exact route is refused.
+   * @param admission - the decision for each non-owner request.
+   * @returns disposer removing the admission.
+   * @throws Error when an admission is already registered.
+   */
+  registerAdmission(admission: ConnectionFetchAdmission): () => void
 }
 
 /** Host registry for logical RPC channels carried by the current transport. */
@@ -308,6 +339,21 @@ export interface HostConnectionHandle {
    * @returns true only when the frontend may serve index.html.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean
+
+  /**
+   * Admit one frontend index request and name the Peer the page speaks for.
+   * Without a principal resolver this is {@link authorizeIndex} answering with the owner's browser
+   * Peer. With one, the resolver alone decides, as on every other admission path, and the page is
+   * rendered for the Peer it admitted; a refusal writes 401 or 403. An admitted request that carries
+   * the launch-token query then runs the token exchange (303 with the cookie, or 401), so a front
+   * door can still mint the cookie it routes on; that cookie admits nobody while the resolver is
+   * registered. {@link authorizeIndex} stays
+   * owner-only, so an owner tool that serves its own index page is never widened by a resolver.
+   * @param request - root or configured-index HTTP request.
+   * @param response - response owned when the result is undefined.
+   * @returns the admitted Peer, or undefined after the refusal was written.
+   */
+  admitIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): PeerScope | undefined
 
   /**
    * Add the fresh process token to an ordinary Web application URL.

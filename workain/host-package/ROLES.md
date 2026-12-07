@@ -1,0 +1,92 @@
+# Organization roles on harness-control Hosts (harness-control#2268 R1)
+
+A Host that harness-control launches for one organization admits each request by a gateway-signed assertion and applies the person's organization role. This page records how that is mounted, what each role may do, and the decision for every route that the roles do not reach. Design: harness-control `Tasks/20261205_dsh_roles/design.md`.
+
+## Mount
+
+| Piece | Package | Mounted by |
+|---|---|---|
+| Admission: verify `X-Workain-Assertion`, admit a `tenant` principal, never the owner | `@deepseek-ai/dsh-workain-identity` | `workain-roles.patch.yml` |
+| Role policy (member / admin over sessions and workspaces) | `@deepseek-ai/dsh-experimental-tenancy` | `workain-roles.patch.yml` |
+| Scope feeder and the `workain:org-admin-host` role | `@deepseek-ai/dsh-workain-org-scope` | `workain-roles.patch.yml` |
+
+`assemble.mjs` copies `roles.patch.yml` to `<tree>/workain-roles.patch.yml`. harness-control launches the Host with `--profile web --patch <tree>/workain-roles.patch.yml` after writing `DSH_HOME/.workain/identity.key`. No shipped profile mounts these packages (`check-shipped-profiles.mjs`), so `dsh web` without the overlay, on a dev rig or a laptop, keeps the upstream single-owner behaviour: the launch-token cookie admits the owner, and the page renders with the owner's browser Peer.
+
+**Failure direction.** Without the overlay a Host admits by cookie, as before. harness-control should therefore confirm after launch that `GET /` without an assertion answers 401; `smoke.sh` step 5 does that for the build. With the overlay but an unusable key file, every request is refused and the cause is logged; the plugin never throws, because a failed resolver plugin would leave no resolver and admit everyone as the owner.
+
+### Key file and assertion
+
+`DSH_HOME/.workain/identity.key`, mode 0600, one JSON object: `{"v":1,"ws":<org id>,"hgen":<launch generation>,"key":"<base64url of 32 bytes>"}`. The assertion is `"v1." + b64url(payload) + "." + b64url(HMAC-SHA256(key, ASCII of the b64url payload segment))`, with payload `{uid, username, ws, role: "admin"|"member", iat, exp, hgen}` and `exp = iat + 60`. The Host refuses 401 on a missing, malformed, wrongly signed, expired, future (`iat` more than 5 s ahead), other-organization or other-generation assertion. The gateway's test vector is pinned in `workain-identity/tests/assertion.spec.ts`.
+
+## Roles
+
+| Surface | member (`tenant-member`) | org admin (`tenant-admin`) |
+|---|---|---|
+| list, read, prompt, cancel and rename sessions | yes | yes |
+| create a session in a workspace | yes | yes |
+| archive and unarchive sessions; delete and rename workspaces | no | yes |
+| plugins: inventory, install, enable, update, remove, market indexes | no | yes (`workain:org-admin-host`) |
+| Host settings: describe, update, replace, mutate | no | yes |
+| Host credentials: describe, set, unset | no | yes |
+| agent-written plugins (`dynamicCordisRunner/*`), including activation approval | no | yes, until R3 decides member use |
+| `settings/openSettingsDocument` | no | no: opens an editor on the Host machine |
+| chat attachments, files in chat, export, change summaries; Board, Forge (interim), presets list, schedules, session titles | yes | yes (see F5) |
+| workspace presets `set`, `schedule/deleteInactive`, plugin detail files | no | yes |
+| `account/*` (the Host owner's DeepSeek web account) | no | no: organization connections come from harness-control |
+
+The `workain:org-admin-host` action list is the census in `workain-org-scope/src/roles.ts`. `workain-org-scope/tests/census.spec.ts` scans the owning sources and fails when one of those namespaces gains an action that is neither granted nor refused there.
+
+**Why tenancy changed.** `remoteAccess.registerPolicy()` accepts one policy per principal kind, and tenancy owns `tenant`. A role tenancy does not define can therefore only reach `tenant` principals through tenancy. tenancy gained `ctx.tenantBindings`, a registry of extra-binding contributors that the policy appends while the scope projection is fresh. With no contributor the policy's bindings are identical to before (`tenancy/tests/contributions.spec.ts`). The change is generic and does not name workain.
+
+## Route decisions: one rule
+
+A member keeps every feature they use day to day. Admin-only applies to configuration and to actions that change other people's work. Anything not listed below is refused for every person.
+
+## Owner-only routes (F3, AC1.4)
+
+A registered resolver makes nobody the owner. Two route classes bypass the Gateway's access decision and are owner-only by upstream design:
+
+- exact Fetch routes (`connection.fetch.register`): a person reaches one only when `workain-org-scope`'s exact-route admission grants it (`FETCH_ROUTE_GRANTS` in `src/routes.ts`). The admission requires a fresh organization scope, the granted method and role, and, when the request names a `sessionId`, a session in scope. `connection.fetch.registerAdmission()` is the generic hook this uses; without an admission, exact routes stay owner-only, as upstream;
+- raw routes gated by `connection.requestRejection()` without `nonOwner: 'allow'`: refused (403) for every person.
+
+| Site | Class | Decision |
+|---|---|---|
+| `client/file-upload` `/api/session/uploadFileBinary` (chat attachments) | Fetch | **member** (session in scope) |
+| `session-controller` `/api/file` (files and images shown in chat) | Fetch | **member**; reads stay under the Host's fs access policy |
+| `session-log-export` `/api/session.export`, `/api/session.markdown` | Fetch | **member** (session in scope) |
+| `ui-deliverables` `/api/present.host`, `/api/changes.summary`, `/api/changes.diff` | Fetch | **member** |
+| `ui-deliverables` `/api/present.open`, `/api/changes.open` | Fetch | refused: they start desktop applications on the Host machine |
+| `plugin-manager`, `plugin-market` detail files | Fetch | **admin** (plugin pages) |
+| `host/open-in-app` (2 routes) | requestRejection | refused: starts applications on the Host machine |
+| `deepseek-chat-import`, `liveshare` (4 routes), `inspector` (Fetch + upgrade) | both | not installed on harness-control Hosts; refused if they were |
+| `frontend-static` index, `browserPeer` fallback | reader | **Fixed:** admitted through `connection.admitIndex()` and rendered for the resolved Peer. Before, a resolver-admitted person received a page rendered with the owner's access snapshot. `authorizeIndex()` stays owner-only. |
+| `webworker-runtime` worker host, `browserPeer` | reader | Not on harness-control Hosts: a Host tree inside the page's own Worker, single user by construction. |
+| `apps/desktop-host`, `browserPeer` | reader | Not in the web build. |
+
+`workain-identity/tests/owner-paths.spec.ts` pins this inventory against the sources. `workain-org-scope/tests/http.host.spec.ts` shows the refusals and the grants over HTTP.
+
+## Bundled plugins' HTTP routes and Remote methods (F5, AC1.5)
+
+Census of the plugins in `plugins.json` at their pinned SHAs, plus upstream `schedule`, which extended-schedules replaces.
+
+| Plugin | Route or action | Kind | member | admin | Note |
+|---|---|---|---|---|---|
+| `dsh-board` | `GET /api/dsh-board`, `GET /api/dsh-board.tracker` | Fetch | yes | yes | read |
+| `dsh-board` | `POST /api/dsh-board.mutate`, `POST /api/dsh-board.tracker.mutate` | Fetch | yes | yes | One route carries every board write, so it cannot be split by action here; granted whole. Splitting needs Remote methods in `workain/dsh-board`. |
+| `@workain/dsh-forge` | `GET /api/workain-forge`, `POST .mutate`, `POST .trees` | Fetch | yes | yes | **Interim**, today's behaviour, for the forge owner (`workain/dsh-forge`) to split: connection settings belong with admins. `plugins/forge` is not edited here. |
+| `@workain/dsh-better-workspace` | `POST /api/better-workspace/presets/list` | Fetch | yes | yes | read |
+| `@workain/dsh-better-workspace` | `POST /api/better-workspace/presets/set` | Fetch | no | yes | Sets a workspace's default agent preset for everyone in that workspace: configuration. |
+| `@workain/dsh-better-workspace` | `betterWorkspaceTitles/read` | Remote (session resource) | yes | yes | Only sessions in the organization's scope. |
+| upstream `schedule` / extended-schedules clock | `schedule/{deliveryLimits,list,catalog,view,history,create,edit,run}` | Remote | yes | yes | Normal use. Tasks carry no owner the policy can read, so `edit` and `run` are not limited to the caller's own tasks. |
+| same | `schedule/deleteInactive` | Remote | no | yes | Deletes every inactive task, other people's included. |
+| `@local/dsh-extended-schedules` | `extendedSchedules/invoke` | Remote | yes | yes | Granted whole: one method carries every operation. **The plugin itself still refuses any non-owner caller** (`extended-schedules/owner-required`), so the extended-schedules UI stays unavailable to people until `workain/dsh-automation-plugins` accepts tenant principals. |
+| `@local/dsh-session-messenger` | none (agent tools only) | — | — | — | Nothing to decide for HTTP. |
+| `dsh-telegram-bot` | none (outbound polling only) | — | — | — | Nothing to decide for HTTP. |
+
+**UI-alive run (AC1.3)** must include, as a member: a prompt round-trip, an attachment upload round-trip, and opening the Board.
+
+## Not covered by R1
+
+- A process running under the Host's uid can read the key file and mint an assertion for this Host (design §5 A4). Admission stops callers that can reach the loopback port but cannot read `DSH_HOME`.
+- An open WebSocket keeps its Peer, and its role, until it closes. Revocation push is R3.
+- Agent tools run in-process as the Host. They are not subject to these roles (R3).

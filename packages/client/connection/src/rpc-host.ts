@@ -20,6 +20,8 @@ import type {
   ConnectionAdmission,
   ConnectionIndexRequest,
   ConnectionIndexResponse,
+  ConnectionFetchAdmission,
+  ConnectionFetchAdmissionRequest,
   ConnectionFetchRoute,
   ConnectionFetchHandler,
   HostConnectionFetch,
@@ -76,6 +78,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
   private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
   private readonly fetchRoutes = new Map<string, RegisteredFetchRoute>()
+  /** Non-owner admission for exact Fetch routes; absent means owner-only. */
+  private fetchAdmission: ConnectionFetchAdmission | undefined
   /** Multi-tenant caller-identity resolver; absent on a single-owner Host. */
   private principalResolver: PeerPrincipalResolver | undefined
   /** One Peer per resolved caller key, so a caller's streams and interactions stay one Peer. */
@@ -126,6 +130,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
     const owner = this.ctx
     return {
       register: route => this.registerFetchRoute(owner, route),
+      registerAdmission: admission => this.registerFetchAdmission(owner, admission),
     }
   }
 
@@ -261,7 +266,35 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    const peer = this.admitIndex(request, response)
+    if (peer === undefined) return false
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+    if (peer.principal.kind === 'owner') return true
+    writeIndexRefusal(response, 403)
+    return false
+  }
+
+  admitIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): PeerScope | undefined {
+    if (this.principalResolver === undefined) {
+      return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+        ? this.browserPeer
+        : undefined
+    }
+    const admission = this.admit(request)
+    if (!('peer' in admission)) {
+      writeIndexRefusal(response, admission.rejection)
+      return undefined
+    }
+    // A front door bootstraps its per-Host credential with the launch-token exchange
+    // (`GET /?token=`) and routes on the cookie it mints. The resolver has already admitted this
+    // request, so the exchange runs only for an admitted caller; it writes the 303 with the cookie,
+    // or 401 for a wrong token. The cookie admits nobody here: with a resolver, admit() ignores it.
+    /* v8 ignore next -- node:http always supplies url on server requests. */
+    if (new URL(request.url ?? '/', 'http://dsh.invalid').searchParams.has('token')) {
+      this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+      return undefined
+    }
+    return admission.peer
   }
 
   /** Add this process's launch token to the clean application URL. */
@@ -286,9 +319,12 @@ export class HostConnectionService extends Service implements HostConnectionHand
         const pathname = new URL(request.url).pathname
         const route = this.fetchRoutes.get(pathname)
         if (route?.methods.has(request.method) === true) {
-          // Exact routes bypass Gateway access checks, so only the owner reaches them.
+          // Exact routes bypass Gateway access checks, so a non-owner reaches one only when the
+          // deployment's admission admits that request.
           // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
-          if (peer.principal.kind !== 'owner') return Promise.resolve(new Response('forbidden', { status: 403 }))
+          if (peer.principal.kind !== 'owner' && !this.admitsFetch({ path: pathname, method: request.method, url: new URL(request.url), peer })) {
+            return Promise.resolve(new Response('forbidden', { status: 403 }))
+          }
           return route.fetch(request)
         }
         const endpoint = endpointFromPath(channel, pathname)
@@ -299,6 +335,28 @@ export class HostConnectionService extends Service implements HostConnectionHand
         return interceptor.fetchHandler.fetch(request, peer)
       },
     }
+  }
+
+  /** The registered admission's answer; absent, false or throwing all refuse. */
+  private admitsFetch(request: ConnectionFetchAdmissionRequest): boolean {
+    const admission = this.fetchAdmission
+    if (admission === undefined) return false
+    try {
+      return admission(request)
+    } catch (error) {
+      this.owner.logger.warn(`client-connection: the Fetch admission threw for ${request.path}; refusing the request`)
+      this.owner.logger.warn(error)
+      return false
+    }
+  }
+
+  private registerFetchAdmission(owner: Context, admission: ConnectionFetchAdmission): () => void {
+    const dispose = owner.effect(() => {
+      if (this.fetchAdmission !== undefined) throw new Error('connection: a Fetch admission is already registered')
+      this.fetchAdmission = admission
+      return () => { this.fetchAdmission = undefined }
+    }, 'client-connection: Fetch admission')
+    return () => { void dispose() }
   }
 
   private registerFetchRoute(
@@ -479,4 +537,10 @@ function assertFetchRoute(route: ConnectionFetchRoute): void {
   if (methods.size !== route.methods.length) {
     throw new Error(`connection: exact Fetch route ${JSON.stringify(route.path)} repeats a method`)
   }
+}
+
+/** Write a plain refusal for an index request the resolver did not admit. */
+function writeIndexRefusal(response: ConnectionIndexResponse, status: 401 | 403): void {
+  response.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' })
+  response.end(status === 401 ? 'unauthorized' : 'forbidden')
 }

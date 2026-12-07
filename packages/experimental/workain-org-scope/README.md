@@ -1,0 +1,25 @@
+# @deepseek-ai/dsh-workain-org-scope
+
+Organization scope and Host administration for a Host that serves one organization.
+
+- Feeds `ctx.tenantScope` with every session and workspace this Host holds: at boot, when a session is created, when the workspace domain commits a change (taken from the `domain/changed` snapshot, because `workspaceRegistry.list()` is updated only after that event), and every `refreshMs`. No control-plane call is made. A failed rebuild keeps the previous projection, which expires on tenancy's clock and then refuses.
+- Contributes the organization roles through `ctx.tenantBindings`: daily-use plugin actions (`schedule/*` except `deleteInactive`, `extendedSchedules/invoke`, `betterWorkspaceTitles/read`) for members and admins; `workain:org-admin-host` (plugins, settings, credentials, dynamic plugins) and `schedule/deleteInactive` for admins. `tests/census.spec.ts` fails when one of the Host-admin namespaces gains an action that is neither granted nor refused in `src/roles.ts`.
+- Registers the exact-route admission (`connection.fetch.registerAdmission`): the Fetch routes in `src/routes.ts` open to members or admins; every other exact route stays owner-only, which means refused for every person.
+
+Mounted only by `workain/host-package/roles.patch.yml`; see [ROLES.md](../../../workain/host-package/ROLES.md).
+
+## Configuration
+
+| Key | Meaning |
+|---|---|
+| `refreshMs` | Full rebuild interval; must be shorter than tenancy's `scopeMaxAgeMs`, or the plugin fails to load (and every tenant call is refused). Default 10000. |
+
+## Model Experience
+
+None: nothing reaches a model request.
+
+## Known Limitations and Deferred Work
+
+- Board and Forge carry every write in one `.mutate` route, granted whole to members; Forge's grant is interim for its owner (`workain/dsh-forge`).
+- `extendedSchedules/invoke` is granted, but the plugin itself refuses non-owner callers until `workain/dsh-automation-plugins` changes.
+- Dynamic-plugin actions are admin-only until harness-control#2268 R3 (F9).

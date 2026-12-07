@@ -11368,15 +11368,22 @@ importers:
 
   packages/experimental/tenancy:
     dependencies:
-      '@deepseek-ai/cordis':
+      '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
+        version: link:../../typert/protocol
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
         version: link:../../../vendor/cordis
       '@deepseek-ai/dsh-api-remote-access':
         specifier: workspace:*
         version: link:../../api/remote-access
-      '@deepseek-ai/dsh-typert-protocol':
+      '@deepseek-ai/dsh-session':
         specifier: workspace:*
-        version: link:../../typert/protocol
+        version: link:../../core/session
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:*
+        version: link:../../workspace/workspace
 
   packages/experimental/terminal-bundle:
     dependencies:
@@ -12047,6 +12054,59 @@ importers:
       chokidar:
         specifier: 5.0.0
         version: 5.0.0
+
+  packages/experimental/workain-identity:
+    dependencies:
+      '@deepseek-ai/dsh-experimental-tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:../../client/connection
+
+  packages/experimental/workain-org-scope:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-api-remote-access':
+        specifier: workspace:*
+        version: link:../../api/remote-access
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:../../client/connection
+      '@deepseek-ai/dsh-experimental-tenancy':
+        specifier: workspace:*
+        version: link:../tenancy
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@deepseek-ai/dsh-session-query':
+        specifier: workspace:*
+        version: link:../../session-query/session-query
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: workspace:*
+        version: link:../../storage/storage-domain
+      '@deepseek-ai/dsh-workain-identity':
+        specifier: workspace:*
+        version: link:../workain-identity
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:*
+        version: link:../../workspace/workspace
 
   packages/experimental/worktree:
     dependencies:

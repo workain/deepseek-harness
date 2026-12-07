@@ -133,35 +133,52 @@ async function serveStatic(
 export function apply(ctx: Context, config: Config): void {
   const distIndex = config.distIndex
   const distRoot = dirname(distIndex)
-  // Connection's browser authentication writes the token exchange's 303 or
-  // the 401 through a writeHead/end response; capture it as a Fetch response.
-  // The answer stays a 401 unless Connection writes another one.
-  const authorizeIndex = (request: Request): Response | undefined => {
+  // Connection's index admission writes the token exchange's 303 or a refusal
+  // through a writeHead/end response; capture it as a Fetch response. The
+  // answer stays a 401 unless Connection writes another one.
+  type IndexPeer = NonNullable<ReturnType<Context['connection']['admitIndex']>>
+  const admitIndex = (request: Request): { readonly peer: IndexPeer } | { readonly refusal: Response } => {
     let status = 401
     let headers = new Headers()
     let body: string | undefined
-    const admitted = ctx.connection.authorizeIndex(request, {
+    const peer = ctx.connection.admitIndex(request, {
       writeHead(nextStatus, nextHeaders) {
         status = nextStatus
         headers = new Headers(nextHeaders)
       },
       end(text) { body = text },
     })
-    return admitted ? undefined : new Response(body, { status, headers })
+    return peer === undefined ? { refusal: new Response(body, { status, headers }) } : { peer }
   }
   ctx.effect(() => ctx.webServer.registerFallback({
-    resource: (request, peer) => serveStatic(
-      request,
-      distRoot,
-      distIndex,
+    resource: (request, peer) => {
       // A read with a Peer was admitted by its caller; an HTTP request carries
-      // none and passes Connection's browser authentication instead.
-      () => peer === undefined ? authorizeIndex(request) : undefined,
-      // The browser authentication admits the owner's shared browser Peer. The
-      // base goes in after all index transforms, so it precedes every resource
-      // reference they insert.
-      html => ctx.webServer.renderIndex(html, peer ?? ctx.connection.browserPeer)
-        .replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="./">`),
-    ),
+      // none and is admitted here, and the page is rendered for the Peer that
+      // admission named: the owner's browser Peer without a principal
+      // resolver, the resolved caller with one.
+      let admitted = peer
+      return serveStatic(
+        request,
+        distRoot,
+        distIndex,
+        () => {
+          if (admitted !== undefined) return undefined
+          const admission = admitIndex(request)
+          if ('refusal' in admission) return admission.refusal
+          admitted = admission.peer
+          return undefined
+        },
+        // The base goes in after all index transforms, so it precedes every
+        // resource reference they insert.
+        (html) => {
+          // serveStatic renders only after the admission callback returned undefined, which sets
+          // `admitted`; there is no owner fallback, so a page is never rendered for a Peer nobody admitted.
+          /* v8 ignore next -- unreachable: see above. */
+          if (admitted === undefined) throw new Error('frontend-static: index rendered without an admitted Peer')
+          return ctx.webServer.renderIndex(html, admitted)
+            .replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="./">`)
+        },
+      )
+    },
   }), 'frontend-static: fallback seat')
 }

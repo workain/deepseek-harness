@@ -126,6 +126,10 @@ function main() {
     plugins: pluginLock.bundled.map(p => ({ name: p.name, version: p.version, file: p.tarball, sha256: p.sha256 })),
   }, null, 2)}\n`)
 
+  // The organization-roles overlay harness-control passes with --patch (hc#2268 R1); no shipped
+  // profile mounts its packages.
+  copyFileSync(join(import.meta.dirname, 'roles.patch.yml'), join(out, 'workain-roles.patch.yml'))
+
   const lockfile = join(out, 'package-lock.json')
   writeFileSync(join(out, 'BUILD-MANIFEST.json'), `${JSON.stringify({
     version: values.version,
