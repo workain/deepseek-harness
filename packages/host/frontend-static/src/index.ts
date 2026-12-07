@@ -170,7 +170,7 @@ export function apply(ctx: Context, config: Config): void {
         },
         // The base goes in after all index transforms, so it precedes every
         // resource reference they insert.
-        html => {
+        (html) => {
           // serveStatic renders only after the admission callback returned undefined, which sets
           // `admitted`; there is no owner fallback, so a page is never rendered for a Peer nobody admitted.
           /* v8 ignore next -- unreachable: see above. */
