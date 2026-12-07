@@ -8,9 +8,11 @@
 #      answers HTTP, the composed config names every bundled plugin, and the log
 #      has no plugin load failure;
 #   4. the Host is stopped by its own pid (never by command-line matching);
-#   5. booted again with the organization-roles overlay (workain-roles.patch.yml, hc#2268 R1) and a
-#      generated identity key, the Host refuses GET / without X-Workain-Assertion (401) and serves it
-#      with a valid one (200).
+#   5. the packages the organization-roles overlay (workain-roles.patch.yml, hc#2268 R1) mounts are
+#      linked into the `web` profile from this tree (`dsh plugin --profile web add link:<tree pkg>...`,
+#      which installs without mounting: none of them declares a bundle); booted again with the overlay
+#      and a generated identity key, the Host refuses GET / without X-Workain-Assertion (401), serves it
+#      with a valid one (200), and logs no plugin import failure.
 # Needs node and pnpm on PATH. Everything lives under a scratch DSH_HOME removed on exit.
 #
 #   workain/host-package/smoke.sh <tree> <expected version> [port]
@@ -97,6 +99,32 @@ ROLES="$TREE/workain-roles.patch.yml"
 mkdir -p "$DSH_HOME/.workain"
 KEY="$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))')"
 ( umask 077 && printf '{"v":1,"ws":1,"hgen":1,"key":"%s"}' "$KEY" > "$DSH_HOME/.workain/identity.key" )
+# Plugin names in a profile resolve from the profile directory, and no manifest on that path declares
+# the overlay's packages (dsh-web-app may not: they are experimental, and verify-packed-install keeps
+# experimental packages out of the default product). Link each one in from this tree's installed copy.
+# Not the tarball: it depends on this build's dsh-* versions, which no registry serves; the tree's copy
+# already resolves them. `plugin add` only activates packages that declare `dsh.bundle`, so these are
+# installed without being mounted, and the overlay's `insert` stays their one mount.
+mapfile -t ROLE_PKGS < <(sed -n "s/^ *name: '\(@deepseek-ai\/[^']*\)'.*/\1/p" "$ROLES")
+[ "${#ROLE_PKGS[@]}" -gt 0 ] || { echo "FAIL: $ROLES names no package" >&2; exit 1; }
+ROLE_SPECS=()
+for PKG in "${ROLE_PKGS[@]}"; do
+  [ -f "$TREE/node_modules/$PKG/package.json" ] || { echo "FAIL: $PKG is not installed in the tree" >&2; exit 1; }
+  ROLE_SPECS+=("link:$TREE/node_modules/$PKG")
+done
+BUNDLES_BEFORE="$(node -p 'JSON.stringify(require(process.argv[1]).dsh?.profile?.bundles ?? [])' "$PROFILE_PKG")"
+( cd "$SCRATCH/project" && node "$BIN" plugin --profile web add "${ROLE_SPECS[@]}" ) >"$SCRATCH/roles-add.log" 2>&1 || {
+  cat "$SCRATCH/roles-add.log" >&2; echo "FAIL: linking the overlay's packages exited non-zero" >&2; exit 1; }
+tail -5 "$SCRATCH/roles-add.log"
+node -e '
+const manifest = require(process.argv[1])
+const deps = manifest.dependencies ?? {}
+const missing = process.argv.slice(3).filter(n => !(n in deps))
+if (missing.length) { console.error("FAIL: not in the profile:", missing.join(", ")); process.exit(1) }
+const after = JSON.stringify(manifest.dsh?.profile?.bundles ?? [])
+if (after !== process.argv[2]) { console.error("FAIL: linking activated a bundle:", process.argv[2], "->", after); process.exit(1) }
+console.log("   linked, not mounted:", process.argv.slice(3).join(", "))
+' "$PROFILE_PKG" "$BUNDLES_BEFORE" "${ROLE_PKGS[@]}"
 ( cd "$SCRATCH/project" && exec setsid node "$BIN" --profile web --patch "$ROLES" --no-open --host 127.0.0.1 --port "$PORT" ) \
   >"$SCRATCH/host-roles.log" 2>&1 &
 HOST_PID=$!
@@ -116,7 +144,7 @@ process.stdout.write(`v1.${seg}.${c.createHmac("sha256", Buffer.from(process.env
 CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/" || true)"
 echo "   GET / with a member assertion -> $CODE"
 [ "$CODE" = 200 ] || { tail -40 "$SCRATCH/host-roles.log" >&2; echo "FAIL: expected 200 with a valid assertion" >&2; exit 1; }
-if grep -iE 'failed to load|workain-identity: cannot use' "$SCRATCH/host-roles.log"; then
+if grep -iE 'failed to (load|import)|workain-identity: cannot use' "$SCRATCH/host-roles.log"; then
   echo "FAIL: the roles boot logged a plugin failure (above)" >&2; exit 1
 fi
 echo "PASS: smoke $EXPECTED"

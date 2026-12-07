@@ -10,7 +10,17 @@ A Host that harness-control launches for one organization admits each request by
 | Role policy (member / admin over sessions and workspaces) | `@deepseek-ai/dsh-experimental-tenancy` | `workain-roles.patch.yml` |
 | Scope feeder and the `workain:org-admin-host` role | `@deepseek-ai/dsh-workain-org-scope` | `workain-roles.patch.yml` |
 
-`assemble.mjs` copies `roles.patch.yml` to `<tree>/workain-roles.patch.yml`. harness-control launches the Host with `--profile web --patch <tree>/workain-roles.patch.yml` after writing `DSH_HOME/.workain/identity.key`. No shipped profile mounts these packages (`check-shipped-profiles.mjs`), so `dsh web` without the overlay, on a dev rig or a laptop, keeps the upstream single-owner behaviour: the launch-token cookie admits the owner, and the page renders with the owner's browser Peer.
+`assemble.mjs` copies `roles.patch.yml` to `<tree>/workain-roles.patch.yml`.
+
+**The overlay's packages must be in the profile.** Plugin names resolve from `DSH_HOME/profiles/web/`, and nothing on that path declares these four packages. `dsh-web-app` may not, because `verify-packed-install` keeps experimental packages out of the default product. So before each launch with the overlay, the launcher links them in from the tree it launches:
+
+```sh
+dsh plugin --profile web add link:<tree>/node_modules/@deepseek-ai/dsh-experimental-tenancy \
+  link:<tree>/node_modules/@deepseek-ai/dsh-workain-identity link:<tree>/node_modules/@deepseek-ai/dsh-workain-org-scope \
+  link:<tree>/node_modules/@deepseek-ai/dsh-workain-org-admin
+```
+
+Use `link:` to the tree's installed copy, not the tarballs: those depend on this build's `dsh-*` versions, which no registry serves. None of the packages declares `dsh.bundle`, so `plugin add` installs them without mounting them, and the overlay's `insert` stays their only mount. The link names one tree, so it has to be re-run whenever the Host is pointed at another build. Without it, every one of the four fails to import, no resolver is mounted, and every request is refused (401). `smoke.sh` step 5 does exactly this. harness-control launches the Host with `--profile web --patch <tree>/workain-roles.patch.yml` after writing `DSH_HOME/.workain/identity.key`. No shipped profile mounts these packages (`check-shipped-profiles.mjs`), so `dsh web` without the overlay, on a dev rig or a laptop, keeps the upstream single-owner behaviour: the launch-token cookie admits the owner, and the page renders with the owner's browser Peer.
 
 **Failure direction.** Without the overlay a Host admits by cookie, as before. harness-control should therefore confirm after launch that `GET /` without an assertion answers 401; `smoke.sh` step 5 does that for the build. With the overlay but an unusable key file, every request is refused and the cause is logged; the plugin never throws, because a failed resolver plugin would leave no resolver and admit everyone as the owner.
 
