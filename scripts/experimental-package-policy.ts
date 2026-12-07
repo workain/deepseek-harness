@@ -29,7 +29,6 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/deepseek-chat-import': '@deepseek-ai/dsh-deepseek-chat-import',
   'packages/experimental/workain-identity': '@deepseek-ai/dsh-workain-identity',
   'packages/experimental/workain-org-scope': '@deepseek-ai/dsh-workain-org-scope',
-  'packages/experimental/workain-org-admin': '@deepseek-ai/dsh-workain-org-admin',
 } satisfies Record<`packages/experimental/${string}`, `@deepseek-ai/dsh-${string}`>
 
 /** Legacy npm namespace, allowed only in `LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES`. */

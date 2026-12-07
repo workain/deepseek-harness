@@ -5,7 +5,8 @@
 #      `release:dsh` bump, inside this runner's checkout only (nothing is pushed back);
 #   2. runs upstream's full official build and packs the dsh, vendor and Landlock tarballs;
 #   3. packs every plugin listed in workain/host-package/plugins.json from its pinned sha;
-#   4. assembles a self-contained installed tree (npm install from the tarballs, third-party
+#   4. assembles a self-contained installed tree (npm install from the tarballs, plus the vendored
+#      `tree` packages of plugins.json after checking their pinned sha256 and source commit, third-party
 #      resolution pinned with `--before <source commit date>`, package-lock.json kept);
 #   5. checks that no shipped profile mounts tenancy/frontdoor-identity, and smoke-boots a Host
 #      with every bundled plugin installed the way harness-control installs them;
@@ -21,6 +22,10 @@
 # secret is needed. If a private one is ever listed, add the optional secret PLUGIN_REPO_TOKEN: a
 # fine-grained token with Contents: read-only on those repositories. An unset secret sends no
 # credentials, and a fetch it cannot make fails the plugin step with that hint.
+#
+# The organization-admin plugin's source repository (workain/dsh-org-admin) is private and this job's
+# token cannot read it, so its packed tarball is vendored under workain/host-package/vendor/ and pinned by
+# sha256 and source commit in plugins.json `tree` (tree-packages.mjs; harness-control#2270).
 #
 # Nothing is published to npm. Runs only on GitHub-hosted runners: the full build needs ~8 GiB.
 # ubuntu-24.04 and node 24.22.1 match the box that runs the Hosts (glibc 2.39, node 24.22.1), so
@@ -117,6 +122,12 @@ jobs:
         env:
           PLUGIN_REPO_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}
         run: node workain/host-package/pack-plugins.mjs --out dist/plugins
+
+      - name: Verify vendored tree packages against their pins
+        run: |
+          set -euo pipefail
+          node workain/host-package/tree-packages.mjs --self-test
+          node workain/host-package/tree-packages.mjs
 
       - name: Install (immutable)
         run: pnpm install --frozen-lockfile

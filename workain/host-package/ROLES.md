@@ -9,6 +9,7 @@ A Host that harness-control launches for one organization admits each request by
 | Admission: verify `X-Workain-Assertion`, admit a `tenant` principal, never the owner | `@deepseek-ai/dsh-workain-identity` | `workain-roles.patch.yml` |
 | Role policy (member / admin over sessions and workspaces) | `@deepseek-ai/dsh-experimental-tenancy` | `workain-roles.patch.yml` |
 | Scope feeder and the `workain:org-admin-host` role | `@deepseek-ai/dsh-workain-org-scope` | `workain-roles.patch.yml` |
+| Organization connections and My connections pages | `@deepseek-ai/dsh-workain-org-admin`, from the private repository `workain/dsh-org-admin`: its packed tarball is vendored under `vendor/` and pinned by sha256 and source commit in `plugins.json` `tree` (harness-control#2270) | `workain-roles.patch.yml` |
 
 `assemble.mjs` copies `roles.patch.yml` to `<tree>/workain-roles.patch.yml`.
 

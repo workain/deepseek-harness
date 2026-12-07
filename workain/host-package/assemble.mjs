@@ -10,15 +10,18 @@
 // `file:` specs, and <out>/package-lock.json records the exact tree npm resolved. Third-party
 // resolution runs with `npm install --before <source commit date>`, so re-running the same source
 // commit resolves the same versions. Bundled plugin tarballs are copied to <out>/bundled-plugins/
-// with an index the gateway reads; nothing is published anywhere.
+// with an index the gateway reads; nothing is published anywhere. Packages plugins.json lists under `tree`
+// (vendored tarballs pinned by sha256 and source commit, tree-packages.mjs) are verified before anything
+// is installed and are installed into the tree like the harness tarballs (harness-control#2270).
 //
 // Launcher: <out>/node_modules/@deepseek-ai/dsh/lib/bin.js
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { verifyTreePackages } from './tree-packages.mjs'
 
 function run(cmd, args, cwd, env = process.env) {
   console.log(`$ (${cwd}) ${cmd} ${args.join(' ')}`)
@@ -56,6 +59,8 @@ function main() {
   for (const key of ['version', 'source-sha', 'before', 'from', 'plugins', 'out']) {
     if (values[key] === undefined) throw new Error(`missing --${key}`)
   }
+  // Refuse a vendored tree package whose bytes or source commit is not the pinned one, before any work.
+  const treePackages = verifyTreePackages(JSON.parse(readFileSync(join(import.meta.dirname, 'plugins.json'), 'utf8')))
   const out = resolve(values.out)
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty`)
   const packagesDir = join(out, 'packages')
@@ -77,6 +82,16 @@ function main() {
     }
   }
   if (!dependencies['@deepseek-ai/dsh']) throw new Error('@deepseek-ai/dsh is not among the tarballs')
+  const treeRecords = []
+  for (const pkg of treePackages) {
+    if (pkg.name in dependencies || pkg.name in optionalDependencies) throw new Error(`${pkg.name}: a tree package is also among the harness tarballs`)
+    const file = basename(pkg.file)
+    if (existsSync(join(packagesDir, file))) throw new Error(`${pkg.name}: ${file} collides with a harness tarball`)
+    copyFileSync(pkg.file, join(packagesDir, file))
+    if (sha256(join(packagesDir, file)) !== pkg.sha256) throw new Error(`${pkg.name}: tarball changed while copying`)
+    dependencies[pkg.name] = `file:packages/${file}`
+    treeRecords.push({ name: pkg.name, version: pkg.version, source: pkg.source, tarball: file, sha256: pkg.sha256 })
+  }
 
   writeFileSync(join(out, 'package.json'), `${JSON.stringify({
     name: 'workain-dsh-host',
@@ -138,11 +153,12 @@ function main() {
     launcher: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
     package_lock_sha256: sha256(lockfile),
     harness_packages: harnessPackages,
+    tree_packages: treeRecords,
     bundled_plugins: pluginLock.bundled,
     pending_plugins: pluginLock.pending,
     external_plugins: external,
   }, null, 2)}\n`)
-  console.log(`assembled ${values.version} in ${out}: ${harnessPackages.length} harness tarballs, ${pluginLock.bundled.length} bundled plugin(s)`)
+  console.log(`assembled ${values.version} in ${out}: ${harnessPackages.length} harness tarballs, ${treeRecords.length} tree package(s), ${pluginLock.bundled.length} bundled plugin(s)`)
 }
 
 main()
