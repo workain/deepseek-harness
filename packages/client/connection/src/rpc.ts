@@ -344,7 +344,10 @@ export interface HostConnectionHandle {
    * Admit one frontend index request and name the Peer the page speaks for.
    * Without a principal resolver this is {@link authorizeIndex} answering with the owner's browser
    * Peer. With one, the resolver alone decides, as on every other admission path, and the page is
-   * rendered for the Peer it admitted; a refusal writes 401 or 403. {@link authorizeIndex} stays
+   * rendered for the Peer it admitted; a refusal writes 401 or 403. An admitted request that carries
+   * the launch-token query then runs the token exchange (303 with the cookie, or 401), so a front
+   * door can still mint the cookie it routes on; that cookie admits nobody while the resolver is
+   * registered. {@link authorizeIndex} stays
    * owner-only, so an owner tool that serves its own index page is never widened by a resolver.
    * @param request - root or configured-index HTTP request.
    * @param response - response owned when the result is undefined.

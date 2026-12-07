@@ -281,9 +281,20 @@ export class HostConnectionService extends Service implements HostConnectionHand
         : undefined
     }
     const admission = this.admit(request)
-    if ('peer' in admission) return admission.peer
-    writeIndexRefusal(response, admission.rejection)
-    return undefined
+    if (!('peer' in admission)) {
+      writeIndexRefusal(response, admission.rejection)
+      return undefined
+    }
+    // A front door bootstraps its per-Host credential with the launch-token exchange
+    // (`GET /?token=`) and routes on the cookie it mints. The resolver has already admitted this
+    // request, so the exchange runs only for an admitted caller; it writes the 303 with the cookie,
+    // or 401 for a wrong token. The cookie admits nobody here: with a resolver, admit() ignores it.
+    /* v8 ignore next -- node:http always supplies url on server requests. */
+    if (new URL(request.url ?? '/', 'http://dsh.invalid').searchParams.has('token')) {
+      this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+      return undefined
+    }
+    return admission.peer
   }
 
   /** Add this process's launch token to the clean application URL. */

@@ -260,15 +260,42 @@ describe('AC1.1 admission refuses 401 without a valid assertion', () => {
     // The door's retry carries a fresh assertion for this generation and is admitted.
     expect((await call(assertion(host, 'member'))).ok).toBe(true)
     // The Host's own cookie path is not a fall-through once the resolver is registered.
-    const cookie = await fetch(host.ctx.connection.authenticatedUrl(`${host.origin}/`), { redirect: 'manual' })
-    const setCookie = cookie.headers.get('set-cookie')?.split(';')[0]
-    if (setCookie !== undefined) {
-      const owner = await fetch(`${host.origin}/api/session/list`, {
-        method: 'POST', headers: { cookie: setCookie, 'content-type': 'application/json' },
-        body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method: 'session/list', payload: { args: {} } }),
-      })
-      expect(owner.status).toBe(401)
-    }
+    const exchange = await fetch(host.ctx.connection.authenticatedUrl(`${host.origin}/`), {
+      redirect: 'manual', headers: { 'x-workain-assertion': assertion(host, 'member') },
+    })
+    const setCookie = exchange.headers.get('set-cookie')?.split(';')[0]
+    expect(setCookie).toMatch(/^dsh-auth-/)
+    const owner = await fetch(`${host.origin}/api/session/list`, {
+      method: 'POST', headers: { cookie: setCookie ?? '', 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method: 'session/list', payload: { args: {} } }),
+    })
+    expect(owner.status).toBe(401)
+  })
+
+  it('admits the front door asserted paths: the token handshake and re-check, the document GET, and the API', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const tokenUrl = host.ctx.connection.authenticatedUrl(`${host.origin}/`)
+    // (c) HostBroker handshake: the launch token alone is refused, and so is an asserted wrong token.
+    const bare = await fetch(tokenUrl, { redirect: 'manual' })
+    expect(bare.status).toBe(401)
+    expect(bare.headers.get('set-cookie')).toBeNull()
+    const wrong = await fetch(`${host.origin}/?token=${'x'.repeat(43)}`, { redirect: 'manual', headers: { 'x-workain-assertion': assertion(host, 'admin') } })
+    expect(wrong.status).toBe(401)
+    expect(wrong.headers.get('set-cookie')).toBeNull()
+    // The asserted handshake mints the cookie the door routes on.
+    const handshake = await fetch(tokenUrl, { redirect: 'manual', headers: { 'x-workain-assertion': assertion(host, 'admin') } })
+    expect(handshake.status).toBe(303)
+    const cookie = handshake.headers.get('set-cookie')?.split(';')[0] ?? ''
+    expect(cookie).toMatch(/^dsh-auth-/)
+    // (c) re-check and (b) document GET: the cookie plus an assertion; the cookie alone is refused.
+    expect((await fetch(`${host.origin}/`, { headers: { cookie } })).status).toBe(401)
+    const document = await fetch(`${host.origin}/`, { headers: { cookie, 'x-workain-assertion': assertion(host, 'admin') } })
+    expect(document.status).toBe(200)
+    expect(await document.text()).toContain('workain fixture')
+    // (a) forward_auth: the door forwards an empty header when it has no assertion; that is refused.
+    expect((await rpc(host, '', 'session/list', {})).status).toBe(401)
+    expect((await rpc(host, assertion(host, 'admin'), 'session/list', {})).ok).toBe(true)
   })
 
   it('serves the index only to an admitted caller, rendered with that caller and not the owner', async () => {
