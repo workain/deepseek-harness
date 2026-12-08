@@ -10,7 +10,8 @@
 #   4. the Host is stopped by its own pid (never by command-line matching);
 #   5. the packages the organization-roles overlay (workain-roles.patch.yml, hc#2268 R1) mounts are
 #      linked into the `web` profile from this tree (`dsh plugin --profile web add link:<tree pkg>...`,
-#      which installs without mounting: none of them declares a bundle); booted again with the overlay
+#      which installs without mounting: none of them declares a bundle), plus their client externals from
+#      @deepseek-ai/ or @workain/ (the UI kit, which its own bundle mounts; hc#2270); booted again with the overlay
 #      and a generated identity key, the Host refuses GET / without X-Workain-Assertion (401), serves it
 #      with a valid one (200), and logs no plugin import failure; the page's boot graph names the
 #      organization-admin plugin and /plugins serves the tree's own lib/client.js for it (hc#2270).
@@ -108,24 +109,44 @@ KEY="$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString(
 # installed without being mounted, and the overlay's `insert` stays their one mount.
 mapfile -t ROLE_PKGS < <(sed -n "s/^ *name: '\(@deepseek-ai\/[^']*\)'.*/\1/p" "$ROLES")
 [ "${#ROLE_PKGS[@]}" -gt 0 ] || { echo "FAIL: $ROLES names no package" >&2; exit 1; }
-ROLE_SPECS=()
 for PKG in "${ROLE_PKGS[@]}"; do
   [ -f "$TREE/node_modules/$PKG/package.json" ] || { echo "FAIL: $PKG is not installed in the tree" >&2; exit 1; }
+done
+# hc#2270: a client external of one of those packages (`dsh.client.external`, e.g. the org-admin plugin's
+# @workain/ui-kit) is required from the Host's shared module table, so it is linked too, ahead of the others --
+# the same derivation harness-control's launch makes (scopes @deepseek-ai/ and @workain/ only; anything else,
+# such as react or zod, is the Host's own). Its own dsh.bundle patch mounts it.
+mapfile -t EXTERNAL_PKGS < <(node -e '
+const seen = new Set()
+for (const name of process.argv.slice(2)) {
+  const m = require(`${process.argv[1]}/node_modules/${name}/package.json`)
+  for (const e of m.dsh?.client?.external ?? []) if (/^@(deepseek-ai|workain)\/[a-z0-9][a-z0-9._-]*$/.test(e) && !seen.has(e)) { seen.add(e); console.log(e) }
+}' "$TREE" "${ROLE_PKGS[@]}")
+ROLE_SPECS=()
+for PKG in "${EXTERNAL_PKGS[@]}"; do
+  [ -f "$TREE/node_modules/$PKG/package.json" ] || { echo "FAIL: $PKG (a client external of the overlay's packages) is not installed in the tree" >&2; exit 1; }
   ROLE_SPECS+=("link:$TREE/node_modules/$PKG")
 done
+for PKG in "${ROLE_PKGS[@]}"; do ROLE_SPECS+=("link:$TREE/node_modules/$PKG"); done
+[ "${#EXTERNAL_PKGS[@]}" -eq 0 ] || echo "   client externals linked too: ${EXTERNAL_PKGS[*]}"
 BUNDLES_BEFORE="$(node -p 'JSON.stringify(require(process.argv[1]).dsh?.profile?.bundles ?? [])' "$PROFILE_PKG")"
 ( cd "$SCRATCH/project" && node "$BIN" plugin --profile web add "${ROLE_SPECS[@]}" ) >"$SCRATCH/roles-add.log" 2>&1 || {
   cat "$SCRATCH/roles-add.log" >&2; echo "FAIL: linking the overlay's packages exited non-zero" >&2; exit 1; }
 tail -5 "$SCRATCH/roles-add.log"
+EXTERNALS_JSON="$(node -p 'JSON.stringify(process.argv.slice(1))' "${EXTERNAL_PKGS[@]}")"
 node -e '
-const manifest = require(process.argv[1])
+const [profilePkg, before, externals, tree, ...linked] = process.argv.slice(1)
+const manifest = require(profilePkg)
 const deps = manifest.dependencies ?? {}
-const missing = process.argv.slice(3).filter(n => !(n in deps))
+const missing = linked.filter(n => !(n in deps))
 if (missing.length) { console.error("FAIL: not in the profile:", missing.join(", ")); process.exit(1) }
-const after = JSON.stringify(manifest.dsh?.profile?.bundles ?? [])
-if (after !== process.argv[2]) { console.error("FAIL: linking activated a bundle:", process.argv[2], "->", after); process.exit(1) }
-console.log("   linked, not mounted:", process.argv.slice(3).join(", "))
-' "$PROFILE_PKG" "$BUNDLES_BEFORE" "${ROLE_PKGS[@]}"
+// Linking activates exactly the client externals that declare dsh.bundle (the UI kit); the overlay`s own
+// packages declare none and stay unmounted until the overlay inserts them.
+const expected = [...JSON.parse(before), ...JSON.parse(externals).filter(n => require(`${tree}/node_modules/${n}/package.json`).dsh?.bundle)]
+const after = manifest.dsh?.profile?.bundles ?? []
+if (JSON.stringify([...after].sort()) !== JSON.stringify([...expected].sort())) { console.error("FAIL: linking activated other bundles than expected:", JSON.stringify(expected), "->", JSON.stringify(after)); process.exit(1) }
+console.log("   linked:", linked.join(", "), "-- new bundles:", JSON.stringify(after.filter(n => !JSON.parse(before).includes(n))))
+' "$PROFILE_PKG" "$BUNDLES_BEFORE" "$EXTERNALS_JSON" "$TREE" "${ROLE_PKGS[@]}" "${EXTERNAL_PKGS[@]}"
 ( cd "$SCRATCH/project" && exec setsid node "$BIN" --profile web --patch "$ROLES" --no-open --host 127.0.0.1 --port "$PORT" ) \
   >"$SCRATCH/host-roles.log" 2>&1 &
 HOST_PID=$!
@@ -157,6 +178,16 @@ const entry = JSON.parse(m[1]).entries.find(e => e.id === process.argv[2])
 if (!entry) { console.error("FAIL: the boot graph does not name", process.argv[2]); process.exit(1) }
 process.stdout.write(entry.url)' "$SCRATCH/roles-index.html" "$ORG_ADMIN")" || exit 1
 echo "   boot graph names $ORG_ADMIN -> /$ORG_ADMIN_URL"
+# hc#2270: every client external the org-admin client requires is in the boot graph, ahead of it.
+node -e '
+const html = require("fs").readFileSync(process.argv[1], "utf8")
+const ids = JSON.parse(/globalThis\["__DSH_BOOT__"\] = (\{.*?\})<\/script>/s.exec(html)[1]).entries.map(e => e.id)
+const at = ids.indexOf(process.argv[2])
+for (const ext of JSON.parse(process.argv[3])) {
+  const i = ids.indexOf(ext)
+  if (i < 0 || i > at) { console.error(`FAIL: the boot graph has ${ext} at ${i}, org-admin at ${at}`); process.exit(1) }
+  console.log(`   boot graph has ${ext} (#${i}) before ${process.argv[2]} (#${at})`)
+}' "$SCRATCH/roles-index.html" "$ORG_ADMIN" "$EXTERNALS_JSON"
 CODE="$(curl -s -o "$SCRATCH/org-admin.js" -w '%{http_code}' -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/$ORG_ADMIN_URL" || true)"
 echo "   GET /$ORG_ADMIN_URL with a member assertion -> $CODE"
 [ "$CODE" = 200 ] || { echo "FAIL: expected 200 for the org-admin bundle" >&2; exit 1; }

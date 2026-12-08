@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Verify the packages plugins.json lists under `tree`: packages installed into the Host tree itself (its
-// node_modules), not into a profile (harness-control#2270). Today that is the organization-admin plugin, which
-// lives in the private repository workain/org_admin. This workflow's token cannot read another private
+// node_modules), not into a profile (harness-control#2270). Today those are the organization-admin plugin
+// (private repository workain/org_admin, packed by its own `npm run pack:host`) and the UI kit its client
+// requires (private repository workain/ui_kit, packed by pack-tree-package.mjs). This workflow's token cannot read another private
 // repository and no long-lived secret is wanted, so its packed tarball is vendored here and pinned twice:
 //
 //   - `sha256` of the vendored file, and
 //   - `source.commit` (with `source.repo`, `name` and `version`), which must equal the `workainSource` stamp
-//     that the plugin's `npm run pack:host` writes into the packed package.json.
+//     that the pack (`npm run pack:host`, or pack-tree-package.mjs) writes into the packed package.json.
 //
 // The pack is reproducible, so anyone who can read the source repository can rebuild that commit and compare
 // the sha256. assemble.mjs calls verifyTreePackages() before it installs anything; a mismatch throws.
