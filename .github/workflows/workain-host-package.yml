@@ -23,7 +23,7 @@
 # fine-grained token with Contents: read-only on those repositories. An unset secret sends no
 # credentials, and a fetch it cannot make fails the plugin step with that hint.
 #
-# The organization-admin plugin's source repository (workain/dsh-org-admin) is private and this job's
+# The organization-admin plugin's source repository (workain/org_admin) is private and this job's
 # token cannot read it, so its packed tarball is vendored under workain/host-package/vendor/ and pinned by
 # sha256 and source commit in plugins.json `tree` (tree-packages.mjs; harness-control#2270).
 #

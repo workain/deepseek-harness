@@ -145,7 +145,7 @@ process.stdout.write(`v1.${seg}.${c.createHmac("sha256", Buffer.from(process.env
 CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/" || true)"
 echo "   GET / with a member assertion -> $CODE"
 [ "$CODE" = 200 ] || { tail -40 "$SCRATCH/host-roles.log" >&2; echo "FAIL: expected 200 with a valid assertion" >&2; exit 1; }
-# The organization-admin plugin (vendored from workain/dsh-org-admin, hc#2270) is in the page's boot graph,
+# The organization-admin plugin (vendored from workain/org_admin, hc#2270) is in the page's boot graph,
 # and /plugins serves its bundle: the tree's own lib/client.js, byte for byte, minus its debug trailers.
 ORG_ADMIN='@deepseek-ai/dsh-workain-org-admin'
 curl -s -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/" >"$SCRATCH/roles-index.html"
