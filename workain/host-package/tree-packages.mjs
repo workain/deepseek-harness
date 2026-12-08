@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Verify the packages plugins.json lists under `tree`: packages installed into the Host tree itself (its
 // node_modules), not into a profile (harness-control#2270). Today that is the organization-admin plugin, which
-// lives in the private repository workain/dsh-org-admin. This workflow's token cannot read another private
+// lives in the private repository workain/org_admin. This workflow's token cannot read another private
 // repository and no long-lived secret is wanted, so its packed tarball is vendored here and pinned twice:
 //
 //   - `sha256` of the vendored file, and

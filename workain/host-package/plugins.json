@@ -77,11 +77,11 @@
       "name": "@deepseek-ai/dsh-workain-org-admin",
       "version": "0.3.0",
       "source": {
-        "repo": "workain/dsh-org-admin",
-        "commit": "ec0672d2b88b5c6f94f2d3bc3c3c318745f077b0"
+        "repo": "workain/org_admin",
+        "commit": "6c0479f4b6af7dbe19b6b9cb0dc6e2bb821116cd"
       },
       "tarball": "vendor/deepseek-ai-dsh-workain-org-admin-0.3.0.tgz",
-      "sha256": "ed4eac1a8d9d90f2c0b4965f228f00fd3b00d8fed33427ae7436b3b5c357f7cf",
+      "sha256": "6ffdc16e06ebbf603acc2b0c56aa902708ae464f5ab94a600cdc9020f4dcb3ff",
       "why": "mounted only by roles.patch.yml; harness-control links it from <tree>/node_modules (hc#2329). Source is private, so the packed tarball is vendored (hc#2270)"
     }
   ],
