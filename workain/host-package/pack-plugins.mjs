@@ -92,13 +92,27 @@ function vendored(entry, index, out, base = here) {
   }
 }
 
-function main() {
-  const { values } = parseArgs({ options: { out: { type: 'string' }, list: { type: 'string' } } })
-  if (!values.out) throw new Error('usage: pack-plugins.mjs --out <dir> [--list plugins.json]')
-  const out = resolve(values.out)
+/**
+ * Refuse a `bundled` list in which a row has no name or two rows share one (harness-control#2272). Two rows
+ * of one name, at different versions or sources, would both be packed and installed; which one the Host
+ * loads is then an accident of order. `tree` rows get the same check in tree-packages.mjs.
+ */
+function checkBundledNames(bundled) {
+  if (!Array.isArray(bundled)) throw new Error('plugins.json: `bundled` must be a list')
+  const seen = new Map()
+  for (const [index, entry] of bundled.entries()) {
+    const at = `plugins.json bundled[${index}]`
+    if (typeof entry?.name !== 'string' || entry.name === '') throw new Error(`${at}: \`name\` must be a non-empty string`)
+    if (seen.has(entry.name)) throw new Error(`${at} (${entry.name}): listed twice, also at bundled[${seen.get(entry.name)}]`)
+    seen.set(entry.name, index)
+  }
+}
+
+/** Pack every `bundled` row of `listFile` into `out` and write plugins.lock.json. */
+function pack(listFile, out) {
   mkdirSync(out, { recursive: true })
-  const listFile = values.list ? resolve(values.list) : join(here, 'plugins.json')
   const list = JSON.parse(readFileSync(listFile, 'utf8'))
+  checkBundledNames(list.bundled)
   const lock = []
   for (const [index, entry] of list.bundled.entries()) {
     if (entry.source?.kind === 'vendored') {
@@ -126,6 +140,12 @@ function main() {
   }
   writeFileSync(join(out, 'plugins.lock.json'), `${JSON.stringify({ bundled: lock, pending: list.pending ?? [], external: list.external ?? [] }, null, 2)}\n`)
   console.log(`packed ${lock.length} plugin(s) into ${out}`)
+}
+
+function main() {
+  const { values } = parseArgs({ options: { out: { type: 'string' }, list: { type: 'string' } } })
+  if (!values.out) throw new Error('usage: pack-plugins.mjs --out <dir> [--list plugins.json]')
+  pack(values.list ? resolve(values.list) : join(here, 'plugins.json'), resolve(values.out))
 }
 
 /** Prove a vendored row is copied with its engines.dsh, and that each refusal fires. Offline. */
@@ -161,6 +181,33 @@ function selfTest() {
       try { attempt(entry) } catch (caught) { error = caught }
       if (error === null || !expected.test(error.message)) throw new Error(`self-test: ${label} was ${error === null ? 'accepted' : `refused for the wrong reason: ${error.message}`}`)
       console.log(`  ok: ${label} is refused`)
+    }
+    // Duplicate bundled names are refused at load, before anything is packed (harness-control#2272).
+    const other = { name: '@x/q', source: { kind: 'git', repo: 'o/q', sha: 'd'.repeat(40) }, build: [] }
+    checkBundledNames([row, other])
+    console.log('  ok: distinct bundled names are accepted')
+    // Vendored rows only, so the check runs offline. Both versions are real, valid tarballs: without the
+    // check, [row, row2] packs cleanly and both reach the Host.
+    mkdirSync(join(dir, 'stage2', 'package'), { recursive: true })
+    writeFileSync(join(dir, 'stage2', 'package', 'package.json'), JSON.stringify({ name: '@x/p', version: '2.0.0', engines: { dsh: '>=1' }, workainSource: { repo: 'o/r', commit } }))
+    execFileSync('tar', ['-czf', join(dir, 'p-2.0.0.tgz'), '-C', join(dir, 'stage2'), 'package'])
+    const row2 = { ...row, version: '2.0.0', tarball: 'p-2.0.0.tgz', sha256: sha256(join(dir, 'p-2.0.0.tgz')) }
+    attempt(row2)
+    const lists = [
+      ['one name at two versions', [row, row2], /bundled\[1\] \(@x\/p\): listed twice, also at bundled\[0\]/],
+      ['one name from two sources', [row, other, { ...other, name: '@x/p' }], /bundled\[2\] \(@x\/p\): listed twice/],
+      ['a bundled name listed twice', [row, row], /listed twice/],
+      ['a row without a name', [row, { ...row, name: undefined }], /`name` must be a non-empty string/],
+    ]
+    for (const [label, bundled, expected] of lists) {
+      const listFile = join(dir, `list-${n}.json`)
+      writeFileSync(listFile, JSON.stringify({ bundled }))
+      const out = join(dir, `out-${n++}`)
+      let error = null
+      try { pack(listFile, out) } catch (caught) { error = caught }
+      if (error === null || !expected.test(error.message)) throw new Error(`self-test: ${label} was ${error === null ? 'accepted' : `refused for the wrong reason: ${error.message}`}`)
+      if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`self-test: ${label} packed ${readdirSync(out).join(', ')} before it was refused`)
+      console.log(`  ok: ${label} is refused at load`)
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
