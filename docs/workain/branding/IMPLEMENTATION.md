@@ -188,7 +188,7 @@ and check.mjs denies "DeepSeek Harness" in any language.
 2. Hardcoded English fallbacks outside locale files keep "DSH" (e.g. `ui-chat/.../turn-error.ts:46`
    "The DSH process exited…", used only when the locale key is missing). Not denylisted (bare `DSH` is too
    generic to deny); add anchors if wanted.
-3. Host-side and model-facing identity is unchanged: system prompt "You are an AI agent powered by DeepSeek
+3. Model-facing identity and User-Agent are Workain since the 2026-12-09 review: anchors system-prompt-identity, ua-web-fetch, ua-deepseek-api, ua-web-search-deepseek; harness-dev-context prompts via the phrase rules. The running indicator is a pulsing W (assets/running-w@2x.png, tools/render_running.py; anchor running-still-w).
    Harness." (`core/system-prompt`), harness-dev-context prompts, User-Agent `deepseek-harness/…`. Not part of
    the web UI scope (design.md section 7); visible to the model, and the model may repeat it to the user.
 4. Front door (`harness-control/deploy/dsh-door`) and our own plugins' copy (telegram bot, forge,

@@ -28,6 +28,13 @@ const fill = text => text.replaceAll('{{name}}', brand.name)
 /** Web public files replaced by our generated ones. The target must exist: a renamed upstream file is a failure, not a new file. */
 export const PUBLIC_ASSETS = ['favicon.svg', 'favicon-dark.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']
 
+/** Upstream source assets with no slot, replaced byte for byte (the target must exist, else exit 1). */
+export const SOURCE_ASSETS = [
+  // Chat "agent is running" indicator: an animated alpha mask painted with currentColor. Upstream's is a
+  // whale tail; ours is the W (tools/render_running.py, same 28x28 LA APNG container). Operator 2026-12-09.
+  { src: 'running-w@2x.png', target: 'packages/client/ui-chat/src/client/assets/running-whale@2x.png' },
+]
+
 class BrandError extends Error {}
 const fail = message => { throw new BrandError(message) }
 const count = (text, needle) => text.split(needle).length - 1
@@ -46,6 +53,12 @@ function applyAssets(root, report) {
     copyFileSync(join(here, 'assets', name), target)
     report.assets.push(name)
     console.log(`asset ${name}: replaced`)
+  }
+  for (const { src, target } of SOURCE_ASSETS) {
+    if (!existsSync(join(root, target))) fail(`asset ${src}: ${target} does not exist upstream any more; update SOURCE_ASSETS`)
+    copyFileSync(join(here, 'assets', src), join(root, target))
+    report.assets.push(src)
+    console.log(`asset ${src}: replaced ${target}`)
   }
   const manifestFile = join(pub, 'manifest.webmanifest')
   if (!existsSync(manifestFile)) fail('manifest: apps/web/public/manifest.webmanifest does not exist')

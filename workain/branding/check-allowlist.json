@@ -26,11 +26,6 @@
       "needle": "asset:6ab7c778b7085b0248525bd5640933eee2891c836ba33129a1bd6bbae80eaf63",
       "path": "^packages/client/ui-brand-official/lib/assets/",
       "reason": "Whale animation atlas of ui-brand-official's PixelWhale. Its only occupant (conversation.hero.frame id pixel-whale) is shadowed by @workain/dsh-brand's quiet frame at priority -10, so the atlas is never requested."
-    },
-    {
-      "needle": "asset:0fd990d118113d19af7af4480f2b55d610b103451a08be6f7bf5a146823f8bd3",
-      "path": "^packages/client/ui-chat/lib/assets/",
-      "reason": "OPEN ITEM (IMPLEMENTATION.md): animated 14 px whale-tail mask of the chat running indicator. Replacing it needs new animation art plus an anchor on RunningWhaleTail.tsx's inline fallback path; not done in this change."
     }
   ]
 }
