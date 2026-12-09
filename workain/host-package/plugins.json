@@ -60,6 +60,21 @@
         "path": "packages/dsh-session-messenger"
       },
       "build": []
+    },
+    {
+      "name": "@workain/dsh-brand",
+      "source": {
+        "kind": "in-tree",
+        "path": "workain/branding/plugin"
+      },
+      "build": [
+        [
+          "node",
+          "../generate.mjs",
+          "--check"
+        ]
+      ],
+      "why": "Workain brand (harness-control#2368): logo, wordmark, palette, preview notice skipped, DeepSeek account rows disabled by its bundle patch. Lives in this repository (workain/branding/), so it is packed from the build checkout; the build step only verifies that the committed generated client.js matches brand.json"
     }
   ],
   "tree": [
