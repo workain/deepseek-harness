@@ -18,7 +18,7 @@ The plugin checks the file's inode, size and mtime at every prompt assembly and 
 |---|---|
 | absent | no layers (the normal state before an admin writes one) |
 | valid | the three sections below |
-| invalid JSON, wrong `version`, wrong types, over 1 MiB, unreadable | no layers. One warning per distinct cause, naming the cause, never the text. `ctx.workainInstructions.read()` returns the reason; the admin dry-run shows it on each layer |
+| invalid JSON, wrong `version`, wrong types, over 256 KiB, unreadable | no layers. One warning per distinct cause, naming the cause, never the text. `ctx.workainInstructions.read()` returns the reason; the admin dry-run shows it on each layer |
 
 ## Sections
 
@@ -66,4 +66,5 @@ The layers sit early in the prompt, so editing one invalidates the prefix cache 
 
 - Under one session, the workspace layer follows the workspace that lists the session. A session moved between workspaces gets the new layer on its next turn.
 - The layers apply to every agent on the Host, including subagents. A preset that declares a complete system prompt replaces them, like every other section.
+- The 256 KiB cap (about 64k tokens) only stops a file that would overflow every request. Keeping the layers short is up to the admins and harness-control.
 - Versioning, audit and rollback of the layers live in harness-control; the Host only sees the current text.

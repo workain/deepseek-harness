@@ -14,8 +14,9 @@
  *   is previewed in its workspace with the Host's default model (`source: "preview"`).
  *
  * The response lists each section, the folder instruction chain, each runtime context and the tool
- * schemas, with owner, text and an estimated token count (see `dryrun.ts`). Nothing is written to a
- * session and no model is called.
+ * schemas, with owner, text and an estimated token count (see `dryrun.ts`). No model is called and
+ * the prompt is not added to a session; a live dry-run can make the same working-directory recovery
+ * the session's next step would (README, Known Limitations).
  *
  * @module @deepseek-ai/dsh-workain-prompt-dryrun
  */

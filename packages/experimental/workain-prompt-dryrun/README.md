@@ -1,6 +1,6 @@
 # @deepseek-ai/dsh-workain-prompt-dryrun
 
-Admin dry-run of the system-prompt assembly on a Host that harness-control launches for one organization (harness-control#2270 M4: the «Системный промпт» tab, R8.1–R8.4 and R8.6). For a workspace, folder and model, or for a live session, it returns what the model is given: each section and runtime context with its owner, its text and a token estimate, the tool schemas, the total and the model's context window. No model is called and nothing is written to a session.
+Admin dry-run of the system-prompt assembly on a Host that harness-control launches for one organization (harness-control#2270 M4: the «Системный промпт» tab, R8.1–R8.4 and R8.6). For a workspace, folder and model, or for a live session, it returns what the model is given: each section and runtime context with its owner, its text and a token estimate, the tool schemas, the total and the model's context window. No model is called and the prompt is not added to any session. A live dry-run can still make the one write the session's next step would make; see Known Limitations.
 
 ## Route
 
@@ -87,4 +87,4 @@ None.
 - **Folder chain recomputed.** `AGENTS.md` and its kin reach the model as a durable baseline message, not as a section. The dry-run renders the chain for the folder with dsh-agent-instructions' own loader, using the default candidates and this plugin's byte budget. For a live session this is the chain its next baseline would carry, which can differ from the one already in its history.
 - **Excluded layers are limited to what the dry-run can see.** It cannot name contexts removed by `includeRuntimeContext: false`.
 - **Estimates.** Token counts are estimates, and so is `total`: the prompt's section separators and role framing add a few tokens.
-- A live dry-run runs the assembly waterfall for the agent, as a step would. `working-directory` may then restore a missing working directory, exactly as the session's next step would.
+- **A live dry-run is not strictly read-only.** It runs `tools.resolve()` and the `system-prompt/assemble` waterfall for the agent, as a step would. So tool `when` conditions are evaluated, and `working-directory`'s assemble listener calls `ensure()`: if the session's working directory has disappeared, it commits the recovery to the session. The session's next real step would make the same write. A preview has no agent and writes nothing.

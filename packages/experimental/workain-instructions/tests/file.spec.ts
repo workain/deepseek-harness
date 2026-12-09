@@ -107,6 +107,15 @@ describe('InstructionsFile', () => {
     expect(reads).toBe(0)
   })
 
+  it('caps the file at 256 KiB, well under a model window', () => {
+    const at = (size: number) => new InstructionsFile('/x', undefined, {
+      stat: () => ({ mtimeMs: 1, size, ino: 1 }),
+      read: () => JSON.stringify({ version: 1 }),
+    }).read().ok
+    expect(at(256 * 1024)).toBe(true)
+    expect(at(256 * 1024 + 1)).toBe(false)
+  })
+
   it('reports stat and read failures by code and retries a failed read', () => {
     const statFails = new InstructionsFile('/x', undefined, {
       stat: () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }) },
