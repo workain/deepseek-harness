@@ -88,7 +88,7 @@ Census of the plugins in `plugins.json` at their pinned SHAs, plus upstream `sch
 |---|---|---|---|---|---|
 | `dsh-board` | `GET /api/dsh-board`, `GET /api/dsh-board.tracker` | Fetch | yes | yes | read |
 | `dsh-board` | `POST /api/dsh-board.mutate`, `POST /api/dsh-board.tracker.mutate` | Fetch | yes | yes | One route carries every board write, so it cannot be split by action here; granted whole. Splitting needs Remote methods in `workain/dsh-board`. |
-| `@workain/dsh-forge` | `GET /api/workain-forge`, `POST .mutate`, `POST .trees` | Fetch | yes | yes | **Interim**, today's behaviour, for the forge owner (`workain/dsh-forge`) to split: connection settings belong with admins. `plugins/forge` is not edited here. |
+| `@workain/dsh-forge` | `GET /api/workain-forge`, `POST .mutate`, `POST .trees` | Fetch | yes | yes | **Interim**, today's behaviour, for the forge owner (`workain/forge`, hc#2272) to split: connection settings belong with admins. |
 | `@workain/dsh-better-workspace` | `POST /api/better-workspace/presets/list` | Fetch | yes | yes | read |
 | `@workain/dsh-better-workspace` | `POST /api/better-workspace/presets/set` | Fetch | no | yes | Sets a workspace's default agent preset for everyone in that workspace: configuration. |
 | `@workain/dsh-better-workspace` | `betterWorkspaceTitles/read` | Remote (session resource) | yes | yes | Only sessions in the organization's scope. |

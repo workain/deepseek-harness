@@ -5,19 +5,24 @@
 //
 // In-tree plugins build from this checkout; git plugins are fetched at their exact sha (never a
 // branch). A plugin with a package-lock.json installs with `npm ci`; the tarball is produced by
-// `npm pack --ignore-scripts`. Writes <dir>/*.tgz and <dir>/plugins.lock.json, which records each
-// plugin's name, version, source sha, engines.dsh and the tarball's sha256.
+// `npm pack --ignore-scripts`. A `vendored` plugin is not built here: its tarball, packed by the
+// plugin's own repository (`npm run pack:host`) and committed under vendor/, is checked against the
+// row's sha256 and source commit (the packed `workainSource` stamp, tree-packages.mjs) and copied as
+// is; that is how a private source repository is bundled without a token (harness-control#2272).
+// Writes <dir>/*.tgz and <dir>/plugins.lock.json, which records each plugin's name, version, source
+// sha, engines.dsh and the tarball's sha256.
 //
 // A git repo is fetched over https; when PLUGIN_REPO_TOKEN is set it is sent as a basic-auth
 // header through GIT_CONFIG_* variables (never on argv), which is how a private repo is read.
 // A git source may name `path`, the package directory inside that repository.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { verifyVendoredTarball } from './tree-packages.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../..')
@@ -67,14 +72,40 @@ function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
+/** A `vendored` bundled row: verify the committed tarball against its pins and copy it unchanged. */
+function vendored(entry, index, out, base = here) {
+  const at = `plugins.json bundled[${index}] (${entry.name ?? 'unnamed'})`
+  if (Array.isArray(entry.build) && entry.build.length > 0) throw new Error(`${at}: a vendored plugin is packed by its own repository; \`build\` must be empty`)
+  const verified = verifyVendoredTarball(entry, at, base)
+  const tarball = basename(verified.file)
+  if (existsSync(join(out, tarball))) throw new Error(`${at}: ${tarball} already exists in ${out}`)
+  copyFileSync(verified.file, join(out, tarball))
+  if (sha256(join(out, tarball)) !== verified.sha256) throw new Error(`${at}: tarball changed while copying`)
+  console.log(`vendored ${verified.name}@${verified.version} from ${verified.source.repo}@${verified.source.commit} (sha256 ${verified.sha256})`)
+  return {
+    name: verified.name,
+    version: verified.version,
+    engines_dsh: verified.manifest.engines?.dsh ?? null,
+    source: { repo: verified.source.repo, sha: verified.source.commit },
+    tarball,
+    sha256: verified.sha256,
+  }
+}
+
 function main() {
   const { values } = parseArgs({ options: { out: { type: 'string' }, list: { type: 'string' } } })
   if (!values.out) throw new Error('usage: pack-plugins.mjs --out <dir> [--list plugins.json]')
   const out = resolve(values.out)
   mkdirSync(out, { recursive: true })
-  const list = JSON.parse(readFileSync(values.list ? resolve(values.list) : join(here, 'plugins.json'), 'utf8'))
+  const listFile = values.list ? resolve(values.list) : join(here, 'plugins.json')
+  const list = JSON.parse(readFileSync(listFile, 'utf8'))
   const lock = []
-  for (const entry of list.bundled) {
+  for (const [index, entry] of list.bundled.entries()) {
+    if (entry.source?.kind === 'vendored') {
+      // A vendored row's `tarball` is relative to the directory of the list that names it.
+      lock.push(vendored(entry, index, out, dirname(listFile)))
+      continue
+    }
     const { dir, sha, repo, path } = sourceDir(entry)
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
     if (manifest.name !== entry.name) throw new Error(`${repo}@${sha} is ${manifest.name}, plugins.json expects ${entry.name}`)
@@ -97,4 +128,48 @@ function main() {
   console.log(`packed ${lock.length} plugin(s) into ${out}`)
 }
 
-main()
+/** Prove a vendored row is copied with its engines.dsh, and that each refusal fires. Offline. */
+function selfTest() {
+  const dir = mkdtempSync(join(tmpdir(), 'pack-plugins-'))
+  try {
+    const commit = 'a'.repeat(40)
+    mkdirSync(join(dir, 'stage', 'package'), { recursive: true })
+    writeFileSync(join(dir, 'stage', 'package', 'package.json'), JSON.stringify({ name: '@x/p', version: '1.0.0', engines: { dsh: '>=1' }, workainSource: { repo: 'o/r', commit } }))
+    execFileSync('tar', ['-czf', join(dir, 'p-1.0.0.tgz'), '-C', join(dir, 'stage'), 'package'])
+    const row = { name: '@x/p', version: '1.0.0', source: { kind: 'vendored', repo: 'o/r', commit }, tarball: 'p-1.0.0.tgz', sha256: sha256(join(dir, 'p-1.0.0.tgz')), build: [] }
+    let n = 0
+    const attempt = entry => {
+      const out = join(dir, `out-${n++}`)
+      mkdirSync(out)
+      return { out, record: vendored(entry, 0, out, dir) }
+    }
+    const { out, record } = attempt(row)
+    if (record.engines_dsh !== '>=1' || record.source.sha !== commit || record.source.repo !== 'o/r' || record.tarball !== 'p-1.0.0.tgz' || sha256(join(out, record.tarball)) !== row.sha256) {
+      throw new Error(`self-test: a good vendored row gave ${JSON.stringify(record)}`)
+    }
+    console.log('  ok: a good vendored row is copied unchanged, with engines.dsh and source')
+    const cases = [
+      ['a build step', { ...row, build: [['npm', 'ci']] }, /`build` must be empty/],
+      ['a changed tarball', { ...row, sha256: 'b'.repeat(64) }, /has sha256/],
+      ['another commit', { ...row, source: { ...row.source, commit: 'c'.repeat(40) } }, /workainSource\.commit/],
+      ['another repository', { ...row, source: { ...row.source, repo: 'o/other' } }, /workainSource\.repo/],
+      ['another version', { ...row, version: '2.0.0' }, /version "1\.0\.0"/],
+      ['a path outside', { ...row, tarball: '../p-1.0.0.tgz' }, /must stay inside/],
+    ]
+    for (const [label, entry, expected] of cases) {
+      let error = null
+      try { attempt(entry) } catch (caught) { error = caught }
+      if (error === null || !expected.test(error.message)) throw new Error(`self-test: ${label} was ${error === null ? 'accepted' : `refused for the wrong reason: ${error.message}`}`)
+      console.log(`  ok: ${label} is refused`)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+if (process.argv.includes('--self-test')) {
+  selfTest()
+  console.log('pack-plugins self-test passed')
+} else {
+  main()
+}

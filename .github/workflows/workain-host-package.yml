@@ -25,7 +25,9 @@
 #
 # The organization-admin plugin's source repository (workain/org_admin) is private and this job's
 # token cannot read it, so its packed tarball is vendored under workain/host-package/vendor/ and pinned by
-# sha256 and source commit in plugins.json `tree` (tree-packages.mjs; harness-control#2270).
+# sha256 and source commit in plugins.json `tree` (tree-packages.mjs; harness-control#2270). The forge
+# plugin (workain/forge, also private) is bundled the same way: a `bundled` row with source kind
+# `vendored`, checked by pack-plugins.mjs against the same two pins (harness-control#2272).
 #
 # Nothing is published to npm. Runs only on GitHub-hosted runners: the full build needs ~8 GiB.
 # ubuntu-24.04 and node 24.22.1 match the box that runs the Hosts (glibc 2.39, node 24.22.1), so
@@ -121,7 +123,10 @@ jobs:
       - name: Pack bundled plugins from pinned sources
         env:
           PLUGIN_REPO_TOKEN: ${{ secrets.PLUGIN_REPO_TOKEN }}
-        run: node workain/host-package/pack-plugins.mjs --out dist/plugins
+        run: |
+          set -euo pipefail
+          node workain/host-package/pack-plugins.mjs --self-test
+          node workain/host-package/pack-plugins.mjs --out dist/plugins
 
       - name: Verify vendored tree packages against their pins
         run: |
