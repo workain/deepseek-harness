@@ -34,3 +34,14 @@
     # Renders nothing on a page the door did not serve.
     - id: workain-session-outcome
       name: '@deepseek-ai/dsh-workain-session-outcome'
+    # harness-control#2270 M4: the instance / organization / workspace instruction layers, as system-prompt
+    # sections. harness-control's sync writes the file (atomically, also while the Host runs); it is re-read
+    # when it changes. No file means no layers.
+    - id: workain-instructions
+      name: '@deepseek-ai/dsh-workain-instructions'
+      config:
+        file: !!js dshHomePath('.workain', 'instructions.json')
+    # harness-control#2270 M4: admin dry-run of the system-prompt assembly for the console's prompt view,
+    # POST /api/workain/system-prompt/dry-run, opened to admins only by workain-org-scope.
+    - id: workain-prompt-dryrun
+      name: '@deepseek-ai/dsh-workain-prompt-dryrun'

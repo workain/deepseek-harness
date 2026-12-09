@@ -26,6 +26,8 @@ export const FORBIDDEN = [
   '@deepseek-ai/dsh-workain-org-scope',
   '@deepseek-ai/dsh-workain-usage-emitter',
   '@deepseek-ai/dsh-workain-session-outcome',
+  '@deepseek-ai/dsh-workain-instructions',
+  '@deepseek-ai/dsh-workain-prompt-dryrun',
   '@deepseek-ai/dsh-workain-org-admin',
 ]
 // Relative to node_modules, the root configFiles walks.

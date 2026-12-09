@@ -105,6 +105,7 @@ const GRANTED_FIXTURE_ROUTES = [
   ['/api/better-workspace/presets/list', 'POST'],
   ['/api/better-workspace/presets/set', 'POST'],
   ['/api/plugin-manager/detail-file', 'GET'],
+  ['/api/workain/system-prompt/dry-run', 'POST'],
 ] as const
 
 interface Host {
@@ -388,7 +389,7 @@ describe('F5 daily-use grants: members keep chat and plugin use; configuration s
       expect({ path, status: await route(host, member, path, method) }).toEqual({ path, status: 200 })
       expect({ path, status: await route(host, admin, path, method) }).toEqual({ path, status: 200 })
     }
-    for (const [path, method] of [['/api/better-workspace/presets/set', 'POST'], ['/api/plugin-manager/detail-file', 'GET']] as const) {
+    for (const [path, method] of [['/api/better-workspace/presets/set', 'POST'], ['/api/plugin-manager/detail-file', 'GET'], ['/api/workain/system-prompt/dry-run', 'POST']] as const) {
       expect({ path, status: await route(host, member, path, method) }).toEqual({ path, status: 403 })
       expect({ path, status: await route(host, admin, path, method) }).toEqual({ path, status: 200 })
     }
