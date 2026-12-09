@@ -77,6 +77,13 @@
       "file": "packages/web/web-search-deepseek/src/provider.ts",
       "find": "const USER_AGENT = 'deepseek-harness/0.0.1'",
       "replace": "const USER_AGENT = 'workain/0.0.1'"
+    },
+    {
+      "id": "default-workspace-parent",
+      "why": "first-use Workspace folder <Documents>/deepseek-harness/default-workspace is shown as a path. Operator 2026-12-09: rename for NEW installs only. Existing installs are unaffected: WorkspaceRegistry.initializeDefault returns the stored defaultWorkspaceId and resolves the path only on an empty registry.",
+      "file": "packages/api/workspace-controller/src/default-directory.ts",
+      "find": "return paths.join(directory, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY)",
+      "replace": "return paths.join(directory, 'workain', DEFAULT_WORKSPACE_DIRECTORY)"
     }
   ]
 }
