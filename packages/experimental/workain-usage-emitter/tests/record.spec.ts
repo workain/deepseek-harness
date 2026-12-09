@@ -217,6 +217,39 @@ describe('turnIdOf', () => {
 })
 
 describe('conform: every record within hc\'s per-field bounds', () => {
+  it('is applied to every folded record (fold-level, out-of-bounds input)', () => {
+    const events = twoStepTurn()
+    events[3] = message(900, { step: 1, firstToken: 830, model: 'm'.repeat(300) })
+    events[8] = message(2500, { step: 2, firstToken: 1700, model: 'm'.repeat(300) })
+    events.splice(5, 0, event(950, 'tool/call', { turn: 1, step: 1, callId: 'c2', name: '', arguments: '{}' }))
+    const [record] = fold(events, context(), 's'.repeat(300))
+    expect(record?.session_id).toMatch(/^h:[0-9a-f]{40}$/u)
+    expect(record?.model).toHaveLength(200)
+    expect(record?.tool_calls).toEqual({ bash: 1 })
+  })
+
+  it('derives the same hashed ids every time (stable across resends)', () => {
+    const long = 's'.repeat(300)
+    expect(turnIdOf(long, 3)).toBe(turnIdOf(long, 3))
+    expect(conform({ ...base(), session_id: long }).session_id).toBe(conform({ ...base(), session_id: long }).session_id)
+  })
+
+  it('cuts by code point, never splitting a surrogate pair', () => {
+    const model = `${'m'.repeat(199)}😀tail`
+    const cutModel = conform({ ...base(), model }).model
+    expect(Array.from(cutModel)).toHaveLength(200)
+    expect(cutModel.endsWith('😀')).toBe(true)
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u.test(cutModel)).toBe(false)
+  })
+
+  it('never sends ended_at before started_at when the clock steps back', () => {
+    const events = twoStepTurn()
+    events[10] = event(-5000, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const [record] = fold(events)
+    expect(record?.ended_at).toBe(record?.started_at)
+    expect(record?.duration_ms).toBe(0)
+  })
+
   const base = (): UsageTurnRecord => {
     const [record] = fold(twoStepTurn())
     if (record === undefined) throw new Error('no record')
