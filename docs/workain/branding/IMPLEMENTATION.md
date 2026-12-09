@@ -146,7 +146,7 @@ and check.mjs denies "DeepSeek Harness" in any language.
   entry for another file red; the name inside a doc comment green; index.html without the Workain title red.
   Three mutants of check.mjs (string regex broken, hash match disabled, title check disabled) each make
   the self-test fail.
-- **Unit tests** `node --test workain/branding/tests/`: 4/4 pass (phrase exclusions, key rewrite per
+- **Unit tests** `node --test workain/branding/tests/*.test.mjs`: 4/4 pass (phrase exclusions, key rewrite per
   language block, generated outputs not stale, plugin registers 5 occupants at priority < 0 and passes
   brand.json tokens to `overrideTokens`; the notice occupant calls `complete()` and renders null).
 - **Packing**: `pack-plugins.mjs` packs the in-tree plugin; `engines.dsh` accepts `0.2.2-rc.5-workain.N`.

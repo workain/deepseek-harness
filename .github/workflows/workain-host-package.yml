@@ -168,7 +168,7 @@ jobs:
         run: |
           set -euo pipefail
           node workain/branding/generate.mjs --check
-          node --test workain/branding/tests/
+          node --test workain/branding/tests/*.test.mjs
           node workain/branding/check.mjs --self-test
           node workain/branding/apply.mjs --report "$RUNNER_TEMP/brand-apply.json"
           git add -A
