@@ -28,6 +28,9 @@ export const MAX_NAME_LENGTH = 200
 
 const TURN_ID = /^[A-Za-z0-9._:@/-]{1,128}$/
 
+/** Prefixes hc reserves for its own importers (`reserved_turn_id`). */
+const RESERVED_TURN_ID = /^(?:cc|hermes):/
+
 /** Token accounting; `null` means the provider did not report it (not zero). */
 export interface UsageTokens {
   readonly input: number | null
@@ -97,14 +100,15 @@ interface OpenTurn {
 
 /**
  * The stable idempotency key of one turn. A dsh turn number is monotonic per session, so the pair is
- * stable across resends. A session id outside the contract's charset is hashed instead.
+ * stable across resends. A session id outside the contract's charset, or one that would start with a
+ * prefix hc reserves for its importers, is hashed instead.
  * @param sessionId - the dsh session id.
  * @param turn - the turn number.
  * @returns a `turn_id` the contract accepts.
  */
 export function turnIdOf(sessionId: string, turn: number): string {
   const plain = `${sessionId}:${turn}`
-  if (TURN_ID.test(plain)) return plain
+  if (TURN_ID.test(plain) && !RESERVED_TURN_ID.test(plain)) return plain
   return `h:${createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 40)}:${turn}`
 }
 

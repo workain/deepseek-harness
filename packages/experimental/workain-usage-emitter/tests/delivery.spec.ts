@@ -47,6 +47,11 @@ describe('signUsageRequest', () => {
       .toBe('v1.7.3.1765274400.joNqNNbbxs9O-ENKDe6-vsBbRiYsUi0LJrBzUz9Ig8s')
   })
 
+  it('writes the organization as a canonical integer even when the key file pads it', () => {
+    const padded = parseHostKey(KEY_FILE.replace('"ws":3', '"ws":"003"'))
+    expect(signUsageRequest(padded, '{}', 1)).toBe(signUsageRequest(KEY, '{}', 1))
+  })
+
   it('changes with any byte of the body', () => {
     expect(signUsageRequest(KEY, '{"a":1}', 1)).not.toBe(signUsageRequest(KEY, '{"a":2}', 1))
   })

@@ -32,8 +32,10 @@ export const SIGNING_DOMAIN = 'workain-usage-ingest/v1'
  */
 export function signUsageRequest(hostKey: HostKey, body: Uint8Array | string, nowSeconds: number): string {
   const ts = Math.floor(nowSeconds)
+  // hc requires canonical decimal integers; the key file may spell the organization as a string.
+  const ws = BigInt(hostKey.organizationId).toString()
   const bodyHash = createHash('sha256').update(body).digest('hex')
-  const message = `${SIGNING_DOMAIN}\n${hostKey.organizationId}\n${hostKey.generation}\n${ts}\n${bodyHash}`
+  const message = `${SIGNING_DOMAIN}\n${ws}\n${hostKey.generation}\n${ts}\n${bodyHash}`
   const mac = createHmac('sha256', hostKey.key).update(message, 'ascii').digest('base64url')
-  return `v1.${hostKey.organizationId}.${hostKey.generation}.${ts}.${mac}`
+  return `v1.${ws}.${hostKey.generation}.${ts}.${mac}`
 }

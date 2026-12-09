@@ -202,5 +202,8 @@ describe('turnIdOf', () => {
     const hashed = turnIdOf('has space', 1)
     expect(hashed).toMatch(/^h:[0-9a-f]{40}:1$/)
     expect(turnIdOf('x'.repeat(200), 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
+    expect(turnIdOf('cc', 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
+    expect(turnIdOf('hermes:x', 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
+    expect(turnIdOf('ccx', 1)).toBe('ccx:1')
   })
 })
