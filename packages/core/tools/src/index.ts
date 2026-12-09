@@ -63,6 +63,8 @@ interface ToolView {
 class ToolLayer implements ScopeLayer {
   readonly tools: NamedEntries<ToolRegistration>
   readonly restrictions = new AnonymousEntries<CompiledToolRestriction>()
+  /** Isolation marks; while any is present, this scope and its descendants inherit no tool from farther layers. */
+  readonly isolations = new AnonymousEntries<true>()
 
   constructor(scope: ScopeKey | undefined) {
     this.tools = new NamedEntries(name => new Error(scope === undefined
@@ -72,7 +74,12 @@ class ToolLayer implements ScopeLayer {
 
   /** Whether every contribution table in this aggregate layer is empty. */
   isEmpty(): boolean {
-    return this.tools.isEmpty() && this.restrictions.isEmpty()
+    return this.tools.isEmpty() && this.restrictions.isEmpty() && this.isolations.isEmpty()
+  }
+
+  /** Whether this layer cuts inheritance from the global layer and farther ancestors. */
+  isolates(): boolean {
+    return !this.isolations.isEmpty()
   }
 
   /** Whether every compiled restriction in this layer admits a global tool name. */
@@ -189,6 +196,27 @@ export class ToolsService extends Service {
   }
 
   /**
+   * Isolate the calling scope from every tool registered outside it. While the
+   * returned disposer is live, the calling scope and its descendant scopes see
+   * no global tool (registered on an unscoped context, e.g. by a Host plugin or
+   * the MCP server fleet) and no tool of a farther ancestor scope, including
+   * ones registered after this call. Registrations in the calling scope and in
+   * nearer scopes stay visible. This is the switch an agent preset uses to
+   * compose a session from its own rows only.
+   * @returns the exact disposer that lifts this isolation.
+   */
+  isolate(): () => void {
+    if (scopeOf(this.ctx) === undefined) {
+      throw new Error('tools.isolate() requires a scoped context: isolating the global view would hide every tool from every agent')
+    }
+    return this.layers.effect(
+      this.ctx,
+      layer => layer.isolations.append(true),
+      { label: 'tools.isolate()' },
+    )
+  }
+
+  /**
    * Resolve visible tools and pre-restriction names. Restrictions across the
    * scope chain intersect over inherited global and ancestor tools; the viewing
    * scope's own registrations remain exempt. Nearer registrations shadow
@@ -197,9 +225,14 @@ export class ToolsService extends Service {
    * @returns the complete derived view for that scope.
    */
   private view(scope?: ScopeKey): ToolView {
-    const layers = this.layers.chainLayers(scope)
+    const chain = this.layers.chainLayers(scope)
     const own = this.layers.peek(scope)
-    const inherited = new Map(this.layers.global.tools.entries())
+    // The nearest isolating layer cuts the chain: it and nearer layers remain, the
+    // global layer and farther ancestors contribute nothing (not even restrictions).
+    let cut = -1
+    for (const [index, layer] of chain.entries()) if (layer.isolates()) cut = index
+    const layers = cut === -1 ? chain : chain.slice(cut)
+    const inherited = new Map(cut === -1 ? this.layers.global.tools.entries() : [])
     for (const layer of layers) {
       if (layer === own) continue
       for (const [name, registration] of layer.tools.entries()) inherited.set(name, registration)

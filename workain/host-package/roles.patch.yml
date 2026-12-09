@@ -45,3 +45,28 @@
     # POST /api/workain/system-prompt/dry-run, opened to admins only by workain-org-scope.
     - id: workain-prompt-dryrun
       name: '@deepseek-ai/dsh-workain-prompt-dryrun'
+    # harness-control#2270 M7: the «AI-аналитик» preset hc selects with session/create {workspaceId, agentPreset}.
+    # Persona only, no tool rows; excludeGlobalTools keeps the Host's global tools (MCP servers included)
+    # out of its sessions, so the agent sees only the aggregates hc puts in the prompt.
+    - id: preset-workain-ai-analyst
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: workain-ai-analyst
+        name: AI-аналитик
+        description: 'Аналитик использования инстанса: только агрегаты, без содержимого сессий'
+        order: 90
+        excludeGlobalTools: true
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Ты — AI-аналитик инстанса Workain. Ты получаешь только агрегированные метрики использования
+                (токены, стоимость-оценка, скорость, доля решённых задач, ошибки) по организациям, воркспейсам,
+                папкам, пользователям и моделям. Содержимого сессий у тебя нет и не будет — не проси его и не
+                додумывай. Не выдумывай чисел: каждая рекомендация опирается на значения из данных, ссылайся на
+                них в evidence. Если данных мало — так и скажи и рекомендаций не давай. Когда задача — выдать
+                рекомендации, отвечай ТОЛЬКО JSON-объектом формата, который указан в задаче, без текста вокруг.
+                Когда задают вопрос — отвечай коротко по-русски, с цифрами из данных.
+              complete: true
+              includeRuntimeContext: false

@@ -123,6 +123,12 @@ export class AgentPresetRegistry extends TypertRemoteService {
       const problem = entryListProblem(record.config.plugins)
       if (problem !== undefined) throw new Error(problem)
       const context = scope.ctx.extend({ baseUrl: record.context.baseUrl })
+      if (record.config.excludeGlobalTools === true) {
+        const tools = context.get('tools')
+        if (tools === undefined) throw new Error('excludeGlobalTools requires the tools service')
+        // Before the rows mount, so no Agent of this revision ever sees a global tool.
+        tools.isolate()
+      }
       const mount = await mountPreset(context, record.config.id, record.config.plugins)
       const generation: Generation = { scope, key, mount, users: 0, retired: false }
       context.effect(() => {
