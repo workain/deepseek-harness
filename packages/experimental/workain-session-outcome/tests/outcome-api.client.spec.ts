@@ -45,6 +45,10 @@ describe('outcome API client', () => {
       expect(init.credentials).toBe('same-origin')
       expect((init.headers as Record<string, string>)[EXPECTED_ORGANIZATION_HEADER]).toBe('3')
     }
+    // Every write, the bodiless DELETE included, is JSON-typed: the door refuses others with 415.
+    expect(calls.map(c => (c.init.headers as Record<string, string>)['content-type'])).toEqual([
+      undefined, 'application/json', 'application/json', 'application/json',
+    ])
   })
 
   it('encodes the session id as one path segment', async () => {

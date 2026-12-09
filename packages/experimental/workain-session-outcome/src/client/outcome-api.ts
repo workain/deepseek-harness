@@ -108,10 +108,9 @@ export function createOutcomeApi(
     if (expected === undefined) throw new OutcomeApiError(0, 'no_door', 'this page was not served through harness-control')
     const headers: Record<string, string> = { accept: 'application/json', [EXPECTED_ORGANIZATION_HEADER]: expected }
     const init: RequestInit = { method, credentials: 'same-origin', headers }
-    if (body !== undefined) {
-      headers['content-type'] = 'application/json'
-      init.body = JSON.stringify(body)
-    }
+    // The door's relay answers 415 to any non-GET without a JSON content type, a bodiless DELETE included.
+    if (method !== 'GET') headers['content-type'] = 'application/json'
+    if (body !== undefined) init.body = JSON.stringify(body)
     let response: Response
     try {
       response = await fetchImpl(`${base}/api/org/usage/sessions/${encodeURIComponent(sessionId)}/outcome`, init)
