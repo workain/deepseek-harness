@@ -6,10 +6,10 @@
       "source": {
         "kind": "vendored",
         "repo": "workain/forge",
-        "commit": "8c1e6e3007a44a92261f4884dcfbe90221fe17b2"
+        "commit": "47d86eb4fe6a3e5e3ff5efc2be28cc83e52fcdef"
       },
       "tarball": "vendor/workain-dsh-forge-0.1.14.tgz",
-      "sha256": "22332619a25b81801b71e1b00beaee4e564b0991f1fda1e6478f80a76af6f448",
+      "sha256": "0491f910e71228b5cbc09baf3e2789f412763155e2044c3faee9955c800a40e7",
       "build": [],
       "why": "moved out of plugins/forge to workain/forge with its history (hc#2272). Source is private, so the tarball packed by that repository's `npm run pack:host` is vendored and pinned by sha256 and source commit; pack-plugins.mjs checks both and copies it unchanged"
     },
@@ -27,7 +27,7 @@
       "source": {
         "kind": "git",
         "repo": "workain/dsh-telegram-bot",
-        "sha": "eb4329059df1f31d67ae6e1f11df3477556f5041"
+        "sha": "a775e42279f49a50a01821d533dd829dfdd9999d"
       },
       "build": []
     },
