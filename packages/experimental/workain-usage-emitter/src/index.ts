@@ -75,7 +75,8 @@ export function apply(ctx: Context, config: Config): void {
     const parsed = new URL(baseUrl)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error(`unsupported protocol ${parsed.protocol}`)
     // The ingest path is appended to the base, so a query, fragment or credentials would misroute every request.
-    if (parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== '') {
+    // A bare trailing `?` or `#` parses to an empty search/hash, so the raw text is checked too.
+    if (/[?#]/u.test(baseUrl) || parsed.username !== '' || parsed.password !== '') {
       throw new Error('it carries a query, fragment or credentials')
     }
   } catch (error) {

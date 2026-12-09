@@ -203,7 +203,9 @@ function clampedCount(value: number): number {
  * @param record - a folded record.
  * @returns the record, valid by construction.
  */
-export function conform(record: UsageTurnRecord): UsageTurnRecord {
+export function conform(input: UsageTurnRecord): UsageTurnRecord {
+  // Every string first: hc's store cannot encode a lone surrogate, and one in any field fails the whole batch.
+  const record = wellFormed(input)
   const { user, tokens, routes } = record
   const workspace = record.workspace_id
   const dshUser = user.dsh_user_id
@@ -240,6 +242,19 @@ export function conform(record: UsageTurnRecord): UsageTurnRecord {
       ? null
       : cut(String(record.error_code), MAX_FIELD_LENGTH),
   }
+}
+
+/**
+ * Replace every lone surrogate, anywhere in the record (keys included), with U+FFFD. Names come from
+ * providers, tools and error payloads, so one can already hold a lone surrogate before any cutting.
+ */
+function wellFormed<T>(value: T): T {
+  if (typeof value === 'string') return value.toWellFormed() as T
+  if (Array.isArray(value)) return value.map(wellFormed) as T
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key.toWellFormed(), wellFormed(item)])) as T
+  }
+  return value
 }
 
 function iso(ms: number): string {
