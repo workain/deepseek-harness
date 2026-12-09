@@ -261,6 +261,11 @@ describe('conform: every record within hc\'s per-field bounds', () => {
     expect(record.ttft_ms).toBeNull()
   })
 
+  it('caps routes at the contract maximum', () => {
+    const routes = Array.from({ length: 60 }, (_, i) => ({ provider: 'p', model: `m${i}` }))
+    expect(conform({ ...base(), routes }).routes).toHaveLength(50)
+  })
+
   it('sends an empty or over-long workspace id as no workspace', () => {
     expect(conform({ ...base(), workspace_id: '' }).workspace_id).toBeNull()
     expect(conform({ ...base(), workspace_id: 'w'.repeat(201) }).workspace_id).toBeNull()

@@ -29,6 +29,9 @@ export const MAX_NAME_LENGTH = 200
 /** Longest string field the contract accepts (session id, provider, model, error code, user id). */
 export const MAX_FIELD_LENGTH = 200
 
+/** Most `routes` entries the contract accepts. */
+export const MAX_ROUTES = 50
+
 /** Largest integer the contract accepts; hc rejects the whole record above it. */
 export const MAX_COUNT = 10 ** 12
 
@@ -207,7 +210,7 @@ export function conform(record: UsageTurnRecord): UsageTurnRecord {
     model: boundedName(record.model),
     ...(routes === undefined
       ? {}
-      : { routes: routes.map(route => ({ provider: boundedName(route.provider), model: boundedName(route.model) })) }),
+      : { routes: routes.slice(0, MAX_ROUTES).map(route => ({ provider: boundedName(route.provider), model: boundedName(route.model) })) }),
     tokens: tokens === null
       ? null
       : {
