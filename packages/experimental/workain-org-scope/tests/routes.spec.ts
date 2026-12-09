@@ -33,6 +33,9 @@ describe('createFetchAdmission', () => {
   it('admits only admins to admin routes', () => {
     expect(admit(request(MEMBER, '/api/better-workspace/presets/set', 'POST'))).toBe(false)
     expect(admit(request(ADMIN, '/api/better-workspace/presets/set', 'POST'))).toBe(true)
+    expect(admit(request(MEMBER, '/api/workain/system-prompt/dry-run', 'POST'))).toBe(false)
+    expect(admit(request(ADMIN, '/api/workain/system-prompt/dry-run', 'POST'))).toBe(true)
+    expect(admit(request(ADMIN, '/api/workain/system-prompt/dry-run', 'GET'))).toBe(false)
   })
 
   it('refuses unlisted paths, unlisted methods, other roles, other organizations and the owner kind', () => {

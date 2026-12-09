@@ -54,6 +54,8 @@ export const FETCH_ROUTE_GRANTS: Readonly<Record<string, FetchRouteGrant>> = {
   '/api/better-workspace/presets/list': { methods: ['POST'], audience: 'member', owner: '@workain/dsh-better-workspace' },
   // Sets a workspace's default agent preset for everyone working in it: admin.
   '/api/better-workspace/presets/set': { methods: ['POST'], audience: 'admin', owner: '@workain/dsh-better-workspace' },
+  // The admin console's system-prompt view (harness-control#2270 M4): the whole assembled prompt, admin only.
+  '/api/workain/system-prompt/dry-run': { methods: ['POST'], audience: 'admin', owner: '@deepseek-ai/dsh-workain-prompt-dryrun' },
 }
 
 /**
