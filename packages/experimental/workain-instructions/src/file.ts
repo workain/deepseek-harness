@@ -19,8 +19,12 @@ import { readFileSync, statSync } from 'node:fs'
 /** The only file format version this reader accepts. */
 export const INSTRUCTIONS_FILE_VERSION = 1
 
-/** Upper bound on the file size; a larger file is refused rather than put into every prompt. */
-export const MAX_FILE_BYTES = 1024 * 1024
+/**
+ * Upper bound on the file size: 256 KiB, about 64k tokens at dsh's chars/4 estimate. Every layer is
+ * sent with every request, so a file near this size already crowds most model windows; a larger
+ * one is refused (no layers) rather than making every request on the Host overflow.
+ */
+export const MAX_FILE_BYTES = 256 * 1024
 
 /** The three layers, as harness-control wrote them. */
 export interface InstructionLayers {

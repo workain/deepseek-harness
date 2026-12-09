@@ -191,6 +191,7 @@ describe('live session', () => {
     writeAtomically(layers, { version: 1, workspaces: { w1: 'Project rules.' } })
     const result = await dryRun(host, parseRequest({ sessionId: 's-live' }), signal)
     expect(result.source).toBe('live')
+    expect(result.request.resolvedWorkspaceId).toBe('w1')
     expect(result.model).toEqual({ id: 'deepseek/deepseek-chat', window: 131_072 })
     expect(toolSets.resolved).toHaveLength(1)
     expect(toolSets.resolved[0]).toMatchObject({ agent, modelSelection: { provider: 'deepseek', model: 'deepseek-chat' } })
@@ -202,6 +203,15 @@ describe('live session', () => {
     // The folder chain comes from the session's current directory (working-directory service).
     expect(result.request.resolvedCwd).toBe(join(project, 'sub'))
     expect(result.sections.map(entry => entry.kind)).toEqual([...result.sections.map(entry => entry.kind)].sort((a, b) => ['section', 'context', 'tools'].indexOf(a) - ['section', 'context', 'tools'].indexOf(b)))
+  })
+
+  it("resolves the session's workspace, so an unset workspace layer reads 'not set'", async () => {
+    const { host, layers } = await rig()
+    writeAtomically(layers, { version: 1, instance: 'Host rules.', workspaces: { other: 'Elsewhere.' } })
+    const result = await dryRun(host, parseRequest({ sessionId: 's-live' }), signal)
+    expect(result.request.resolvedWorkspaceId).toBe('w1')
+    expect(byName(result)['workain:workspace']).toMatchObject({ text: '', excluded: 'not set' })
+    expect(byName(result)['workain:instance']).toMatchObject({ text: 'Host rules.', excluded: null })
   })
 
   it('disposes the step tool set when assembly fails', async () => {
