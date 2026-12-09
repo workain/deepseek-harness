@@ -242,6 +242,47 @@ describe('conform: every record within hc\'s per-field bounds', () => {
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u.test(cutModel)).toBe(false)
   })
 
+  // Every string field hc stores, so a split pair or a lone surrogate can never fail a whole batch (#31 R1 K3-K5).
+  const lone = (record: UsageTurnRecord): boolean => /[\uD800-\uDFFF]/u.test(JSON.stringify(record))
+  const roundTrips = (record: UsageTurnRecord): boolean => {
+    const json = JSON.stringify(record)
+    return new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(json)) === json
+  }
+  const withEveryString = (text: string): UsageTurnRecord => ({
+    ...base(),
+    session_id: `s${text}`,
+    workspace_id: `w${text}`,
+    user: { hc_user_id: 7, dsh_user_id: `u${text}` },
+    provider: text,
+    model: text,
+    routes: [{ provider: text, model: text }, { provider: 'p', model: 'm' }],
+    tool_calls: { [text]: 2, read: 1 },
+    error_code: text,
+  })
+
+  it.each([
+    ['a pair split by the cut', `${'x'.repeat(199)}😀`],
+    ['a lone high surrogate in the input', 'bad\uD83D name'],
+    ['a lone low surrogate in the input', 'bad\uDE00 name'],
+    ['a lone surrogate at the cut', `${'x'.repeat(199)}\uD83D`],
+  ])('leaves no lone surrogate in any string field: %s', (_, text) => {
+    const record = conform(withEveryString(text))
+    expect(lone(record)).toBe(false)
+    expect(roundTrips(record)).toBe(true)
+    expect(Object.keys(record.tool_calls).every(key => key.isWellFormed())).toBe(true)
+    const strings = [record.session_id, record.workspace_id, record.user.dsh_user_id, record.provider, record.model, record.error_code]
+    for (const value of strings) {
+      expect(value === null || value.isWellFormed()).toBe(true)
+    }
+  })
+
+  it('keeps well-formed astral characters intact', () => {
+    const record = conform(withEveryString('model 😀'))
+    expect(record.model).toBe('model 😀')
+    expect(record.tool_calls['model 😀']).toBe(2)
+    expect(record.routes?.[0]).toEqual({ provider: 'model 😀', model: 'model 😀' })
+  })
+
   it('never sends ended_at before started_at when the clock steps back', () => {
     const events = twoStepTurn()
     events[10] = event(-5000, 'turn/end', { turn: 1, reason: { kind: 'completed' } })

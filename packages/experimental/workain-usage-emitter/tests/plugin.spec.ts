@@ -141,7 +141,7 @@ describe('workain-usage-emitter plugin', () => {
     expect(lookups).toBe(1)
   })
 
-  it.each(['http://127.0.0.1:8500/?x=1', 'http://127.0.0.1:8500/#f', 'http://u:p@127.0.0.1:8500', 'file:///tmp'])(
+  it.each(['http://127.0.0.1:8500/?x=1', 'http://127.0.0.1:8500/#f', 'http://127.0.0.1:8500/?', 'http://127.0.0.1:8500/#', 'http://u:p@127.0.0.1:8500', 'file:///tmp'])(
     'collects nothing with an unusable hc URL (%s)', async (hcUrl) => {
       const paths = home()
       const ctx = await mount({ ...paths, hcUrl })
