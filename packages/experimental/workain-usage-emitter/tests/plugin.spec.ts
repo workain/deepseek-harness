@@ -141,6 +141,15 @@ describe('workain-usage-emitter plugin', () => {
     expect(lookups).toBe(1)
   })
 
+  it.each(['http://127.0.0.1:8500/?x=1', 'http://127.0.0.1:8500/#f', 'http://u:p@127.0.0.1:8500', 'file:///tmp'])(
+    'collects nothing with an unusable hc URL (%s)', async (hcUrl) => {
+      const paths = home()
+      const ctx = await mount({ ...paths, hcUrl })
+      runTurn(ctx, 'w5', 1)
+      await new Promise(resolve => setTimeout(resolve, 150))
+      expect(existsSync(paths.spoolDir)).toBe(false)
+    })
+
   it('collects nothing and writes nothing without an hc URL', async () => {
     const paths = home()
     const ctx = await mount({ ...paths, hcUrl: '' })

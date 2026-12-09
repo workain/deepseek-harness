@@ -74,6 +74,10 @@ export function apply(ctx: Context, config: Config): void {
   try {
     const parsed = new URL(baseUrl)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error(`unsupported protocol ${parsed.protocol}`)
+    // The ingest path is appended to the base, so a query, fragment or credentials would misroute every request.
+    if (parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== '') {
+      throw new Error('it carries a query, fragment or credentials')
+    }
   } catch (error) {
     ctx.logger.warn(`workain-usage-emitter: the hc URL is not usable (${error instanceof Error ? error.message : String(error)}); usage is not collected`)
     return

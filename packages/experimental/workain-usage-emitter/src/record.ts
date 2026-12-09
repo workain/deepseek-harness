@@ -158,10 +158,19 @@ function statusOf(reason: SessionEvent<'turn/end'>['data']['reason']): Pick<Usag
 function count(map: Map<string, number>, name: string): void {
   // hc rejects an empty key, and with it the whole record.
   if (name.trim().length === 0) return
-  const key = name.slice(0, MAX_NAME_LENGTH)
+  const key = cut(name, MAX_NAME_LENGTH)
   const current = map.get(key)
   if (current !== undefined) map.set(key, current + 1)
   else if (map.size < MAX_COUNTED_NAMES) map.set(key, 1)
+}
+
+/**
+ * Cut to at most `max` code points: slicing UTF-16 units could split a surrogate pair, which hc's store cannot
+ * encode (a failed batch, not a rejected record).
+ */
+function cut(value: string, max: number): string {
+  if (value.length <= max) return value
+  return Array.from(value).slice(0, max).join('')
 }
 
 function hashed(value: string): string {
@@ -175,7 +184,7 @@ function boundedId(value: string): string {
 
 /** A required name: `unknown` when blank, cut to the bound. */
 function boundedName(value: string): string {
-  return value.trim().length === 0 ? 'unknown' : value.slice(0, MAX_FIELD_LENGTH)
+  return value.trim().length === 0 ? 'unknown' : cut(value, MAX_FIELD_LENGTH)
 }
 
 /** An optional count: `null` ("not measured") rather than a value hc would reject. */
@@ -226,10 +235,10 @@ export function conform(record: UsageTurnRecord): UsageTurnRecord {
     tool_ms: boundedCount(record.tool_ms),
     tool_calls: Object.fromEntries(Object.entries(record.tool_calls)
       .filter(([name]) => name.trim().length > 0)
-      .map(([name, calls]) => [name.slice(0, MAX_NAME_LENGTH), clampedCount(calls)])),
+      .map(([name, calls]) => [cut(name, MAX_NAME_LENGTH), clampedCount(calls)])),
     error_code: record.error_code === null || String(record.error_code).trim().length === 0
       ? null
-      : String(record.error_code).slice(0, MAX_FIELD_LENGTH),
+      : cut(String(record.error_code), MAX_FIELD_LENGTH),
   }
 }
 
@@ -375,7 +384,8 @@ export class TurnFolder {
       ttft_ms: ttft,
       duration_ms: Math.max(0, Math.round(end.time - turn.startTime)),
       started_at: iso(turn.startTime),
-      ended_at: iso(end.time),
+      // Event times are wall-clock; a clock stepped back mid-turn must not produce ended_at < started_at (rejected).
+      ended_at: iso(Math.max(end.time, turn.startTime)),
       steps: turn.steps,
       llm_ms: Math.round(turn.llmMs),
       tool_ms: Math.round(turn.toolMs),
