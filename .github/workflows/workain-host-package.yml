@@ -170,6 +170,8 @@ jobs:
           node workain/branding/generate.mjs --check
           node --test workain/branding/tests/*.test.mjs
           node workain/branding/check.mjs --self-test
+          # check.mjs denies the upstream assets of THIS commit, before the runner-local brand commit below.
+          echo "WORKAIN_BRAND_UPSTREAM_REF=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           node workain/branding/apply.mjs --report "$RUNNER_TEMP/brand-apply.json"
           git add -A
           LEFTHOOK=0 git commit -q --no-verify -m "workain brand applied (runner-local, not pushed)"

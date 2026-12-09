@@ -89,13 +89,31 @@ export function scope(root) {
   return files.map(file => relative(root, file)).filter(file => !file.endsWith('.map')).sort()
 }
 
+/**
+ * The revision whose upstream assets are denied. In CI, apply.mjs's result is committed on the runner
+ * before the build (the official profile wants a clean tree), so HEAD there already holds OUR icons;
+ * the workflow therefore passes the pre-apply commit as WORKAIN_BRAND_UPSTREAM_REF (host build 12
+ * denied our own six icons because this was hardcoded to HEAD).
+ */
+const UPSTREAM_REF = process.env.WORKAIN_BRAND_UPSTREAM_REF || 'HEAD'
+
 function upstreamHashes(root) {
   const hashes = { ...DENY_ASSETS }
   for (const path of UPSTREAM_ASSET_PATHS) {
     try {
-      const bytes = execFileSync('git', ['-C', root, 'show', `HEAD:${path}`], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 })
-      hashes[sha256(bytes)] ??= `${path} at git HEAD`
+      const bytes = execFileSync('git', ['-C', root, 'show', `${UPSTREAM_REF}:${path}`], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20 })
+      hashes[sha256(bytes)] ??= `${path} at ${UPSTREAM_REF}`
     } catch {}
+  }
+  // Misconfiguration guard: if a "denied upstream" asset is byte-identical to one of OUR assets,
+  // the reference revision is already branded and every icon would be denied as a false positive.
+  const assetsDir = join(here, 'assets')
+  for (const name of existsSync(assetsDir) ? readdirSync(assetsDir) : []) {
+    const ours = sha256(readFileSync(join(assetsDir, name)))
+    if (hashes[ours] !== undefined) {
+      throw new Error(`upstream reference ${UPSTREAM_REF} already contains workain/branding/assets/${name} `
+        + `(${hashes[ours]}); set WORKAIN_BRAND_UPSTREAM_REF to the pre-apply commit`)
+    }
   }
   return hashes
 }
@@ -198,7 +216,7 @@ function selfTest() {
     // One planted upstream asset: the whale favicon, byte for byte, under a new name.
     const whale = Object.keys(DENY_ASSETS)[0]
     let upstream
-    try { upstream = execFileSync('git', ['-C', join(here, '../..'), 'show', 'HEAD:apps/web/public/favicon.svg'], { stdio: ['ignore', 'pipe', 'ignore'] }) } catch {}
+    try { upstream = execFileSync('git', ['-C', join(here, '../..'), 'show', `${UPSTREAM_REF}:apps/web/public/favicon.svg`], { stdio: ['ignore', 'pipe', 'ignore'] }) } catch {}
     if (upstream === undefined || sha256(upstream) !== whale) {
       console.log('  FAIL: cannot read the upstream whale favicon from git HEAD to plant it'); failures += 1
     } else {
