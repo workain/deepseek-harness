@@ -22,3 +22,11 @@
         refreshMs: 10000
     - id: workain-org-admin
       name: '@deepseek-ai/dsh-workain-org-admin'
+    # harness-control#2270 M5: one usage record per turn, posted to hc and signed with the same launch
+    # key. Inert when the gateway did not set WORKAIN_HC_URL. The spool stays under DSH_HOME.
+    - id: workain-usage-emitter
+      name: '@deepseek-ai/dsh-workain-usage-emitter'
+      config:
+        hcUrl: !!js process.env.WORKAIN_HC_URL
+        keyFile: !!js dshHomePath('.workain', 'identity.key')
+        spoolDir: !!js dshHomePath('.workain', 'usage-spool')

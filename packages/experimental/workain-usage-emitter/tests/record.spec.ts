@@ -1,0 +1,273 @@
+import { describe, expect, it } from 'vitest'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { conform, MAX_COUNT, TurnFolder, turnIdOf, userOfSource, type TurnContext, type UsageTurnRecord } from '../src/record.ts'
+
+const T0 = Date.UTC(2026, 11, 9, 10, 0, 0)
+
+function event(time: number, type: string, data: unknown): SessionEvent {
+  return { seq: time, time: T0 + time, type, data } as unknown as SessionEvent
+}
+
+const USAGE = { inputTokens: 100, outputTokens: 20, totalTokens: 170, cacheReadTokens: 50 }
+
+interface MessageOptions { step?: number; usage?: object; provider?: string; model?: string; firstToken?: number }
+
+function message(time: number, opts: MessageOptions = {}): SessionEvent {
+  const { step = 1, usage = USAGE, provider = 'anthropic', model = 'claude-opus-5-5', firstToken } = opts
+  return event(time, 'assistant/message', {
+    turn: 1,
+    step,
+    stream: [
+      ...(firstToken === undefined ? [] : [{ type: 'chunk', time: T0 + firstToken, chunk: { type: 'text-delta', index: 0, text: 'Hi' } }]),
+      { type: 'chunk', time: T0 + time, chunk: { type: 'usage', usage } },
+    ],
+    message: { id: `m-${time}`, role: 'assistant', content: [{ type: 'text', text: 'Hi' }], source: { kind: 'model', provider, model } },
+    usage,
+  })
+}
+
+function userMessage(time: number, source: object): SessionEvent {
+  return event(time, 'user/message', { id: `u-${time}`, role: 'user', content: [{ type: 'text', text: 'do it' }], source })
+}
+
+const TENANT_ANNA = { kind: 'user', rpcId: 'r1', principal: { kind: 'tenant', tenantId: '3', subjectId: '7', roles: ['tenant-member'], displayName: 'anna' } }
+
+function context(overrides: Partial<TurnContext> = {}): TurnContext {
+  return {
+    workspaceOf: () => 'ws-1',
+    currentRoute: () => undefined,
+    ...overrides,
+  }
+}
+
+function fold(events: readonly SessionEvent[], ctx: TurnContext = context(), sessionId = 'session-abc'): UsageTurnRecord[] {
+  const folder = new TurnFolder(ctx)
+  const out: UsageTurnRecord[] = []
+  for (const e of events) {
+    const record = folder.observe(sessionId, e)
+    if (record !== undefined) out.push(record)
+  }
+  return out
+}
+
+/** One turn: user prompt, a tool-calling step, a final step. */
+function twoStepTurn(user: object = TENANT_ANNA, end: object = { kind: 'completed' }): SessionEvent[] {
+  return [
+    event(0, 'turn/start', { turn: 1 }),
+    event(10, 'step/start', { turn: 1, step: 1 }),
+    userMessage(11, user),
+    message(900, { step: 1, firstToken: 830 }),
+    event(901, 'tool/call', { turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{}' }),
+    event(1401, 'tool/result', { turn: 1, step: 1, message: { source: { kind: 'tool', callId: 'c1' } } }),
+    event(1402, 'step/end', { turn: 1, step: 1 }),
+    event(1500, 'step/start', { turn: 1, step: 2 }),
+    message(2500, { step: 2, firstToken: 1700, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 25, cacheReadTokens: 10 } }),
+    event(2501, 'step/end', { turn: 1, step: 2 }),
+    event(2600, 'turn/end', { turn: 1, reason: end }),
+  ]
+}
+
+describe('TurnFolder', () => {
+  it('sums a whole dsh turn into one record', () => {
+    const [record, ...rest] = fold(twoStepTurn())
+    expect(rest).toEqual([])
+    expect(record).toEqual({
+      turn_id: 'session-abc:1',
+      session_id: 'session-abc',
+      workspace_id: 'ws-1',
+      user: { hc_user_id: 7, dsh_user_id: '7' },
+      provider: 'anthropic',
+      model: 'claude-opus-5-5',
+      tokens: { input: 110, output: 25, cache_read: 60, cache_write: null },
+      ttft_ms: 820,
+      duration_ms: 2600,
+      started_at: '2026-12-09T10:00:00.000Z',
+      ended_at: '2026-12-09T10:00:02.600Z',
+      steps: 2,
+      llm_ms: 890 + 1000,
+      tool_ms: 500,
+      tool_calls: { bash: 1 },
+      status: 'ok',
+      error_code: null,
+    })
+  })
+
+  it('sends user null for a turn no person prompted, never another user', () => {
+    // First a person's turn, then a scheduled turn in the same session: the second must not inherit anna.
+    const folder = new TurnFolder(context())
+    const first = twoStepTurn().map(e => folder.observe('s', e)).find(r => r !== undefined)
+    expect(first?.user).toEqual({ hc_user_id: 7, dsh_user_id: '7' })
+    const second = twoStepTurn({ kind: 'schedule', taskId: 't1' })
+      .map(e => ({ ...e, data: { ...(e.data as object), turn: 2 } }) as SessionEvent)
+      .map(e => folder.observe('s', e))
+      .find(r => r !== undefined)
+    expect(second?.user).toEqual({ hc_user_id: null, dsh_user_id: null })
+  })
+
+  it('reads the owner (no principal recorded) as no user', () => {
+    const [record] = fold(twoStepTurn({ kind: 'user', rpcId: 'r1' }))
+    expect(record?.user).toEqual({ hc_user_id: null, dsh_user_id: null })
+  })
+
+  it('keeps the first person when two people queue into one turn', () => {
+    const events = twoStepTurn()
+    events.splice(9, 0, userMessage(1600, { ...TENANT_ANNA, principal: { ...TENANT_ANNA.principal, subjectId: '9' } }))
+    expect(fold(events)[0]?.user.hc_user_id).toBe(7)
+  })
+
+  it('keeps a non-numeric subject as dsh_user_id only', () => {
+    expect(userOfSource({ principal: { kind: 'tenant', subjectId: 'oidc|x' } })).toEqual({ hc_user_id: null, dsh_user_id: 'oidc|x' })
+    expect(userOfSource({ principal: { kind: 'owner' } })).toBeUndefined()
+    expect(userOfSource(undefined)).toBeUndefined()
+  })
+
+  it('sends null tokens, not zero, when the accounting cannot be proven', () => {
+    const events = twoStepTurn()
+    events[3] = message(900, { step: 1, firstToken: 830, usage: { outputTokens: 3 } })
+    const [record] = fold(events)
+    expect(record?.tokens).toBeNull()
+    expect(record?.steps).toBe(2)
+  })
+
+  it('sends a cache bucket an attempt did not report as null, never 0', () => {
+    const noCache = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+    const events = twoStepTurn()
+    events[3] = message(900, { step: 1, firstToken: 830, usage: noCache })
+    events[8] = message(2500, { step: 2, firstToken: 1700, usage: noCache })
+    expect(fold(events)[0]?.tokens).toEqual({ input: 200, output: 40, cache_read: null, cache_write: null })
+  })
+
+  it('sends null TTFT when the first step produced no token', () => {
+    const events = twoStepTurn()
+    events[3] = message(900, { step: 1 })
+    expect(fold(events)[0]?.ttft_ms).toBeNull()
+  })
+
+  it.each([
+    [{ kind: 'completed' }, 'ok', null],
+    [{ kind: 'max-tokens' }, 'ok', 'max-tokens'],
+    [{ kind: 'aborted', reason: { kind: 'user' } }, 'aborted', null],
+    [{ kind: 'error', error: { code: 'HTTP_429', message: 'rate limited' } }, 'error', 'HTTP_429'],
+    [{ kind: 'blocked' }, 'error', 'blocked'],
+    [{ kind: 'interrupted' }, 'error', 'interrupted'],
+  ])('maps turn end %j to %s/%s', (reason, status, code) => {
+    const [record] = fold(twoStepTurn(TENANT_ANNA, reason))
+    expect(record?.status).toBe(status)
+    expect(record?.error_code).toBe(code)
+  })
+
+  it('sends nothing for a turn with no step', () => {
+    expect(fold([
+      event(0, 'turn/start', { turn: 1 }),
+      event(5, 'turn/end', { turn: 1, reason: { kind: 'blocked' } }),
+    ])).toEqual([])
+  })
+
+  it('skips a turn whose start it never saw', () => {
+    expect(fold(twoStepTurn().slice(1))).toEqual([])
+  })
+
+  it('sends workspace null for a session in no workspace', () => {
+    expect(fold(twoStepTurn(), context({ workspaceOf: () => null }))[0]?.workspace_id).toBeNull()
+  })
+
+  it('falls back to the session route when no attempt named one', () => {
+    const events = [
+      event(0, 'turn/start', { turn: 1 }),
+      event(10, 'step/start', { turn: 1, step: 1 }),
+      event(20, 'step/end', { turn: 1, step: 1 }),
+      event(30, 'turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'NETWORK', message: 'x' } } }),
+    ]
+    const [record] = fold(events, context({ currentRoute: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }))
+    expect(record).toMatchObject({ provider: 'deepseek', model: 'deepseek-chat', tokens: null, status: 'error', error_code: 'NETWORK' })
+    expect(fold(events)[0]).toMatchObject({ provider: 'unknown', model: 'unknown' })
+  })
+
+  it('lists every route when a turn used more than one, and names the last', () => {
+    const events = twoStepTurn()
+    events[8] = message(2500, { step: 2, provider: 'deepseek', model: 'deepseek-chat' })
+    const [record] = fold(events)
+    expect(record).toMatchObject({ provider: 'deepseek', model: 'deepseek-chat' })
+    expect(record?.routes).toEqual([
+      { provider: 'anthropic', model: 'claude-opus-5-5' },
+      { provider: 'deepseek', model: 'deepseek-chat' },
+    ])
+  })
+
+  it('forgets an open turn of a disposed session', () => {
+    const folder = new TurnFolder(context())
+    folder.observe('s', event(0, 'turn/start', { turn: 1 }))
+    expect(folder.openTurns).toBe(1)
+    folder.forget('s')
+    expect(folder.openTurns).toBe(0)
+  })
+})
+
+describe('turnIdOf', () => {
+  it('keeps a contract-safe session id readable and hashes anything else', () => {
+    expect(turnIdOf('session-abc', 4)).toBe('session-abc:4')
+    expect(turnIdOf('3f2a0c1e-7d3b-4c55-9a8e-0f1b2c3d4e5f', 12)).toBe('3f2a0c1e-7d3b-4c55-9a8e-0f1b2c3d4e5f:12')
+    const hashed = turnIdOf('has space', 1)
+    expect(hashed).toMatch(/^h:[0-9a-f]{40}:1$/)
+    expect(turnIdOf('x'.repeat(200), 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
+    expect(turnIdOf('cc', 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
+    expect(turnIdOf('hermes:x', 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
+    expect(turnIdOf('ccx', 1)).toBe('ccx:1')
+  })
+})
+
+describe('conform: every record within hc\'s per-field bounds', () => {
+  const base = (): UsageTurnRecord => {
+    const [record] = fold(twoStepTurn())
+    if (record === undefined) throw new Error('no record')
+    return record
+  }
+
+  it('leaves an in-bounds record unchanged', () => {
+    expect(conform(base())).toEqual(base())
+  })
+
+  it('sends a user id above 10^12 as unknown, keeping the dsh id', () => {
+    expect(userOfSource({ principal: { kind: 'tenant', subjectId: '1234567890123' } }))
+      .toEqual({ hc_user_id: null, dsh_user_id: '1234567890123' })
+    expect(conform({ ...base(), user: { hc_user_id: MAX_COUNT + 1, dsh_user_id: 'x' } }).user.hc_user_id).toBeNull()
+  })
+
+  it('hashes a blank or over-long session id and dsh user id', () => {
+    expect(conform({ ...base(), session_id: ' ' }).session_id).toMatch(/^h:[0-9a-f]{40}$/u)
+    expect(conform({ ...base(), session_id: 's'.repeat(201) }).session_id).toMatch(/^h:[0-9a-f]{40}$/u)
+    expect(conform({ ...base(), user: { hc_user_id: null, dsh_user_id: 'u'.repeat(201) } }).user.dsh_user_id).toMatch(/^h:/u)
+  })
+
+  it('bounds the error code, provider and model', () => {
+    const record = conform({ ...base(), error_code: 'e'.repeat(300), provider: '  ', model: 'm'.repeat(300) })
+    expect(record.error_code).toHaveLength(200)
+    expect(record.provider).toBe('unknown')
+    expect(record.model).toHaveLength(200)
+    expect(conform({ ...base(), error_code: 42 as unknown as string }).error_code).toBe('42')
+  })
+
+  it('drops an empty tool name, which would reject the record', () => {
+    const events = twoStepTurn()
+    events.splice(5, 0, event(950, 'tool/call', { turn: 1, step: 1, callId: 'c2', name: '', arguments: '{}' }))
+    expect(fold(events)[0]?.tool_calls).toEqual({ bash: 1 })
+  })
+
+  it('sends an out-of-range count as not measured and clamps required ones', () => {
+    const tokens = { input: MAX_COUNT + 1, output: 1, cache_read: null, cache_write: null }
+    const record = conform({ ...base(), tokens, duration_ms: MAX_COUNT * 2, ttft_ms: -1 })
+    expect(record.tokens).toEqual({ input: null, output: 1, cache_read: null, cache_write: null })
+    expect(record.duration_ms).toBe(MAX_COUNT)
+    expect(record.ttft_ms).toBeNull()
+  })
+
+  it('caps routes at the contract maximum', () => {
+    const routes = Array.from({ length: 60 }, (_, i) => ({ provider: 'p', model: `m${i}` }))
+    expect(conform({ ...base(), routes }).routes).toHaveLength(50)
+  })
+
+  it('sends an empty or over-long workspace id as no workspace', () => {
+    expect(conform({ ...base(), workspace_id: '' }).workspace_id).toBeNull()
+    expect(conform({ ...base(), workspace_id: 'w'.repeat(201) }).workspace_id).toBeNull()
+  })
+})
