@@ -765,6 +765,39 @@ describe('isolate()', () => {
     expect(ctx.tools.schemas(agent.key).map(t => t.name).sort()).toEqual(['agent-own', 'global', 'late', 'preset-own'])
   })
 
+  it('hides tools of every farther ancestor, not only the global layer', async () => {
+    const ctx = await mount()
+    const grandparent = await mintAgentScope(ctx, 'grandparent')
+    const preset = await mintAgentScope(ctx, 'preset')
+    const agent = await mintAgentScope(ctx, 'agent')
+    bindScopeParent(preset.key, grandparent.key)
+    bindScopeParent(agent.key, preset.key)
+    grandparent.scope.ctx.tools.register(tool('ancestor'))
+    expect(ctx.tools.schemas(agent.key).map(t => t.name)).toEqual(['ancestor'])
+    preset.scope.ctx.tools.isolate()
+    expect(ctx.tools.schemas(agent.key).map(t => t.name)).toEqual([])
+    expect(ctx.tools.schemas(grandparent.key).map(t => t.name)).toEqual(['ancestor'])
+  })
+
+  it('outlives the isolated scope\'s own last tool: the layer is kept while the isolation is live', async () => {
+    const ctx = await mount()
+    const preset = await mintAgentScope(ctx, 'preset')
+    ctx.tools.register(tool('global'))
+    preset.scope.ctx.tools.isolate()
+    const unregister = preset.scope.ctx.tools.register(tool('own'))
+    expect(ctx.tools.schemas(preset.key).map(t => t.name)).toEqual(['own'])
+    unregister()
+    expect(ctx.tools.schemas(preset.key).map(t => t.name)).toEqual([])
+  })
+
+  it('leaves restrict() inside the isolated scope no global name to restrict', async () => {
+    const ctx = await mount()
+    const preset = await mintAgentScope(ctx, 'preset')
+    ctx.tools.register(tool('global'))
+    preset.scope.ctx.tools.isolate()
+    expect(() => preset.scope.ctx.tools.restrict({ deny: ['global'] })).toThrow(/unknown global tool "global"/)
+  })
+
   it('rejects an unscoped call, which would hide every tool from every agent', async () => {
     const ctx = await mount()
     expect(() => ctx.tools.isolate()).toThrow(/requires a scoped context/)

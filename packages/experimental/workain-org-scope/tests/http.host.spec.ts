@@ -46,6 +46,8 @@ import AgentPreset from '@deepseek-ai/dsh-agent-preset'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import McpServerManager from '@deepseek-ai/dsh-mcp-manager'
 import * as Persona from '@deepseek-ai/dsh-persona'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 
 const ORGANIZATION = 7
@@ -237,7 +239,11 @@ const MCP_FIXTURE_SERVER = fileURLToPath(new URL('../../../mcp/mcp-client/tests/
  */
 async function mountAnalystPreset(ctx: Context): Promise<void> {
   ctx.loader.builtins.group = Group
-  Object.assign(ctx.loader.builtins, { '@deepseek-ai/dsh-agent-preset': AgentPreset, '@deepseek-ai/dsh-persona': Persona })
+  Object.assign(ctx.loader.builtins, {
+    '@deepseek-ai/dsh-agent-preset': AgentPreset,
+    '@deepseek-ai/dsh-persona': Persona,
+    '@deepseek-ai/dsh-tool-executor-native': NativeToolExecutor,
+  })
   await ctx.plugin(AgentPresets, { default: 'standard' })
   await ctx.plugin({ inject: ['agentPresets'], async* apply(child: Context) { yield await child.agentPresets.register({ id: 'standard', plugins: [] }) } })
   ctx.tools.register({
@@ -494,6 +500,8 @@ describe('hc#2270 M7 the AI-analyst preset over HTTP', () => {
     const analyst = host.ctx.agents.get(value.sessionId)
     if (analyst === undefined) throw new Error('created session has no live agent')
     expect(host.ctx.tools.schemas(analyst).map(row => row.name)).toEqual([])
+    // What the model is offered: the executor's description in the assembled prompt.
+    expect((await host.ctx.systemPrompt.assemble(assembleContextFor(analyst))).tools).toEqual([])
 
     // Control on the same Host: the default preset does receive both kinds of global tool.
     const plain = await rpc(host, member, 'session/create', { request: { workspaceId: workspace.id } })
@@ -501,7 +509,7 @@ describe('hc#2270 M7 the AI-analyst preset over HTTP', () => {
     const plainId = (plain.body as { result: { value: { sessionId: SessionId } } }).result.value.sessionId
     const plainAgent = host.ctx.agents.get(plainId)
     if (plainAgent === undefined) throw new Error('control session has no live agent')
-    const plainTools = host.ctx.tools.schemas(plainAgent).map(row => row.name)
+    const plainTools = (await host.ctx.systemPrompt.assemble(assembleContextFor(plainAgent))).tools.map(row => row.name)
     expect(plainTools).toContain('host_global_tool')
     expect(plainTools.some(name => name.startsWith('mcp__fixture__'))).toBe(true)
 

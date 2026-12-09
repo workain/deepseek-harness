@@ -46,8 +46,9 @@
     - id: workain-prompt-dryrun
       name: '@deepseek-ai/dsh-workain-prompt-dryrun'
     # harness-control#2270 M7: the «AI-аналитик» preset hc selects with session/create {workspaceId, agentPreset}.
-    # Persona only, no tool rows; excludeGlobalTools keeps the Host's global tools (MCP servers included)
-    # out of its sessions, so the agent sees only the aggregates hc puts in the prompt.
+    # Persona plus a native executor, no tool rows; excludeGlobalTools keeps the Host's global tools (MCP servers
+    # included) out of its sessions, so the agent sees only the aggregates hc puts in the prompt. The complete
+    # persona also drops every other prompt section (workain instruction layers included).
     - id: preset-workain-ai-analyst
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -70,3 +71,7 @@
                 Когда задают вопрос — отвечай коротко по-русски, с цифрами из данных.
               complete: true
               includeRuntimeContext: false
+          # Pins this preset's executor to native whatever the Host's root executor is: a root PTC executor
+          # would otherwise hand the analyst `run_code` (code execution) even with an empty tool list.
+          - id: tool-executor
+            name: '@deepseek-ai/dsh-tool-executor-native'

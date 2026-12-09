@@ -202,7 +202,8 @@ export class ToolsService extends Service {
    * the MCP server fleet) and no tool of a farther ancestor scope, including
    * ones registered after this call. Registrations in the calling scope and in
    * nearer scopes stay visible. This is the switch an agent preset uses to
-   * compose a session from its own rows only.
+   * compose a session from its own rows only. Inside an isolated scope a later
+   * `restrict()` sees no global names, so naming one there fails as unknown.
    * @returns the exact disposer that lifts this isolation.
    */
   isolate(): () => void {
