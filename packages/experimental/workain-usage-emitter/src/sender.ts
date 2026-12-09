@@ -106,7 +106,8 @@ export class UsageSender {
 
   /** @param options - injected dependencies. */
   constructor(private readonly options: SenderOptions) {
-    this.url = new URL(INGEST_PATH, options.baseUrl).toString()
+    // Appended, not resolved: a base URL may carry a path prefix, which `new URL(path, base)` would drop.
+    this.url = `${options.baseUrl.replace(/\/+$/u, '')}${INGEST_PATH}`
   }
 
   /** When the next attempt may run (ms); 0 when not backing off. */

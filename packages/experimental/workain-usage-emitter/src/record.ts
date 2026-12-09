@@ -26,6 +26,12 @@ export const MAX_COUNTED_NAMES = 200
 /** Longest counted name the contract accepts. */
 export const MAX_NAME_LENGTH = 200
 
+/** Longest string field the contract accepts (session id, provider, model, error code, user id). */
+export const MAX_FIELD_LENGTH = 200
+
+/** Largest integer the contract accepts; hc rejects the whole record above it. */
+export const MAX_COUNT = 10 ** 12
+
 const TURN_ID = /^[A-Za-z0-9._:@/-]{1,128}$/
 
 /** Prefixes hc reserves for its own importers (`reserved_turn_id`). */
@@ -109,7 +115,7 @@ interface OpenTurn {
 export function turnIdOf(sessionId: string, turn: number): string {
   const plain = `${sessionId}:${turn}`
   if (TURN_ID.test(plain) && !RESERVED_TURN_ID.test(plain)) return plain
-  return `h:${createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 40)}:${turn}`
+  return `${hashed(sessionId)}:${turn}`
 }
 
 /**
@@ -125,7 +131,7 @@ export function userOfSource(source: unknown): UsageUser | undefined {
   if (typeof principal !== 'object' || principal === null) return undefined
   const { kind, subjectId } = principal as { kind?: unknown; subjectId?: unknown }
   if (kind !== 'tenant' || typeof subjectId !== 'string' || subjectId.length === 0) return undefined
-  const numeric = /^\d{1,15}$/.test(subjectId) ? Number(subjectId) : null
+  const numeric = /^\d{1,12}$/.test(subjectId) && Number(subjectId) <= MAX_COUNT ? Number(subjectId) : null
   return { hc_user_id: numeric, dsh_user_id: subjectId }
 }
 
@@ -147,10 +153,81 @@ function statusOf(reason: SessionEvent<'turn/end'>['data']['reason']): Pick<Usag
 }
 
 function count(map: Map<string, number>, name: string): void {
+  // hc rejects an empty key, and with it the whole record.
+  if (name.trim().length === 0) return
   const key = name.slice(0, MAX_NAME_LENGTH)
   const current = map.get(key)
   if (current !== undefined) map.set(key, current + 1)
   else if (map.size < MAX_COUNTED_NAMES) map.set(key, 1)
+}
+
+function hashed(value: string): string {
+  return `h:${createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 40)}`
+}
+
+/** A required id: kept when it fits, hashed (stable) when blank or too long. */
+function boundedId(value: string): string {
+  return value.trim().length > 0 && value.length <= MAX_FIELD_LENGTH ? value : hashed(value)
+}
+
+/** A required name: `unknown` when blank, cut to the bound. */
+function boundedName(value: string): string {
+  return value.trim().length === 0 ? 'unknown' : value.slice(0, MAX_FIELD_LENGTH)
+}
+
+/** An optional count: `null` ("not measured") rather than a value hc would reject. */
+function boundedCount(value: number | null): number | null {
+  return value === null || !Number.isSafeInteger(value) || value < 0 || value > MAX_COUNT ? null : value
+}
+
+/** A required count: clamped into range (durations and step counts are never unknown). */
+function clampedCount(value: number): number {
+  return Math.min(MAX_COUNT, Math.max(0, Math.round(value)))
+}
+
+/**
+ * Bring a record within every per-field bound hc enforces, so no record is rejected (and its turn lost) for one
+ * out-of-range field: ids hashed when blank or too long, names cut, out-of-range counts sent as "not measured".
+ * @param record - a folded record.
+ * @returns the record, valid by construction.
+ */
+export function conform(record: UsageTurnRecord): UsageTurnRecord {
+  const { user, tokens, routes } = record
+  const workspace = record.workspace_id
+  const dshUser = user.dsh_user_id
+  return {
+    ...record,
+    session_id: boundedId(record.session_id),
+    workspace_id: workspace === null || workspace.trim().length === 0 || workspace.length > MAX_FIELD_LENGTH ? null : workspace,
+    user: {
+      hc_user_id: boundedCount(user.hc_user_id),
+      dsh_user_id: dshUser === null || dshUser.trim().length === 0 ? null : boundedId(dshUser),
+    },
+    provider: boundedName(record.provider),
+    model: boundedName(record.model),
+    ...(routes === undefined
+      ? {}
+      : { routes: routes.map(route => ({ provider: boundedName(route.provider), model: boundedName(route.model) })) }),
+    tokens: tokens === null
+      ? null
+      : {
+        input: boundedCount(tokens.input),
+        output: boundedCount(tokens.output),
+        cache_read: boundedCount(tokens.cache_read),
+        cache_write: boundedCount(tokens.cache_write),
+      },
+    ttft_ms: boundedCount(record.ttft_ms),
+    duration_ms: clampedCount(record.duration_ms),
+    steps: clampedCount(record.steps),
+    llm_ms: boundedCount(record.llm_ms),
+    tool_ms: boundedCount(record.tool_ms),
+    tool_calls: Object.fromEntries(Object.entries(record.tool_calls)
+      .filter(([name]) => name.trim().length > 0)
+      .map(([name, calls]) => [name.slice(0, MAX_NAME_LENGTH), clampedCount(calls)])),
+    error_code: record.error_code === null || String(record.error_code).trim().length === 0
+      ? null
+      : String(record.error_code).slice(0, MAX_FIELD_LENGTH),
+  }
 }
 
 function iso(ms: number): string {
@@ -276,7 +353,7 @@ export class TurnFolder {
     const routes = usage?.routes !== undefined && usage.routes.length > 1
       ? usage.routes.map(({ provider, model }) => ({ provider, model }))
       : undefined
-    return {
+    return conform({
       turn_id: turnIdOf(sessionId, turn.turn),
       session_id: sessionId,
       workspace_id: this.context.workspaceOf(sessionId),
@@ -301,6 +378,6 @@ export class TurnFolder {
       tool_ms: Math.round(turn.toolMs),
       tool_calls: Object.fromEntries(turn.toolCalls),
       ...statusOf(end.data.reason),
-    }
+    })
   }
 }

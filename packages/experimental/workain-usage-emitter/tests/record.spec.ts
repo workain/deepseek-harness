@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { TurnFolder, turnIdOf, userOfSource, type TurnContext, type UsageTurnRecord } from '../src/record.ts'
+import { conform, MAX_COUNT, TurnFolder, turnIdOf, userOfSource, type TurnContext, type UsageTurnRecord } from '../src/record.ts'
 
 const T0 = Date.UTC(2026, 11, 9, 10, 0, 0)
 
@@ -205,5 +205,56 @@ describe('turnIdOf', () => {
     expect(turnIdOf('cc', 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
     expect(turnIdOf('hermes:x', 1)).toMatch(/^h:[0-9a-f]{40}:1$/)
     expect(turnIdOf('ccx', 1)).toBe('ccx:1')
+  })
+})
+
+describe('conform: every record within hc\'s per-field bounds', () => {
+  const base = (): UsageTurnRecord => {
+    const [record] = fold(twoStepTurn())
+    if (record === undefined) throw new Error('no record')
+    return record
+  }
+
+  it('leaves an in-bounds record unchanged', () => {
+    expect(conform(base())).toEqual(base())
+  })
+
+  it('sends a user id above 10^12 as unknown, keeping the dsh id', () => {
+    expect(userOfSource({ principal: { kind: 'tenant', subjectId: '1234567890123' } }))
+      .toEqual({ hc_user_id: null, dsh_user_id: '1234567890123' })
+    expect(conform({ ...base(), user: { hc_user_id: MAX_COUNT + 1, dsh_user_id: 'x' } }).user.hc_user_id).toBeNull()
+  })
+
+  it('hashes a blank or over-long session id and dsh user id', () => {
+    expect(conform({ ...base(), session_id: ' ' }).session_id).toMatch(/^h:[0-9a-f]{40}$/u)
+    expect(conform({ ...base(), session_id: 's'.repeat(201) }).session_id).toMatch(/^h:[0-9a-f]{40}$/u)
+    expect(conform({ ...base(), user: { hc_user_id: null, dsh_user_id: 'u'.repeat(201) } }).user.dsh_user_id).toMatch(/^h:/u)
+  })
+
+  it('bounds the error code, provider and model', () => {
+    const record = conform({ ...base(), error_code: 'e'.repeat(300), provider: '  ', model: 'm'.repeat(300) })
+    expect(record.error_code).toHaveLength(200)
+    expect(record.provider).toBe('unknown')
+    expect(record.model).toHaveLength(200)
+    expect(conform({ ...base(), error_code: 42 as unknown as string }).error_code).toBe('42')
+  })
+
+  it('drops an empty tool name, which would reject the record', () => {
+    const events = twoStepTurn()
+    events.splice(5, 0, event(950, 'tool/call', { turn: 1, step: 1, callId: 'c2', name: '', arguments: '{}' }))
+    expect(fold(events)[0]?.tool_calls).toEqual({ bash: 1 })
+  })
+
+  it('sends an out-of-range count as not measured and clamps required ones', () => {
+    const tokens = { input: MAX_COUNT + 1, output: 1, cache_read: null, cache_write: null }
+    const record = conform({ ...base(), tokens, duration_ms: MAX_COUNT * 2, ttft_ms: -1 })
+    expect(record.tokens).toEqual({ input: null, output: 1, cache_read: null, cache_write: null })
+    expect(record.duration_ms).toBe(MAX_COUNT)
+    expect(record.ttft_ms).toBeNull()
+  })
+
+  it('sends an empty or over-long workspace id as no workspace', () => {
+    expect(conform({ ...base(), workspace_id: '' }).workspace_id).toBeNull()
+    expect(conform({ ...base(), workspace_id: 'w'.repeat(201) }).workspace_id).toBeNull()
   })
 })

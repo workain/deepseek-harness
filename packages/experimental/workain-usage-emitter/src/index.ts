@@ -24,7 +24,7 @@ import { TurnFolder, type UsageTurnRecord } from './record.ts'
 import { UsageSender } from './sender.ts'
 import { Spool } from './spool.ts'
 
-export { CONTRACT_VERSION, TurnFolder, turnIdOf, userOfSource, type UsageTurnRecord, type TurnContext } from './record.ts'
+export { CONTRACT_VERSION, conform, MAX_COUNT, MAX_FIELD_LENGTH, TurnFolder, turnIdOf, userOfSource, type UsageTurnRecord, type TurnContext } from './record.ts'
 export { HOST_AUTH_HEADER, SIGNING_DOMAIN, signUsageRequest } from './signer.ts'
 export { INGEST_PATH, UsageSender, type SenderOptions } from './sender.ts'
 export { Spool, type SpoolLimits } from './spool.ts'

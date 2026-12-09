@@ -136,6 +136,24 @@ describe('UsageSender', () => {
     expect(h.warnings.join()).toContain('rejected 1')
   })
 
+  it('keeps a path prefix of the hc base URL', async () => {
+    const spool = new Spool(tempDir(), LIMITS)
+    const urls: string[] = []
+    const sender = new UsageSender({
+      baseUrl: 'http://127.0.0.1:8500/hc/',
+      spool,
+      readKey: () => KEY,
+      fetch: async (input) => { urls.push(String(input)); return json(200, { accepted: ['a'] }) },
+      now: () => 1_765_000_000_000,
+      random: () => 1,
+      requestTimeoutMs: 1000,
+      logger: { info: () => {}, warn: () => {} },
+    })
+    spool.append([rec('a')], 1_765_000_000_000)
+    await sender.pump(signal)
+    expect(urls).toEqual(['http://127.0.0.1:8500/hc/api/internal/usage/turns'])
+  })
+
   it('keeps records hc did not name', async () => {
     const h = harness([() => json(200, { accepted: ['a'], duplicates: [], rejected: [] })])
     h.spool.append([rec('a'), rec('b')], h.nowMs())
