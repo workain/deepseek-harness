@@ -5,11 +5,9 @@
     ":(glob)packages/*/*/src/**/locale.ts",
     ":(glob)packages/*/*/src/**/guide-locales.ts",
     ":(glob)packages/*/*/src/**/locales/*.ts",
-    ":(glob)packages/*/*/locale/*.json",
-    ":(exclude,glob)**/tests/**",
-    ":(exclude,glob)**/*.spec.ts",
-    ":(exclude,glob)**/*.test.ts"
+    ":(glob)packages/*/*/locale/*.json"
   ],
+  "excludeFiles": "(^|/)tests?/|\\.(spec|test)\\.ts$",
   "exclude": {
     "$comment": "Never rewritten: comment lines, import/export-from and `declare module` lines (package names), and backtick code spans (pairs on one line without ${). Lowercase `dsh` (the CLI binary, package names, paths such as .dsh-created-plugins/, keys such as dsh.keybindings.v1) is never matched because every rule is case-sensitive. The lookarounds keep DSH_* env vars, @scope/dsh-* ids, URLs and dotted/hyphenated identifiers out.",
     "linePrefixes": ["//", "*", "/*", "import ", "export * from", "declare module"]

@@ -144,6 +144,7 @@ export function rewritePhrases(text, phrases) {
 function applyPhrases(root, report) {
   const phrases = rules('phrases.json')
   const files = execFileSync('git', ['-C', root, 'ls-files', '-z', '--', ...phrases.targets], { encoding: 'utf8' }).split('\0').filter(Boolean)
+    .filter(file => !new RegExp(phrases.excludeFiles).test(file))
   if (files.length === 0) fail('phrases: the target pathspecs match no file')
   const totals = Object.fromEntries(phrases.rules.map(rule => [rule.id, 0]))
   const perFile = {}
