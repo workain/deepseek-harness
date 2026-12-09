@@ -30,3 +30,7 @@
         hcUrl: !!js process.env.WORKAIN_HC_URL
         keyFile: !!js dshHomePath('.workain', 'identity.key')
         spoolDir: !!js dshHomePath('.workain', 'usage-spool')
+    # harness-control#2270 M5: "Mark solved" in each session header, through the door's relay to hc's outcome API.
+    # Renders nothing on a page the door did not serve.
+    - id: workain-session-outcome
+      name: '@deepseek-ai/dsh-workain-session-outcome'
