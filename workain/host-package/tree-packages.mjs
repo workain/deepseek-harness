@@ -46,32 +46,45 @@ export function verifyTreePackages(list, base = here) {
   const seen = new Set()
   return rows.map((row, index) => {
     const at = `plugins.json tree[${index}] (${row?.name ?? 'unnamed'})`
-    for (const key of ['name', 'version', 'tarball', 'sha256']) {
-      if (typeof row?.[key] !== 'string' || row[key] === '') throw new Error(`${at}: \`${key}\` must be a non-empty string`)
-    }
-    if (typeof row.source?.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(row.source.repo)) throw new Error(`${at}: \`source.repo\` must be owner/name`)
-    if (typeof row.source?.commit !== 'string' || !/^[0-9a-f]{40}$/.test(row.source.commit)) throw new Error(`${at}: \`source.commit\` must be a full 40-hex commit`)
-    if (!/^[0-9a-f]{64}$/.test(row.sha256)) throw new Error(`${at}: \`sha256\` must be 64 lowercase hex digits`)
-    if (seen.has(row.name)) throw new Error(`${at}: listed twice`)
-    seen.add(row.name)
-    const file = resolve(base, row.tarball)
-    const inside = relative(base, file)
-    if (isAbsolute(row.tarball) || inside.startsWith('..') || isAbsolute(inside)) throw new Error(`${at}: \`tarball\` must stay inside ${base}, got ${row.tarball}`)
-    if (!existsSync(file)) throw new Error(`${at}: ${row.tarball} is missing`)
-    const actual = sha256(file)
-    if (actual !== row.sha256) throw new Error(`${at}: ${row.tarball} has sha256 ${actual}, plugins.json pins ${row.sha256}`)
-    const manifest = packedManifest(file)
-    const stamp = manifest.workainSource ?? {}
-    const problems = []
-    if (manifest.name !== row.name) problems.push(`name ${JSON.stringify(manifest.name)}`)
-    if (manifest.version !== row.version) problems.push(`version ${JSON.stringify(manifest.version)}`)
-    if (stamp.repo !== row.source.repo) problems.push(`workainSource.repo ${JSON.stringify(stamp.repo)}`)
-    if (stamp.commit !== row.source.commit) problems.push(`workainSource.commit ${JSON.stringify(stamp.commit)}`)
-    if (problems.length > 0) {
-      throw new Error(`${at}: ${row.tarball} is not the pinned package: it carries ${problems.join(', ')}; plugins.json pins ${row.name}@${row.version} from ${row.source.repo}@${row.source.commit}`)
-    }
-    return { name: row.name, version: row.version, source: { repo: row.source.repo, commit: row.source.commit }, file, sha256: actual }
+    if (seen.has(row?.name)) throw new Error(`${at}: listed twice`)
+    seen.add(row?.name)
+    return verifyVendoredTarball(row, at, base)
   })
+}
+
+/**
+ * Check one vendored-tarball row: a `tree` row, or a `bundled` row whose `source.kind` is `vendored`
+ * (pack-plugins.mjs; harness-control#2272). Same pins either way: the file's sha256, and the packed
+ * manifest's name, version and `workainSource` stamp against the row's name, version and source.
+ * @param row - { name, version, source: { repo, commit }, tarball, sha256 }.
+ * @param at - how errors name the row.
+ * @param base - directory the row's `tarball` path is relative to.
+ * @returns name, version, source, the tarball's absolute path, its sha256 and the packed manifest.
+ */
+export function verifyVendoredTarball(row, at, base = here) {
+  for (const key of ['name', 'version', 'tarball', 'sha256']) {
+    if (typeof row?.[key] !== 'string' || row[key] === '') throw new Error(`${at}: \`${key}\` must be a non-empty string`)
+  }
+  if (typeof row.source?.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(row.source.repo)) throw new Error(`${at}: \`source.repo\` must be owner/name`)
+  if (typeof row.source?.commit !== 'string' || !/^[0-9a-f]{40}$/.test(row.source.commit)) throw new Error(`${at}: \`source.commit\` must be a full 40-hex commit`)
+  if (!/^[0-9a-f]{64}$/.test(row.sha256)) throw new Error(`${at}: \`sha256\` must be 64 lowercase hex digits`)
+  const file = resolve(base, row.tarball)
+  const inside = relative(base, file)
+  if (isAbsolute(row.tarball) || inside.startsWith('..') || isAbsolute(inside)) throw new Error(`${at}: \`tarball\` must stay inside ${base}, got ${row.tarball}`)
+  if (!existsSync(file)) throw new Error(`${at}: ${row.tarball} is missing`)
+  const actual = sha256(file)
+  if (actual !== row.sha256) throw new Error(`${at}: ${row.tarball} has sha256 ${actual}, plugins.json pins ${row.sha256}`)
+  const manifest = packedManifest(file)
+  const stamp = manifest.workainSource ?? {}
+  const problems = []
+  if (manifest.name !== row.name) problems.push(`name ${JSON.stringify(manifest.name)}`)
+  if (manifest.version !== row.version) problems.push(`version ${JSON.stringify(manifest.version)}`)
+  if (stamp.repo !== row.source.repo) problems.push(`workainSource.repo ${JSON.stringify(stamp.repo)}`)
+  if (stamp.commit !== row.source.commit) problems.push(`workainSource.commit ${JSON.stringify(stamp.commit)}`)
+  if (problems.length > 0) {
+    throw new Error(`${at}: ${row.tarball} is not the pinned package: it carries ${problems.join(', ')}; plugins.json pins ${row.name}@${row.version} from ${row.source.repo}@${row.source.commit}`)
+  }
+  return { name: row.name, version: row.version, source: { repo: row.source.repo, commit: row.source.commit }, file, sha256: actual, manifest }
 }
 
 /** Build a stand-in tarball and prove each refusal fires and a good row passes. */

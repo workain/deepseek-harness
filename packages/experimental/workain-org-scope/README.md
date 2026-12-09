@@ -20,6 +20,6 @@ None: nothing reaches a model request.
 
 ## Known Limitations and Deferred Work
 
-- Board and Forge carry every write in one `.mutate` route, granted whole to members; Forge's grant is interim for its owner (`workain/dsh-forge`).
+- Board and Forge carry every write in one `.mutate` route, granted whole to members; Forge's grant is interim for its owner (`workain/forge`).
 - `extendedSchedules/invoke` is granted, but the plugin itself refuses non-owner callers until `workain/dsh-automation-plugins` changes.
 - Dynamic-plugin actions are admin-only until harness-control#2268 R3 (F9).
