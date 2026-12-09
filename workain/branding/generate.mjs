@@ -51,7 +51,8 @@ export function outputs() {
     'assets/favicon.svg': svg(`${tile(logo.tileRadius)}<path d="${wPath(logo.markScale)}" fill="${colors.mark}"/>`),
     'assets/favicon-dark.svg': svg(`${tile(logo.tileRadius)}<rect x="16" y="16" width="${G - 32}" height="${G - 32}" rx="${logo.tileRadius - 16}" fill="none" stroke="${colors.bar}" stroke-width="24"/><path d="${wPath(logo.markScale)}" fill="${colors.mark}"/>`),
   }
-  files['plugin/client.js'] = clientModule(files['assets/workain-mark.svg'])
+  // UI mark: the amber-rimmed variant, so the near-black tile stays visible on a dark sidebar (operator review 2026-12-09).
+  files['plugin/client.js'] = clientModule(files['assets/favicon-dark.svg'])
   return files
 }
 

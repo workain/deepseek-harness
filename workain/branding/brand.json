@@ -18,19 +18,58 @@
     "$comment": "Measured from docs/workain/branding/assets/workain-logo-operator.png (640x640) with PIL: tile #1B1A16, W #E8A94A, bars #B77529. The W is symmetric about x = 320.",
     "grid": 640,
     "w": [
-      [146, 198],
-      [205, 198],
-      [248, 376],
-      [290, 198],
-      [350, 198],
-      [392, 376],
-      [435, 198],
-      [494, 198],
-      [436, 442],
-      [365, 442],
-      [320, 258],
-      [275, 442],
-      [204, 442]
+      [
+        146,
+        198
+      ],
+      [
+        205,
+        198
+      ],
+      [
+        248,
+        376
+      ],
+      [
+        290,
+        198
+      ],
+      [
+        350,
+        198
+      ],
+      [
+        392,
+        376
+      ],
+      [
+        435,
+        198
+      ],
+      [
+        494,
+        198
+      ],
+      [
+        436,
+        442
+      ],
+      [
+        365,
+        442
+      ],
+      [
+        320,
+        258
+      ],
+      [
+        275,
+        442
+      ],
+      [
+        204,
+        442
+      ]
     ],
     "bars": [
       {
@@ -55,7 +94,7 @@
     "file": "assets/workain-wordmark.svg"
   },
   "theme": {
-    "$comment": "Token overrides applied by the brand plugin through ctx.theme.overrideTokens (ui-theme). Values follow the admin console v2 prototype (agent-lab-manager 2800463b51, Tasks/20261209_admin_console_v2/prototype/index.html): accent rgb(65,118,230), light page rgb(245,247,250) / sidebar rgb(241,243,245) / panel white, dark page rgb(15,17,21) / sidebar rgb(21,21,23) / panel rgb(27,27,28). The point is the primary action in accent blue instead of dsh's near-black, and the admin surfaces.",
+    "$comment": "Token overrides applied by the brand plugin through ctx.theme.overrideTokens (ui-theme). Values follow the admin console v2 prototype (agent-lab-manager 2800463b51, Tasks/20261209_admin_console_v2/prototype/index.html): accent rgb(65,118,230), light page rgb(245,247,250) / sidebar rgb(241,243,245) / panel white, dark page rgb(15,17,21) / sidebar rgb(21,21,23) / panel rgb(27,27,28). The point is the primary action in accent blue instead of dsh's near-black, and the admin surfaces. 2026-12-09 operator review (\"уйдем от чернобелой гаммы\"): dsh paints almost nothing with the accent, so hover/selected rows, the elevated New Session button, ghost-active buttons and menu icons are tinted with the accent too.",
     "tokens": {
       "--dsw-static-deepseek-50": {
         "light": "rgb(237, 243, 254)",
@@ -148,6 +187,26 @@
       "--dsw-specific-bubble-highlight": {
         "light": "rgb(211, 226, 255)",
         "dark": "rgba(65, 118, 230, 0.24)"
+      },
+      "--dsw-alias-interactive-bg-hover": {
+        "light": "rgba(65, 118, 230, 0.07)",
+        "dark": "rgba(122, 170, 255, 0.10)"
+      },
+      "--dsw-alias-interactive-bg-active": {
+        "light": "rgba(65, 118, 230, 0.13)",
+        "dark": "rgba(122, 170, 255, 0.18)"
+      },
+      "--dsw-alias-button-elevated-fill": {
+        "light": "rgb(237, 243, 254)",
+        "dark": "rgba(65, 118, 230, 0.22)"
+      },
+      "--dsw-alias-button-ghost-active-fill": {
+        "light": "rgb(228, 237, 253)",
+        "dark": "rgba(65, 118, 230, 0.28)"
+      },
+      "--dsw-alias-menu-icon": {
+        "light": "rgb(65, 118, 230)",
+        "dark": "rgb(122, 170, 255)"
       }
     }
   }
