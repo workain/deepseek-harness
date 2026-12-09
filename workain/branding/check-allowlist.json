@@ -1,0 +1,31 @@
+{
+  "$comment": "Hits check.mjs accepts, each with a reason. `needle` is a DENY_STRINGS id or `asset:<sha256>`; `path` is a regex over the shipped file path relative to the checkout; optional `context` is a regex the matched line must also satisfy. Keep entries narrow: a broad entry hides a real regression. Unused entries are reported, not failed.",
+  "allow": [
+    {
+      "needle": "feishu",
+      "path": "^packages/client/ui-settings-account/lib/client[^/]*\\.js$",
+      "reason": "Default Feishu feedback form URL of the DeepSeek account UI. That plugin is disabled by the @workain/dsh-brand bundle patch (row ui-settings-account), so its bundle is never served to a browser; the module still ships in the tree."
+    },
+    {
+      "needle": "platform.deepseek.com",
+      "path": "^packages/client/ui-settings-account/lib/client[^/]*\\.js$",
+      "reason": "DeepSeek account/billing links of the account UI, disabled by the @workain/dsh-brand bundle patch (row ui-settings-account)."
+    },
+    {
+      "needle": "harness.deepseek.com",
+      "path": "^packages/client/ui-settings-account/lib/client[^/]*\\.js$",
+      "reason": "DeepSeek account sign-in origin of the account UI, disabled by the @workain/dsh-brand bundle patch (row ui-settings-account)."
+    },
+    {
+      "needle": "deepseek-harness",
+      "path": "^packages/client/ui-primitives/lib/client[^/]*\\.js$",
+      "context": "owner[\"']?\\s*:\\s*[\"']DeepSeek Harness product design",
+      "reason": "`owner` metadata field of the code-file icon artwork manifest, inlined into ui-primitives; never rendered."
+    },
+    {
+      "needle": "asset:6ab7c778b7085b0248525bd5640933eee2891c836ba33129a1bd6bbae80eaf63",
+      "path": "^packages/client/ui-brand-official/lib/assets/",
+      "reason": "Whale animation atlas of ui-brand-official's PixelWhale. Its only occupant (conversation.hero.frame id pixel-whale) is shadowed by @workain/dsh-brand's quiet frame at priority -10, so the atlas is never requested."
+    }
+  ]
+}

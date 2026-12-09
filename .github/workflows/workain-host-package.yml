@@ -8,6 +8,8 @@
 #   4. assembles a self-contained installed tree (npm install from the tarballs, plus the vendored
 #      `tree` packages of plugins.json after checking their pinned sha256 and source commit, third-party
 #      resolution pinned with `--before <source commit date>`, package-lock.json kept);
+#   4b. applies the Workain brand to the checkout before the build and checks the shipped client after it
+#      (workain/branding/, harness-control#2368);
 #   5. checks that no shipped profile mounts tenancy/frontdoor-identity, and smoke-boots a Host
 #      with every bundled plugin installed the way harness-control installs them;
 #   6. uploads `dsh-host-<version>-linux-x64.tar.gz` (+ .sha256, BUILD-MANIFEST.json) as a run
@@ -158,8 +160,34 @@ jobs:
           if [ -n "$left" ]; then echo "manifests still at $BASE after the stamp:" >&2; echo "$left" >&2; exit 1; fi
           echo "stamped: $(git ls-files -z -- '*package.json' ':(exclude)vendor/**' | xargs -0 grep -l "\"version\": \"$VERSION\"" | wc -l) manifests at $VERSION"
 
+      # Workain brand (harness-control#2368, docs/workain/branding/design.md): rewrite this runner's
+      # checkout only -- assets, anchors, en/ru key rewrites, phrase rules -- and commit it locally like the
+      # stamp above, so the client build carries no dirty marker. Every anchor must match exactly once and
+      # every phrase rule must hit, else the job stops here. Nothing is pushed.
+      - name: Apply the Workain brand
+        run: |
+          set -euo pipefail
+          node workain/branding/generate.mjs --check
+          node --test workain/branding/tests/*.test.mjs
+          node workain/branding/check.mjs --self-test
+          # check.mjs denies the upstream assets of THIS commit, before the runner-local brand commit below.
+          echo "WORKAIN_BRAND_UPSTREAM_REF=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          node workain/branding/apply.mjs --report "$RUNNER_TEMP/brand-apply.json"
+          git add -A
+          LEFTHOOK=0 git commit -q --no-verify -m "workain brand applied (runner-local, not pushed)"
+          git --no-pager show --stat --format='%H %s' HEAD | tail -5
+          {
+            echo ""
+            echo "Brand apply: $(node -p 'const r=require(process.argv[1]);`${r.assets.length} assets, ${Object.keys(r.anchors).length} anchors, ${Object.keys(r.keys).length} key rewrites, phrase hits ${JSON.stringify(r.phrases.totals)}`' "$RUNNER_TEMP/brand-apply.json")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build (official)
         run: pnpm run build:official
+
+      # Post-build guard over what ships to a browser: no upstream brand string or asset outside
+      # workain/branding/check-allowlist.json, and the Workain title/manifest/icons are in apps/web/dist.
+      - name: Workain brand check (shipped client artifacts)
+        run: node workain/branding/check.mjs
 
       - name: Pack dsh, vendor and Landlock tarballs
         run: |

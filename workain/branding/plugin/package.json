@@ -1,0 +1,42 @@
+{
+  "name": "@workain/dsh-brand",
+  "version": "0.1.0",
+  "description": "Workain brand for the dsh web UI: mark, wordmark, palette, and DeepSeek's own account UI switched off",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/workain/deepseek-harness.git",
+    "directory": "workain/branding/plugin"
+  },
+  "type": "module",
+  "main": "node.js",
+  "exports": {
+    ".": "./node.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "node.js",
+    "client.js",
+    "cordis.patch.yml"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-theme"
+      ],
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "license": "MIT"
+}

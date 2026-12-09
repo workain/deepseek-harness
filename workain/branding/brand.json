@@ -1,0 +1,213 @@
+{
+  "$comment": "Single source of the Workain brand for the dsh web UI (harness-control#2368). generate.mjs derives every SVG and the brand plugin's client.js from this file; tools/render_png.py derives the PNG icons from the same geometry; apply.mjs reads names and the manifest from it. Edit here, then run `node workain/branding/generate.mjs` and `python3 workain/branding/tools/render_png.py`.",
+  "name": "Workain",
+  "shortName": "Workain",
+  "locales": [
+    "en",
+    "ru"
+  ],
+  "colors": {
+    "tile": "#1B1A16",
+    "mark": "#E8A94A",
+    "bar": "#B77529",
+    "accent": "rgb(65, 118, 230)",
+    "manifestBackground": "#1B1A16",
+    "manifestTheme": "#F5F7FA"
+  },
+  "logo": {
+    "$comment": "Measured from docs/workain/branding/assets/workain-logo-operator.png (640x640) with PIL: tile #1B1A16, W #E8A94A, bars #B77529. The W is symmetric about x = 320.",
+    "grid": 640,
+    "w": [
+      [
+        146,
+        198
+      ],
+      [
+        205,
+        198
+      ],
+      [
+        248,
+        376
+      ],
+      [
+        290,
+        198
+      ],
+      [
+        350,
+        198
+      ],
+      [
+        392,
+        376
+      ],
+      [
+        435,
+        198
+      ],
+      [
+        494,
+        198
+      ],
+      [
+        436,
+        442
+      ],
+      [
+        365,
+        442
+      ],
+      [
+        320,
+        258
+      ],
+      [
+        275,
+        442
+      ],
+      [
+        204,
+        442
+      ]
+    ],
+    "bars": [
+      {
+        "x": 152,
+        "y": 116,
+        "width": 336,
+        "height": 9
+      },
+      {
+        "x": 152,
+        "y": 516,
+        "width": 336,
+        "height": 9
+      }
+    ],
+    "tileRadius": 128,
+    "markScale": 1.3,
+    "maskableScale": 0.82
+  },
+  "wordmark": {
+    "font": "Montserrat SemiBold (600), SIL OFL 1.1",
+    "file": "assets/workain-wordmark.svg"
+  },
+  "theme": {
+    "$comment": "Token overrides applied by the brand plugin through ctx.theme.overrideTokens (ui-theme). Values follow the admin console v2 prototype (agent-lab-manager 2800463b51, Tasks/20261209_admin_console_v2/prototype/index.html): accent rgb(65,118,230), light page rgb(245,247,250) / sidebar rgb(241,243,245) / panel white, dark page rgb(15,17,21) / sidebar rgb(21,21,23) / panel rgb(27,27,28). The point is the primary action in accent blue instead of dsh's near-black, and the admin surfaces. 2026-12-09 operator review (\"уйдем от чернобелой гаммы\"): dsh paints almost nothing with the accent, so hover/selected rows, the elevated New Session button, ghost-active buttons and menu icons are tinted with the accent too.",
+    "tokens": {
+      "--dsw-static-deepseek-50": {
+        "light": "rgb(237, 243, 254)",
+        "dark": "rgb(237, 243, 254)"
+      },
+      "--dsw-static-deepseek-100": {
+        "light": "rgb(228, 237, 253)",
+        "dark": "rgb(228, 237, 253)"
+      },
+      "--dsw-static-deepseek-200": {
+        "light": "rgb(211, 226, 255)",
+        "dark": "rgb(211, 226, 255)"
+      },
+      "--dsw-static-deepseek-300": {
+        "light": "rgb(183, 200, 254)",
+        "dark": "rgb(183, 200, 254)"
+      },
+      "--dsw-static-deepseek-400": {
+        "light": "rgb(122, 170, 255)",
+        "dark": "rgb(122, 170, 255)"
+      },
+      "--dsw-static-deepseek-450": {
+        "light": "rgb(86, 134, 254)",
+        "dark": "rgb(86, 134, 254)"
+      },
+      "--dsw-static-deepseek-500": {
+        "light": "rgb(65, 118, 230)",
+        "dark": "rgb(65, 118, 230)"
+      },
+      "--dsw-static-deepseek-600": {
+        "light": "rgb(72, 104, 178)",
+        "dark": "rgb(72, 104, 178)"
+      },
+      "--dsw-static-deepseek-800": {
+        "light": "rgb(52, 65, 91)",
+        "dark": "rgb(52, 65, 91)"
+      },
+      "--dsw-static-deepseek-900": {
+        "light": "rgb(40, 49, 66)",
+        "dark": "rgb(40, 49, 66)"
+      },
+      "--dsw-alias-brand-primary": {
+        "light": "rgb(65, 118, 230)",
+        "dark": "rgb(86, 134, 254)"
+      },
+      "--dsw-alias-brand-primary-new-colorprimary-new-color": {
+        "light": "rgb(65, 118, 230)",
+        "dark": "rgb(86, 134, 254)"
+      },
+      "--dsw-alias-button-primary-fill": {
+        "light": "rgb(65, 118, 230)",
+        "dark": "rgb(65, 118, 230)"
+      },
+      "--dsw-alias-button-primary-hover": {
+        "light": "rgb(72, 104, 178)",
+        "dark": "rgb(86, 134, 254)"
+      },
+      "--dsw-alias-label-primary-foreground": {
+        "light": "rgb(255, 255, 255)",
+        "dark": "rgb(255, 255, 255)"
+      },
+      "--dsw-alias-link": {
+        "light": "rgb(65, 118, 230)",
+        "dark": "rgb(122, 170, 255)"
+      },
+      "--dsw-alias-bg-base": {
+        "light": "rgb(245, 247, 250)",
+        "dark": "rgb(15, 17, 21)"
+      },
+      "--dsw-alias-bg-layer-1": {
+        "light": "rgb(255, 255, 255)",
+        "dark": "rgb(27, 27, 28)"
+      },
+      "--dsw-specific-sidebar-fill": {
+        "light": "rgb(241, 243, 245)",
+        "dark": "rgb(21, 21, 23)"
+      },
+      "--dsw-specific-sidebar-nav-item-active": {
+        "light": "rgba(38, 49, 72, 0.10)",
+        "dark": "rgba(255, 255, 255, 0.12)"
+      },
+      "--dsw-specific-sidebar-nav-item-active-accent": {
+        "light": "rgb(228, 237, 253)",
+        "dark": "rgba(65, 118, 230, 0.24)"
+      },
+      "--dsw-specific-bubble": {
+        "light": "rgb(237, 243, 254)",
+        "dark": "rgba(65, 118, 230, 0.16)"
+      },
+      "--dsw-specific-bubble-highlight": {
+        "light": "rgb(211, 226, 255)",
+        "dark": "rgba(65, 118, 230, 0.24)"
+      },
+      "--dsw-alias-interactive-bg-hover": {
+        "light": "rgba(65, 118, 230, 0.07)",
+        "dark": "rgba(122, 170, 255, 0.10)"
+      },
+      "--dsw-alias-interactive-bg-active": {
+        "light": "rgba(65, 118, 230, 0.13)",
+        "dark": "rgba(122, 170, 255, 0.18)"
+      },
+      "--dsw-alias-button-elevated-fill": {
+        "light": "rgb(237, 243, 254)",
+        "dark": "rgba(65, 118, 230, 0.22)"
+      },
+      "--dsw-alias-button-ghost-active-fill": {
+        "light": "rgb(228, 237, 253)",
+        "dark": "rgba(65, 118, 230, 0.28)"
+      },
+      "--dsw-alias-menu-icon": {
+        "light": "rgb(65, 118, 230)",
+        "dark": "rgb(122, 170, 255)"
+      }
+    }
+  }
+}
