@@ -7,6 +7,12 @@ export interface PresetDefinition {
   readonly name?: string
   readonly description?: string
   readonly order?: number
+  /**
+   * Compose sessions from this preset's own rows only: Host-global tools (any plugin that
+   * registers tools on an unscoped context, MCP servers of the Host's fleet included) and
+   * ancestor-scope tools do not reach its Agents. Omitted or false inherits them, as before.
+   */
+  readonly excludeGlobalTools?: boolean
   readonly plugins: readonly (Omit<EntryOptions, 'id' | 'disabled'> & { id?: string; disabled?: EntryOptions['disabled'] | JsExpr })[]
 }
 

@@ -37,6 +37,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import * as OrgScope from '../src/index.ts'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { load } from 'js-yaml'
+import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import Group from '@deepseek-ai/cordis-plugin-group'
+import AgentPreset from '@deepseek-ai/dsh-agent-preset'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
+import McpServerManager from '@deepseek-ai/dsh-mcp-manager'
+import * as Persona from '@deepseek-ai/dsh-persona'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { assembleContextFor } from '@deepseek-ai/dsh-agent'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 
 const ORGANIZATION = 7
 const GENERATION = 3
@@ -124,7 +136,7 @@ afterEach(async () => {
   }
 })
 
-async function boot(): Promise<Host> {
+async function boot(options: { readonly analyst?: boolean } = {}): Promise<Host> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-workain-http-')))
   const key = randomBytes(32)
   const keyFile = join(root, 'identity.key')
@@ -177,10 +189,13 @@ async function boot(): Promise<Host> {
     const storageDomain = new DomainFacility(ctx, { backend: 'memory', routes: {} })
     ctx.storage.mount('domain', storageDomain)
     ctx.provide('storageDomain', storageDomain)
-    ctx.provide('sessionPersistence', { list: () => Promise.resolve([]) } as never)
+    // The analyst case creates sessions over HTTP, so it stores them; the others only list.
+    if (options.analyst === true) await ctx.plugin(JsonlSessionPersistence, { root: join(root, 'sessions'), compression: 'none' })
+    else ctx.provide('sessionPersistence', { list: () => Promise.resolve([]) } as never)
     await ctx.plugin(WorkspaceRegistry)
     await ctx.plugin(WorkspaceController, { documentsDirectory: root })
     await ctx.plugin(SettingsController)
+    if (options.analyst === true) await mountAnalystPreset(ctx)
     const plugins = new PluginManagerStandIn(ctx)
     new ScheduleStandIn(ctx)
     new TitlesStandIn(ctx)
@@ -210,6 +225,47 @@ async function boot(): Promise<Host> {
     await rm(root, { recursive: true, force: true })
     throw error
   }
+}
+
+const ANALYST = 'workain-ai-analyst'
+const ROLES_PATCH = new URL('../../../../workain/host-package/roles.patch.yml', import.meta.url)
+const MCP_FIXTURE_SERVER = fileURLToPath(new URL('../../../mcp/mcp-client/tests/fixture-server.ts', import.meta.url))
+
+/**
+ * The Host composition the analyst preset meets in production: the preset registry, a plain
+ * default preset, a tool some Host plugin registers globally, the MCP fleet with one real stdio
+ * server connected, and the overlay's own `preset-workain-ai-analyst` row mounted by the Loader
+ * through the real `@deepseek-ai/dsh-agent-preset` schema.
+ */
+async function mountAnalystPreset(ctx: Context): Promise<void> {
+  ctx.loader.builtins.group = Group
+  Object.assign(ctx.loader.builtins, {
+    '@deepseek-ai/dsh-agent-preset': AgentPreset,
+    '@deepseek-ai/dsh-persona': Persona,
+    '@deepseek-ai/dsh-tool-executor-native': NativeToolExecutor,
+  })
+  await ctx.plugin(AgentPresets, { default: 'standard' })
+  await ctx.plugin({ inject: ['agentPresets'], async* apply(child: Context) { yield await child.agentPresets.register({ id: 'standard', plugins: [] }) } })
+  ctx.tools.register({
+    name: 'host_global_tool',
+    description: 'a tool some Host plugin registers globally',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+    execute: () => Promise.resolve('global'),
+  })
+  await ctx.plugin(McpServerManager, {
+    servers: { fixture: { transport: 'stdio', command: process.execPath, args: [MCP_FIXTURE_SERVER], startupTimeoutMs: 30_000 } },
+  })
+  await vi.waitFor(() => {
+    expect(ctx.mcpManager.list().find(entry => entry.name === 'fixture')?.status.state).toBe('connected')
+  }, { timeout: 30_000 })
+  const patch = load(await readFile(ROLES_PATCH, 'utf8'), { schema: entryListSchema }) as { insert?: { id: string; name: string; config: { id?: string; plugins: { name: string }[] } }[] }[]
+  const row = patch.flatMap(layer => layer.insert ?? []).find(entry => entry.config?.id === ANALYST)
+  if (row === undefined) throw new Error(`roles.patch.yml declares no ${ANALYST} preset`)
+  // Shipped names resolve through the Loader's builtins here, from the profile's node_modules on a Host.
+  const config = { ...row.config, plugins: row.config.plugins.map(child => ({ ...child, name: `cordis:${child.name}` })) }
+  await ctx.loader.create({ id: row.id, name: `cordis:${row.name}`, config })
+  await ctx.loader.await()
 }
 
 type Role = 'admin' | 'member'
@@ -426,5 +482,45 @@ describe('AC1.6 a prompt records the prompting member', () => {
       rpcId: 'member-attributed',
       principal: { kind: 'tenant', tenantId: String(ORGANIZATION), subjectId: '12', roles: ['tenant-member'], displayName: 'member' },
     })
+  })
+})
+
+describe('hc#2270 M7 the AI-analyst preset over HTTP', () => {
+  it('lets a member create a workspace session on it, with no tools although the Host has MCP and global tools', { timeout: 90_000 }, async () => {
+    const host = await boot({ analyst: true })
+    const workspace = await host.ctx.workspaceRegistry.create(host.root)
+    await scopeReady(host, String(workspace.id))
+    const member = assertion(host, 'member')
+    const admin = assertion(host, 'admin')
+
+    const created = await rpc(host, member, 'session/create', { request: { workspaceId: workspace.id, agentPreset: ANALYST } })
+    expect(created.ok, JSON.stringify(created.body)).toBe(true)
+    const value = (created.body as { result: { value: { sessionId: SessionId; agentPreset?: string } } }).result.value
+    expect(value.agentPreset).toBe(ANALYST)
+    const analyst = host.ctx.agents.get(value.sessionId)
+    if (analyst === undefined) throw new Error('created session has no live agent')
+    expect(host.ctx.tools.schemas(analyst).map(row => row.name)).toEqual([])
+    // What the model is offered: the executor's description in the assembled prompt.
+    expect((await host.ctx.systemPrompt.assemble(assembleContextFor(analyst))).tools).toEqual([])
+
+    // Control on the same Host: the default preset does receive both kinds of global tool.
+    const plain = await rpc(host, member, 'session/create', { request: { workspaceId: workspace.id } })
+    expect(plain.ok).toBe(true)
+    const plainId = (plain.body as { result: { value: { sessionId: SessionId } } }).result.value.sessionId
+    const plainAgent = host.ctx.agents.get(plainId)
+    if (plainAgent === undefined) throw new Error('control session has no live agent')
+    const plainTools = (await host.ctx.systemPrompt.assemble(assembleContextFor(plainAgent))).tools.map(row => row.name)
+    expect(plainTools).toContain('host_global_tool')
+    expect(plainTools.some(name => name.startsWith('mcp__fixture__'))).toBe(true)
+
+    // A cwd instead of a workspace names no resource the tenant owns: refused for every tenant role.
+    for (const header of [member, admin]) {
+      expect((await rpc(host, header, 'session/create', { request: { cwd: host.root, agentPreset: ANALYST } })).code).toBe('remote-access/denied')
+    }
+    // session/selectModel is in no tenant role (it would also rewrite the Host default model): refused.
+    for (const header of [member, admin]) {
+      const select = await rpc(host, header, 'session/selectModel', { request: { sessionId: value.sessionId, provider: 'p', model: 'm' } })
+      expect(select.code).toBe('remote-access/denied')
+    }
   })
 })
