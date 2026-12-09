@@ -59,9 +59,10 @@ function home(): { keyFile: string; spoolDir: string } {
   return { keyFile, spoolDir: join(dir, 'usage-spool') }
 }
 
-async function mount(paths: { keyFile: string; spoolDir: string; hcUrl: string }) {
+async function mount(paths: { keyFile: string; spoolDir: string; hcUrl: string }, before?: (ctx: Context) => void) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
+  before?.(ctx)
   const config: emitter.Config = {
     ...paths,
     flushMs: 100,
@@ -123,6 +124,21 @@ describe('workain-usage-emitter plugin', () => {
     // The first backoff is 0.5-1 s.
     await until(() => hc.received.some(r => r.body.records.length > 0) && hc.received.length >= 2, 4000)
     expect(hc.received.at(-1)?.body.records.map(r => r.turn_id)).toEqual(['w2:1'])
+  })
+
+  it('never throws into the session when folding fails', async () => {
+    const hc = await fakeHc(() => 200)
+    let lookups = 0
+    // The workspace lookup runs inside the fold at turn/end; make it throw.
+    const ctx = await mount({ ...home(), hcUrl: hc.url }, (root) => {
+      root.provide('workspaceRegistry', { list: () => { lookups += 1; throw new Error('registry broken') } } as never)
+    })
+    let after = 0
+    ctx.on('session/event', () => { after += 1 })
+    expect(() => { runTurn(ctx, 'w4', 1) }).not.toThrow()
+    // Listeners registered after the emitter still saw every event (cordis emit is stop-on-throw).
+    expect(after).toBe(5)
+    expect(lookups).toBe(1)
   })
 
   it('collects nothing and writes nothing without an hc URL', async () => {

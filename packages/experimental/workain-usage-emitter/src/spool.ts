@@ -12,7 +12,7 @@
  * @module @deepseek-ai/dsh-workain-usage-emitter/src/spool
  */
 
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Spool bounds. */
@@ -30,9 +30,18 @@ export interface Segment {
   readonly file: string
   readonly createdAtMs: number
   records: number
+  /** Half of a segment hc found too large: never merged again, or the split would be undone. */
+  split?: true
 }
 
 const SEGMENT_NAME = /^(\d{15})-(\d+)\.jsonl$/
+
+/** Oldest first: by creation time, then by sequence number, both numerically (`-10` after `-9`). */
+function bySegmentOrder(a: string, b: string): number {
+  const [, ta = '0', sa = '0'] = SEGMENT_NAME.exec(a) ?? []
+  const [, tb = '0', sb = '0'] = SEGMENT_NAME.exec(b) ?? []
+  return Number(ta) - Number(tb) || Number(sa) - Number(sb)
+}
 
 /** The on-disk spool. */
 export class Spool {
@@ -46,7 +55,9 @@ export class Spool {
    */
   constructor(readonly dir: string, private readonly limits: SpoolLimits) {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const names = readdirSync(dir).filter(name => SEGMENT_NAME.test(name)).sort()
+    // `mode` applies only to a directory mkdir creates; tighten one left by an earlier run too.
+    chmodSync(dir, 0o700)
+    const names = readdirSync(dir).filter(name => SEGMENT_NAME.test(name)).sort(bySegmentOrder)
     for (const name of names) {
       const match = SEGMENT_NAME.exec(name)
       /* v8 ignore next -- filtered above */
@@ -71,6 +82,25 @@ export class Spool {
   /** The oldest segment, or `undefined` when the spool is empty. */
   oldest(): Segment | undefined {
     return this.segments[0]
+  }
+
+  /**
+   * Merge the oldest segments into one while they fit a request, so a backlog of small per-tick segments drains at
+   * full batch size. The merged segment is written before the merged-in ones are deleted, so a crash in between can
+   * only resend records (idempotent on hc's side), never lose one.
+   */
+  compactHead(): void {
+    while (this.segments.length > 1) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- length checked
+      const [first, second] = [this.segments[0]!, this.segments[1]!]
+      if (first.split === true || second.split === true) return
+      if (first.records + second.records > this.limits.segmentRecords) return
+      const lines = [...this.lines(first), ...this.lines(second)]
+      this.atomicWrite(first.file, lines)
+      first.records = lines.length
+      this.segments.splice(1, 1)
+      rmSync(join(this.dir, second.file), { force: true })
+    }
   }
 
   /**
@@ -124,7 +154,8 @@ export class Spool {
     this.atomicWrite(second, lines.slice(half))
     this.atomicWrite(segment.file, lines.slice(0, half))
     segment.records = half
-    this.segments.splice(index + 1, 0, { file: second, createdAtMs: segment.createdAtMs, records: lines.length - half })
+    segment.split = true
+    this.segments.splice(index + 1, 0, { file: second, createdAtMs: segment.createdAtMs, records: lines.length - half, split: true })
   }
 
   /**

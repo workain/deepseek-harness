@@ -129,6 +129,14 @@ describe('TurnFolder', () => {
     expect(record?.steps).toBe(2)
   })
 
+  it('sends a cache bucket an attempt did not report as null, never 0', () => {
+    const noCache = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+    const events = twoStepTurn()
+    events[3] = message(900, { step: 1, firstToken: 830, usage: noCache })
+    events[8] = message(2500, { step: 2, firstToken: 1700, usage: noCache })
+    expect(fold(events)[0]?.tokens).toEqual({ input: 200, output: 40, cache_read: null, cache_write: null })
+  })
+
   it('sends null TTFT when the first step produced no token', () => {
     const events = twoStepTurn()
     events[3] = message(900, { step: 1 })

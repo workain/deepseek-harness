@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -70,6 +70,39 @@ describe('Spool', () => {
     reopened.split(first!)
     expect(reopened.lines(reopened.oldest()!).map(l => JSON.parse(l).turn_id)).toEqual(['a'])
     expect(reopened.size).toBe(3)
+  })
+
+  it('merges small head segments up to a batch, but never the halves of a split', () => {
+    const spool = new Spool(tempDir(), { ...LIMITS, segmentRecords: 3 })
+    spool.append([rec('a')], 1000)
+    spool.append([rec('b')], 2000)
+    spool.append([rec('c')], 3000)
+    spool.append([rec('d')], 4000)
+    spool.compactHead()
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- non-empty
+    expect(spool.lines(spool.oldest()!).map(l => JSON.parse(l).turn_id)).toEqual(['a', 'b', 'c'])
+    expect(spool.size).toBe(4)
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- non-empty
+    spool.split(spool.oldest()!)
+    spool.compactHead()
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- non-empty
+    expect(spool.lines(spool.oldest()!).map(l => JSON.parse(l).turn_id)).toEqual(['a', 'b'])
+  })
+
+  it('adopts segments in numeric order across a restart', () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, '000000000001000-10.jsonl'), '{"turn_id":"second"}\n')
+    writeFileSync(join(dir, '000000000001000-9.jsonl'), '{"turn_id":"first"}\n')
+    const spool = new Spool(dir, LIMITS)
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- non-empty
+    expect(spool.lines(spool.oldest()!).map(l => JSON.parse(l).turn_id)).toEqual(['first'])
+  })
+
+  it('tightens an existing spool directory to the owner', () => {
+    const dir = tempDir()
+    chmodSync(dir, 0o755)
+    new Spool(dir, LIMITS)
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
   })
 
   it('drops the oldest records past the count and age bounds', () => {
@@ -154,6 +187,16 @@ describe('UsageSender', () => {
     expect(urls).toEqual(['http://127.0.0.1:8500/hc/api/internal/usage/turns'])
   })
 
+  it('drains a backlog of small segments in one request', async () => {
+    const h = harness([() => json(200, { accepted: ['a', 'b', 'c'] })])
+    h.spool.append([rec('a')], h.nowMs())
+    h.spool.append([rec('b')], h.nowMs() + 1)
+    h.spool.append([rec('c')], h.nowMs() + 2)
+    await h.sender.pump(signal)
+    expect(h.calls).toHaveLength(1)
+    expect(h.spool.size).toBe(0)
+  })
+
   it('keeps records hc did not name', async () => {
     const h = harness([() => json(200, { accepted: ['a'], duplicates: [], rejected: [] })])
     h.spool.append([rec('a'), rec('b')], h.nowMs())
@@ -202,18 +245,32 @@ describe('UsageSender', () => {
     expect(h.sender.nextAttemptAt).toBeGreaterThan(h.nowMs())
   })
 
-  it('drops a malformed batch and splits a too-large one', async () => {
-    const h = harness([
-      () => json(400, { detail: { code: 'malformed', message: 'x' } }),
-      () => json(413, { detail: { code: 'too_large', message: 'x' } }),
-      () => json(200, { accepted: ['b'] }),
-      () => json(200, { accepted: ['c'] }),
-    ])
-    h.spool.append([rec('a')], h.nowMs())
-    h.spool.append([rec('b'), rec('c')], h.nowMs() + 1)
+  it('drops a malformed batch', async () => {
+    const h = harness([() => json(400, { detail: { code: 'malformed', message: 'x' } })])
+    h.spool.append([rec('a'), rec('b')], h.nowMs())
     await h.sender.pump(signal)
-    expect(h.calls.map(c => JSON.parse(c.body).records.map((r: { turn_id: string }) => r.turn_id))).toEqual([['a'], ['b', 'c'], ['b'], ['c']])
+    expect(h.calls).toHaveLength(1)
     expect(h.spool.size).toBe(0)
+  })
+
+  it('splits a too-large batch and does not merge the halves back', async () => {
+    const h = harness([
+      () => json(413, { detail: { code: 'too_large', message: 'x' } }),
+      () => json(200, { accepted: ['a'] }),
+      () => json(200, { accepted: ['b'] }),
+    ])
+    h.spool.append([rec('a'), rec('b')], h.nowMs())
+    await h.sender.pump(signal)
+    expect(h.calls.map(c => JSON.parse(c.body).records.map((r: { turn_id: string }) => r.turn_id))).toEqual([['a', 'b'], ['a'], ['b']])
+    expect(h.spool.size).toBe(0)
+  })
+
+  it('drops a single record hc finds too large', async () => {
+    const h = harness([() => json(413, { detail: { code: 'too_large', message: 'x' } })])
+    h.spool.append([rec('a')], h.nowMs())
+    await h.sender.pump(signal)
+    expect(h.spool.size).toBe(0)
+    expect(h.warnings.join()).toContain('larger than hc accepts')
   })
 
   it('backs off without a usable key file and sends nothing', async () => {

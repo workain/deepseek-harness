@@ -121,6 +121,7 @@ export class UsageSender {
    */
   async pump(signal: AbortSignal): Promise<void> {
     if (this.options.now() < this.nextAttemptAtMs) return
+    this.options.spool.compactHead()
     let segment = this.options.spool.oldest()
     while (segment !== undefined && !signal.aborted) {
       let attempt = await this.send(segment, signal)
@@ -132,6 +133,7 @@ export class UsageSender {
       }
       this.backoffMs = 0
       this.nextAttemptAtMs = 0
+      this.options.spool.compactHead()
       segment = this.options.spool.oldest()
     }
   }
