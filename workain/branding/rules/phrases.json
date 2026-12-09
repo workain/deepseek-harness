@@ -1,0 +1,22 @@
+{
+  "$comment": "Phrase rules over every locale source the web UI ships (inline locales.ts-style files and package locale/*.json). Rules run in order, after the key rewrites. Applied to EVERY language block, not only en/ru: the other dictionaries still ship inside the bundles (only their selection is removed), and check.mjs denies 'DeepSeek Harness' in shipped files regardless of language. Exclusions are structural, see `exclude` below. A rule with zero hits fails the build.",
+  "targets": [
+    ":(glob)packages/*/*/src/**/locales.ts",
+    ":(glob)packages/*/*/src/**/locale.ts",
+    ":(glob)packages/*/*/src/**/guide-locales.ts",
+    ":(glob)packages/*/*/src/**/locales/*.ts",
+    ":(glob)packages/*/*/locale/*.json",
+    ":(exclude,glob)**/tests/**",
+    ":(exclude,glob)**/*.spec.ts",
+    ":(exclude,glob)**/*.test.ts"
+  ],
+  "exclude": {
+    "$comment": "Never rewritten: comment lines, import/export-from and `declare module` lines (package names), and backtick code spans (pairs on one line without ${). Lowercase `dsh` (the CLI binary, package names, paths such as .dsh-created-plugins/, keys such as dsh.keybindings.v1) is never matched because every rule is case-sensitive. The lookarounds keep DSH_* env vars, @scope/dsh-* ids, URLs and dotted/hyphenated identifiers out.",
+    "linePrefixes": ["//", "*", "/*", "import ", "export * from", "declare module"]
+  },
+  "rules": [
+    { "id": "product-name", "why": "the product name, in every language", "pattern": "DeepSeek Harness", "replace": "{{name}}" },
+    { "id": "dsh-word", "why": "DSH as the product name in prose", "pattern": "(?<![\\w@/.$-])DSH(?![\\w/$-])", "replace": "{{name}}" },
+    { "id": "harness-word", "why": "capitalised Harness as the product name ('restart Harness', 'This Harness', 'available in Harness')", "pattern": "(?<![\\w@/.$-])Harness(?![\\w/$-])", "replace": "{{name}}" }
+  ]
+}

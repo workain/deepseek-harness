@@ -1,0 +1,47 @@
+{
+  "$comment": "Exact rewrites of hardcoded text that has no slot and no locale key (design.md 3.2). Each `find` must occur EXACTLY ONCE in its file, else apply.mjs exits 1: that is how an upstream change shows up as a red build instead of a silent regression. {{name}} is brand.json `name`. Fix a failing anchor here, never in the upstream file.",
+  "anchors": [
+    {
+      "id": "boot-wordmark",
+      "why": "loading card wordmark shown before any plugin loads",
+      "file": "packages/client/web/src/boot-page.ts",
+      "find": "this.wordmark = div(css.wordmark, 'HARNESS')",
+      "replace": "this.wordmark = div(css.wordmark, 'WORKAIN')"
+    },
+    {
+      "id": "index-title",
+      "why": "document title before the client sets it (vite also rewrites it to DSH_CLIENT_TITLE)",
+      "file": "apps/web/index.html",
+      "find": "<title>DSH Local Build</title>",
+      "replace": "<title>{{name}}</title>"
+    },
+    {
+      "id": "index-apple-title",
+      "why": "iOS home-screen label",
+      "file": "apps/web/index.html",
+      "find": "<meta name=\"apple-mobile-web-app-title\" content=\"DSH\" />",
+      "replace": "<meta name=\"apple-mobile-web-app-title\" content=\"{{name}}\" />"
+    },
+    {
+      "id": "official-client-title",
+      "why": "DSH_CLIENT_TITLE of the official build profile: the browser tab title and the index.html <title>",
+      "file": "scripts/client-build-environment.ts",
+      "find": "  DSH_CLIENT_TITLE: 'DeepSeek Harness',",
+      "replace": "  DSH_CLIENT_TITLE: '{{name}}',"
+    },
+    {
+      "id": "locale-languages-en-ru",
+      "why": "operator decision 3: only English and Russian are selectable; upstream adds ja/es/fr/de/ru/pt here",
+      "file": "packages/client/locale/src/client/index.ts",
+      "find": "for (const [id, label] of [['ja', '日本語'], ['es', 'Español'], ['fr', 'Français'], ['de', 'Deutsch'], ['ru', 'Русский'], ['pt', 'Português']] as const) {",
+      "replace": "for (const [id, label] of [['ru', 'Русский']] as const) {"
+    },
+    {
+      "id": "locale-no-zh",
+      "why": "zh is a built-in catalog entry (LOCALE_IDS); keep its dictionaries registered but out of the catalog, so neither browser detection nor a stored preference can select it",
+      "file": "packages/client/locale/src/client/index.ts",
+      "find": "    for (const locale of BUILT_IN_LOCALES) this.catalog.set(localeKey(locale.id), locale)",
+      "replace": "    for (const locale of BUILT_IN_LOCALES) if (locale.id !== 'zh') this.catalog.set(localeKey(locale.id), locale)"
+    }
+  ]
+}
