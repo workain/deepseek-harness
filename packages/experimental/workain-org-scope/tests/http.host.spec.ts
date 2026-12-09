@@ -195,7 +195,7 @@ async function boot(options: { readonly analyst?: boolean } = {}): Promise<Host>
     await ctx.plugin(WorkspaceRegistry)
     await ctx.plugin(WorkspaceController, { documentsDirectory: root })
     await ctx.plugin(SettingsController)
-    if (options.analyst === true) await mountAnalystPreset(ctx)
+    if (options.analyst === true) await mountAnalystPreset(ctx, root)
     const plugins = new PluginManagerStandIn(ctx)
     new ScheduleStandIn(ctx)
     new TitlesStandIn(ctx)
@@ -237,7 +237,7 @@ const MCP_FIXTURE_SERVER = fileURLToPath(new URL('../../../mcp/mcp-client/tests/
  * server connected, and the overlay's own `preset-workain-ai-analyst` row mounted by the Loader
  * through the real `@deepseek-ai/dsh-agent-preset` schema.
  */
-async function mountAnalystPreset(ctx: Context): Promise<void> {
+async function mountAnalystPreset(ctx: Context, root: string): Promise<void> {
   ctx.loader.builtins.group = Group
   Object.assign(ctx.loader.builtins, {
     '@deepseek-ai/dsh-agent-preset': AgentPreset,
@@ -264,8 +264,15 @@ async function mountAnalystPreset(ctx: Context): Promise<void> {
   if (row === undefined) throw new Error(`roles.patch.yml declares no ${ANALYST} preset`)
   // Shipped names resolve through the Loader's builtins here, from the profile's node_modules on a Host.
   const config = { ...row.config, plugins: row.config.plugins.map(child => ({ ...child, name: `cordis:${child.name}` })) }
-  await ctx.loader.create({ id: row.id, name: `cordis:${row.name}`, config })
+  // Mounted the way the overlay's `insert` is: an entry list read by the Loader, which keeps each
+  // row's own id (`Loader.create` assigns ids itself). JSON is valid YAML.
+  const file = join(root, 'workain-analyst.cordis.yml')
+  await writeFile(file, JSON.stringify([{ id: row.id, name: `cordis:${row.name}`, config }]))
+  await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(file).href } })
   await ctx.loader.await()
+  const mounted = [...ctx.loader.entries()].find(entry => entry.options.id === row.id)
+  expect(mounted?.options.name).toBe(`cordis:${row.name}`)
+  expect(mounted?.fiber).toBeDefined()
 }
 
 type Role = 'admin' | 'member'
