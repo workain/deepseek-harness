@@ -9,14 +9,14 @@
     "directory": "workain/branding/plugin"
   },
   "type": "module",
-  "main": "lib/index.js",
+  "main": "node.js",
   "exports": {
-    ".": "./lib/index.js",
+    ".": "./node.js",
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
+    "node.js",
     "client.js",
     "cordis.patch.yml"
   ],
