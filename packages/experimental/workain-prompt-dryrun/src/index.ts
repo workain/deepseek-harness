@@ -59,16 +59,22 @@ export { TOKENIZER, textTokens, toolsTokens } from './tokens.ts'
 /** The route's path. */
 export const DRY_RUN_PATH = '/api/workain/system-prompt/dry-run'
 
-/** Deployment configuration. */
+/** Deployment configuration, as written in a profile. */
 export interface Config {
   /**
    * Byte budget for the folder instruction chain, as `@deepseek-ai/dsh-agent-instructions`'
    * `maxBytes` on this Host (dsh-base: 65536). 0 leaves the chain out of the dry-run.
+   * @default 65536
    */
+  readonly agentInstructionsMaxBytes?: number
+}
+
+/** Configuration after schema defaults apply. */
+export interface ResolvedConfig extends Config {
   readonly agentInstructionsMaxBytes: number
 }
 
-export const Config: z<Config> = z.object({
+export const Config: z<Config, ResolvedConfig> = z.object({
   agentInstructionsMaxBytes: z.natural().default(65_536),
 })
 
@@ -85,7 +91,7 @@ function json(status: number, body: unknown): Response {
  * @param config - deployment configuration.
  * @returns the seam.
  */
-export function hostOf(ctx: Context, config: Config): DryRunHost {
+export function hostOf(ctx: Context, config: ResolvedConfig): DryRunHost {
   return {
     assemble: context => ctx.systemPrompt.assemble(context),
     workspaces: () => (ctx.get('workspaceRegistry')?.list() ?? []).map(workspace => ({
@@ -154,7 +160,7 @@ export async function handle(host: DryRunHost, request: Request, log: (error: un
  * @param ctx - owning Host plugin Context.
  * @param config - deployment configuration.
  */
-export function apply(ctx: Context, config: Config): void {
+export function apply(ctx: Context, config: ResolvedConfig): void {
   const host = hostOf(ctx, config)
   ctx.inject(['connection'], (scope) => {
     scope.effect(() => scope.connection.fetch.register({
