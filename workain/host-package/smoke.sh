@@ -154,7 +154,8 @@ CODE=000
 for _ in $(seq 1 180); do
   kill -0 "$HOST_PID" 2>/dev/null || { cat "$SCRATCH/host-roles.log" >&2; echo "FAIL: Host exited during roles boot" >&2; exit 1; }
   CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)"
-  [ "$CODE" != 000 ] && break
+  # 404 is a Host still mounting its plugins (seen under load): keep polling for the overlay's answer.
+  case "$CODE" in 000|404) ;; *) break ;; esac
   sleep 1
 done
 echo "   GET / without an assertion -> $CODE"
@@ -202,4 +203,88 @@ console.log(`   served bundle contains the tree copy of lib/client.js (${built.l
 if grep -iE 'failed to (load|import)|workain-identity: cannot use' "$SCRATCH/host-roles.log"; then
   echo "FAIL: the roles boot logged a plugin failure (above)" >&2; exit 1
 fi
+
+echo "== 6. a new session keeps its workspace and group, as a member sees them, across a restart and a repoint"
+# hc#2270: on dev, members saw every session "fall out" of its workspace and group (fork #42: workspace/follow
+# sent tenants sessionIds: []). Checked from the member's side, the way the client reads it, across the two
+# events a Host lives through: a relaunch (new key and generation, as harness-control writes before every
+# launch) and a repoint (the launch-time installs replayed over the existing profile, as after DSH_HOST_LAUNCHER
+# moves to a new build). Group membership is the better-workspace entry harness-control's import writes into
+# the profile's own patch layer.
+MEMBERSHIP="$(dirname "$0")/membership-smoke.mjs"
+mkdir -p "$SCRATCH/member-ws"
+# The Workspace comes from the owner side (as harness-control's import does); a tenant cannot create one.
+stop_host
+( cd "$SCRATCH/project" && exec setsid node "$BIN" --profile web --no-open --host 127.0.0.1 --port "$PORT" ) \
+  >"$SCRATCH/host-owner.log" 2>&1 &
+HOST_PID=$!
+OWNER_TOKEN=""
+for _ in $(seq 1 180); do
+  kill -0 "$HOST_PID" 2>/dev/null || { cat "$SCRATCH/host-owner.log" >&2; echo "FAIL: owner Host exited during boot" >&2; exit 1; }
+  OWNER_TOKEN="$(sed -n 's/.*[?&]token=\([^ &]*\).*/\1/p' "$SCRATCH/host-owner.log" | tail -1)"
+  [ -n "$OWNER_TOKEN" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)" != 000 ] && break
+  sleep 1
+done
+[ -n "$OWNER_TOKEN" ] || { echo "FAIL: the owner Host printed no launch token" >&2; exit 1; }
+WS_ID="$(PORT="$PORT" OWNER_TOKEN="$OWNER_TOKEN" node "$MEMBERSHIP" workspace "$SCRATCH/member-ws")" || exit 1
+unset OWNER_TOKEN
+stop_host
+GROUP='["Smoke","Members"]'
+# A fresh profile's patch layer is the empty flow list `[]`; entries are appended as a block list instead.
+sed -i '/^\[\]$/d' "$DSH_HOME/profiles/web/cordis.patch.yml"
+cat >>"$DSH_HOME/profiles/web/cordis.patch.yml" <<YAML
+- id: better-workspace
+  name: '@workain/dsh-better-workspace'
+  config:
+    groups:
+      - { path: [Smoke], hcGroupId: 'hc:1' }
+      - { path: [Smoke, Members], hcGroupId: 'hc:1/2' }
+    workspaceGroups:
+      '$WS_ID': [Smoke, Members]
+    workspaceOrder: ['$WS_ID']
+YAML
+STORE="$DSH_HOME/storages/workspace.json"
+membership_check() {
+  ( cd "$SCRATCH/project" && node "$BIN" --profile web --patch "$ROLES" --dump-config ) >"$SCRATCH/config-roles.txt"
+  PORT="$PORT" KEYFILE="$DSH_HOME/.workain/identity.key" DUMP_CONFIG_FILE="$SCRATCH/config-roles.txt" GROUP="$GROUP" \
+    node "$MEMBERSHIP" check "$IDS" || { tail -30 "$SCRATCH/host-roles.log" >&2; exit 1; }
+}
+boot_roles() {
+  # A new key and a higher generation, as harness-control writes before every launch.
+  local hgen="$1"
+  KEY="$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))')"
+  ( umask 077 && printf '{"v":1,"ws":1,"hgen":%s,"key":"%s"}' "$hgen" "$KEY" > "$DSH_HOME/.workain/identity.key" )
+  ( cd "$SCRATCH/project" && exec setsid node "$BIN" --profile web --patch "$ROLES" --no-open --host 127.0.0.1 --port "$PORT" ) \
+    >>"$SCRATCH/host-roles.log" 2>&1 &
+  HOST_PID=$!
+  CODE=000
+  for _ in $(seq 1 180); do
+    kill -0 "$HOST_PID" 2>/dev/null || { tail -40 "$SCRATCH/host-roles.log" >&2; echo "FAIL: Host exited during boot" >&2; exit 1; }
+    CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)"
+    [ "$CODE" = 401 ] && break
+    sleep 1
+  done
+  [ "$CODE" = 401 ] || { echo "FAIL: the relaunched Host did not answer" >&2; exit 1; }
+  sleep 3
+}
+echo "   (a) a member creates a session in it (the new-chat path) and sees it there"
+boot_roles 1
+IDS="$(PORT="$PORT" KEYFILE="$DSH_HOME/.workain/identity.key" node "$MEMBERSHIP" session "$WS_ID")" || { tail -30 "$SCRATCH/host-roles.log" >&2; exit 1; }
+echo "   created $IDS"
+membership_check
+STORE_BEFORE="$(sha256sum "$STORE" | cut -d' ' -f1)"
+echo "   (b) after a relaunch"
+stop_host; boot_roles 2; membership_check
+echo "   (c) after a repoint: bundled plugins and the overlay's links re-installed over this profile"
+stop_host
+( cd "$SCRATCH/project" && node "$BIN" plugin --profile web add "${TGZ[@]}" ) >"$SCRATCH/repoint-add.log" 2>&1 || {
+  cat "$SCRATCH/repoint-add.log" >&2; echo "FAIL: re-installing the bundled plugins exited non-zero" >&2; exit 1; }
+( cd "$SCRATCH/project" && node "$BIN" plugin --profile web add "${ROLE_SPECS[@]}" ) >>"$SCRATCH/repoint-add.log" 2>&1 || {
+  cat "$SCRATCH/repoint-add.log" >&2; echo "FAIL: re-linking the overlay's packages exited non-zero" >&2; exit 1; }
+grep -q "'$WS_ID': \[Smoke, Members\]" "$DSH_HOME/profiles/web/cordis.patch.yml" \
+  || { echo "FAIL: the repoint rewrote the profile patch and dropped the workspace's group" >&2; exit 1; }
+boot_roles 3; membership_check
+[ "$(sha256sum "$STORE" | cut -d' ' -f1)" = "$STORE_BEFORE" ] || echo "   note: storages/workspace.json changed across the relaunches (membership still checked above)"
+stop_host
+
 echo "PASS: smoke $EXPECTED"
