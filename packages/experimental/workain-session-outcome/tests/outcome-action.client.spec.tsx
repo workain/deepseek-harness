@@ -90,6 +90,36 @@ describe('OutcomeAction', () => {
     expect(button.textContent).toBe('Not solved')
   })
 
+  // Dev 2026-12-10: the door answered 502 control_unavailable to a mark and a clear, and the person saw nothing,
+  // because the failure only changed the trigger's tooltip and color.
+  it.each([
+    ['mark', 'Not solved'],
+    ['clear', 'Clear mark'],
+  ] as const)('shows a failed %s as visible text, and clears it on the next try', async (method, item) => {
+    const { api } = fakeApi(view('solved'))
+    const message = 'the Workain control plane is not answering; try again'
+    vi.mocked(api[method]).mockRejectedValueOnce(new OutcomeApiError(502, 'control_unavailable', message))
+    mount(api)
+    const button = await screen.findByRole('button', { name: /Task outcome: Solved/u })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(button)
+    fireEvent.click(screen.getByRole('menuitem', { name: item }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(en['error.failed'].replace('{message}', message))
+    expect(button.textContent).toBe('Solved')
+    fireEvent.click(button)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a refusal over an admin\'s mark as visible text too', async () => {
+    const { api } = fakeApi(view('not_solved', 'user', 'admin'))
+    vi.mocked(api.mark).mockRejectedValueOnce(new OutcomeApiError(409, 'admin_marked', 'x'))
+    mount(api)
+    fireEvent.click(await screen.findByRole('button', { name: /Not solved/u }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Solved' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(en['error.admin_marked'])
+  })
+
   it.each([401, 403, 404, 0])('renders nothing when harness-control answers %i', async (status) => {
     const { api } = fakeApi(new OutcomeApiError(status, 'x', 'x'))
     const { container } = mount(api)
