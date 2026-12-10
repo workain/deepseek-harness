@@ -60,10 +60,13 @@ export const TENANT_SESSION_READ_ROLE: RemoteAccessRole<'session'> = {
   name: 'tenancy:session-read',
   resource: 'session',
   actions: [
+    'session/attachment',
     'session/control',
     'session/events',
     'session/follow',
     'session/list',
+    'session/observeEvent',
+    'session/observeProjections',
     'session/observeState',
     'session/page',
     'session/projections',
@@ -85,7 +88,21 @@ export const TENANT_SESSION_READ_ROLE: RemoteAccessRole<'session'> = {
 export const TENANT_SESSION_WRITE_ROLE: RemoteAccessRole<'session'> = {
   name: 'tenancy:session-write',
   resource: 'session',
-  actions: ['session/prompt', 'session/cancel', 'session/rename'],
+  // harness-control#2270 class sweep: fork takes its cwd and workspace from the SOURCE session
+  // (`commands.ts` `fork`/`forkWorkspace`), never from the caller; updateQueue edits this session's
+  // own queued turns; pin/unpin and insertSessionBefore change where this session is shown. None of
+  // them reads a caller-supplied path or writes Host-wide state. `session/selectModel` is NOT here:
+  // it also saves the Host's GLOBAL default model (`agentDefaultModel.saveSelection`).
+  actions: [
+    'session/prompt',
+    'session/cancel',
+    'session/rename',
+    'session/fork',
+    'session/updateQueue',
+    'workspace/pinSession',
+    'workspace/unpinSession',
+    'workspace/insertSessionBefore',
+  ],
 }
 
 /**
@@ -167,6 +184,19 @@ export const TENANT_SESSION_SPAWN_ROLE: RemoteAccessRole<'session'> = {
   actions: ['session/create'],
 }
 
+/**
+ * The WORKSPACE half of `workspace/insertSessionBefore` (harness-control#2270 class sweep).
+ *
+ * That call names `{ workspaceId, sessionId }` and so resolves both resources; the session half is
+ * in {@link TENANT_SESSION_WRITE_ROLE}. Reordering sessions inside a workspace the tenant owns is a
+ * daily act, so it carries the write condition, not the admin one.
+ */
+export const TENANT_WORKSPACE_WRITE_ROLE: RemoteAccessRole<'workspace'> = {
+  name: 'tenancy:workspace-write',
+  resource: 'workspace',
+  actions: ['workspace/insertSessionBefore'],
+}
+
 /** Following one workspace that holds a session the tenant may see. */
 export const TENANT_WORKSPACE_READ_ROLE: RemoteAccessRole<'workspace'> = {
   name: 'tenancy:workspace-read',
@@ -183,7 +213,14 @@ export const TENANT_WORKSPACE_READ_ROLE: RemoteAccessRole<'workspace'> = {
 export const TENANT_WORKSPACE_ADMIN_ROLE: RemoteAccessRole<'workspace'> = {
   name: 'tenancy:workspace-admin',
   resource: 'workspace',
-  actions: ['workspace/archiveSession', 'workspace/unarchiveSession', 'workspace/delete', 'workspace/rename'],
+  actions: [
+    'workspace/archiveSession',
+    'workspace/unarchiveSession',
+    'workspace/delete',
+    'workspace/rename',
+    // Reorders the organization's workspace list for everyone: an admin act, like rename.
+    'workspace/insertBefore',
+  ],
 }
 
 /** Every role this package binds. */
@@ -195,6 +232,7 @@ export const TENANT_ROLES = [
   TENANT_SESSION_SPAWN_ROLE,
   TENANT_WORKSPACE_READ_ROLE,
   TENANT_WORKSPACE_SPAWN_ROLE,
+  TENANT_WORKSPACE_WRITE_ROLE,
   TENANT_WORKSPACE_ADMIN_ROLE,
 ] as const
 

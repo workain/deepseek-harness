@@ -35,9 +35,12 @@ import {
   ORG_ADMIN_HOST_ROLE,
   ORG_ADMIN_PLUGIN_ROLE,
   ORG_ADMIN_SESSION_ROLE,
+  ORG_MEMBER_FILES_ROLE,
   ORG_MEMBER_PLUGIN_ROLE,
   ORG_MEMBER_PLUGIN_SESSION_ROLE,
+  ORG_MEMBER_SESSION_ROLE,
 } from './roles.ts'
+import { fileCallContained, type Realpath } from './files.ts'
 
 export {
   ORG_ADMIN_HOST_REFUSED,
@@ -45,8 +48,12 @@ export {
   ORG_ADMIN_PLUGIN_ROLE,
   ORG_ADMIN_SESSION_ROLE,
   ORG_MEMBER_PLUGIN_ROLE,
+  ORG_MEMBER_FILES_ROLE,
   ORG_MEMBER_PLUGIN_SESSION_ROLE,
+  ORG_MEMBER_SESSION_ROLE,
+  ORG_TENANT_UI_REFUSED,
 } from './roles.ts'
+export { containedIn, fileCallContained, requestedPaths, type Realpath } from './files.ts'
 export { FETCH_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience } from './routes.ts'
 
 /** Deployment configuration. */
@@ -66,7 +73,12 @@ export const Config: z<Config> = z.object({
  * @returns for a member, the daily-use plugin roles; for an admin, those plus the Host-admin and
  *   admin plugin roles; nothing for any other role.
  */
-export function orgBindings(principal: TenantPrincipal, sessionIds: readonly string[]): readonly RemoteAccessBinding[] {
+export function orgBindings(
+  principal: TenantPrincipal,
+  sessionIds: readonly string[],
+  rootOf: (sessionId: string) => string | undefined = () => undefined,
+  realpath?: Realpath,
+): readonly RemoteAccessBinding[] {
   const admin = hasRole(principal, 'tenant-admin')
   if (!admin && !hasRole(principal, 'tenant-member')) return []
   // Session ids are opaque strings in the scope store; brand at this boundary, as tenancy does.
@@ -74,6 +86,16 @@ export function orgBindings(principal: TenantPrincipal, sessionIds: readonly str
   const bindings: RemoteAccessBinding[] = [
     { role: ORG_MEMBER_PLUGIN_ROLE, resource: { kind: 'global' } },
     ...sessions.map(resource => ({ role: ORG_MEMBER_PLUGIN_SESSION_ROLE, resource })),
+    ...sessions.map(resource => ({ role: ORG_MEMBER_SESSION_ROLE, resource })),
+    // harness-control#2270: file reads only inside the session's own workspace root (files.ts).
+    ...sessions.map(resource => ({
+      role: ORG_MEMBER_FILES_ROLE,
+      resource,
+      condition: ({ action, args }: { readonly action: string; readonly args?: Readonly<Record<string, unknown>> }) =>
+        fileCallContained(action, args, rootOf(resource.id), realpath)
+          ? { kind: 'allow' as const }
+          : { kind: 'deny' as const, reason: 'tenant-path-outside-workspace' },
+    })),
   ]
   if (admin) {
     bindings.push(
@@ -96,7 +118,8 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`workain-org-scope: refreshMs (${config.refreshMs}) must be shorter than tenancy scopeMaxAgeMs (${store.maxAgeMs})`)
   }
   ctx.effect(() => ctx.tenantBindings.register(
-    principal => orgBindings(principal, store.sessionIds(principal.tenantId)),
+    principal => orgBindings(principal, store.sessionIds(principal.tenantId), sessionId =>
+      ctx.get('workspaceRegistry')?.list().find(workspace => workspace.sessionIds.includes(sessionId as SessionId))?.path),
   ), 'workain-org-scope: organization role bindings')
 
   const tenantId = ctx.workainIdentity.organizationId

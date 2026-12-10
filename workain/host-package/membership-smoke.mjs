@@ -13,6 +13,9 @@
 //                    Host's own RPC, the new-chat path; then, as a member and as an admin, create again naming
 //                    that blank Session (the client's blank-reuse path) and require the same id back; print
 //                    {"workspaceId","sessionId"} as JSON.
+//   core <json>    as an organization MEMBER (and ADMIN for the refusals), the Files panel's calls inside the
+//                  workspace WS_DIR, the escapes that must be refused (identity.key, .credentials.yaml, /etc,
+//                  ../, a symlink out), and the other daily session actions (harness-control#2270).
 //   check <json>   as an organization MEMBER, open workspace/follow and require that the baseline names the
 //                  Workspace with the Session in its sessionIds; and, when GROUP is set, that the composed
 //                  better-workspace config (`--dump-config`) still files the Workspace under that group path.
@@ -21,6 +24,7 @@
 // Env: PORT, KEYFILE (DSH_HOME/.workain/identity.key). check also: DUMP_CONFIG_FILE, GROUP (JSON array path).
 import { createHmac, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 
 const port = process.env.PORT
 const key = process.env.KEYFILE ? JSON.parse(readFileSync(process.env.KEYFILE, 'utf8')) : undefined
@@ -44,12 +48,57 @@ async function ownerCookie() {
 }
 
 async function call(role, endpoint, request) {
+  return callArgs(role, endpoint, { request })
+}
+
+/** One RPC with its raw named arguments; returns the decoded `{ ok, value | error }` without failing. */
+async function rawCall(role, endpoint, args) {
   const rpcId = randomUUID()
   const auth = role === 'owner' ? { cookie: await ownerCookie() } : { 'x-workain-assertion': assertion(role) }
   const response = await fetch(`http://127.0.0.1:${port}/api/${endpoint}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...auth, origin: `http://127.0.0.1:${port}` },
-    body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload: { args: { request } } }),
+    body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload: { args } }),
+  })
+  const text = await response.text()
+  let result
+  try { result = JSON.parse(text) } catch { result = undefined }
+  result = result?.result ?? result
+  return { status: response.status, text, result }
+}
+
+/** Require one call to be refused by remote access with `reason`. */
+async function expectDenied(role, endpoint, args, reason) {
+  const { text } = await rawCall(role, endpoint, args)
+  if (!text.includes('remote-access/denied') || !text.includes(reason)) {
+    fail(`${endpoint} as ${role} with ${JSON.stringify(args).slice(0, 200)} was not refused ${reason}: ${text.slice(0, 300)}`)
+  }
+}
+
+/** Open one stream over remote.mux and resolve on its first item, reject on an error frame. */
+function firstItem(role, endpoint, args) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/remote.mux`, { headers: { 'x-workain-assertion': assertion(role), origin: `http://127.0.0.1:${port}` } })
+    const streamId = randomUUID()
+    const timer = setTimeout(() => { socket.close(); reject(new Error(`no ${endpoint} item within 20s`)) }, 20_000)
+    socket.onopen = () => socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } }))
+    socket.onerror = () => { clearTimeout(timer); reject(new Error('remote.mux refused the connection')) }
+    socket.onmessage = (event) => {
+      const frame = JSON.parse(String(event.data))
+      if (frame.streamId !== streamId) return
+      if (frame.type === 'error') { clearTimeout(timer); socket.close(); reject(new Error(`${endpoint}: ${JSON.stringify(frame.error)}`)); return }
+      if (frame.type === 'item') { clearTimeout(timer); socket.close(); resolve(frame.value) }
+    }
+  })
+}
+
+async function callArgs(role, endpoint, args) {
+  const rpcId = randomUUID()
+  const auth = role === 'owner' ? { cookie: await ownerCookie() } : { 'x-workain-assertion': assertion(role) }
+  const response = await fetch(`http://127.0.0.1:${port}/api/${endpoint}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...auth, origin: `http://127.0.0.1:${port}` },
+    body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload: { args } }),
   })
   const text = await response.text()
   if (!response.ok) fail(`${endpoint} as ${role} -> HTTP ${response.status}: ${text.slice(0, 300)}`)
@@ -119,6 +168,36 @@ if (command === 'workspace') {
     if (!ok) fail(`the composed better-workspace config no longer files ${workspaceId} under ${JSON.stringify(want)}`)
     console.log(`   composed config files ${workspaceId} under ${JSON.stringify(want)}`)
   }
+} else if (command === 'core') {
+  // harness-control#2270 class sweep: as a MEMBER, the Files panel's calls on the session's own
+  // workspace (absolute cwd, as the panel sends it), the escapes that must stay refused, and the other
+  // daily session actions. WS_DIR is the workspace directory; KEYFILE sits in DSH_HOME/.workain.
+  const { workspaceId, sessionId } = JSON.parse(argument)
+  const root = process.env.WS_DIR
+  const scope = { workspaceFileScopeId: sessionId }
+  const listing = await callArgs('member', 'workspaceFiles/list', { ...scope, path: root })
+  if (!JSON.stringify(listing).includes('smoke.txt')) fail(`workspaceFiles/list of ${root} does not show smoke.txt: ${JSON.stringify(listing).slice(0, 300)}`)
+  await callArgs('member', 'workspaceFiles/stat', { ...scope, path: `${root}/smoke.txt` })
+  const page = await callArgs('member', 'workspaceFiles/read', { ...scope, path: 'smoke.txt', range: {} })
+  if (!String(page.text).includes('hc2270')) fail(`workspaceFiles/read returned ${JSON.stringify(page).slice(0, 200)}`)
+  await callArgs('member', 'workspaceFiles/readBytes', { ...scope, path: 'smoke.txt', options: {} })
+  await callArgs('member', 'workspaceFiles/search', { ...scope, request: { query: 'smoke', excludedPaths: [], includeHidden: false } })
+  try { await firstItem('member', 'workspaceFiles/changes', { ...scope, path: root }) } catch (error) { fail(error.message) }
+  console.log('   member: workspaceFiles list/stat/read/readBytes/search/changes inside the workspace')
+  const home = dirname(dirname(process.env.KEYFILE))
+  for (const path of [process.env.KEYFILE, `${home}/.credentials.yaml`, '/etc/passwd', '../escape.txt', 'key-link']) {
+    await expectDenied('member', 'workspaceFiles/read', { ...scope, path, range: {} }, 'tenant-path-outside-workspace')
+    await expectDenied('admin', 'workspaceFiles/readBytes', { ...scope, path, options: {} }, 'tenant-path-outside-workspace')
+  }
+  await expectDenied('member', 'workspaceFiles/list', { ...scope, path: home }, 'tenant-path-outside-workspace')
+  console.log('   member and admin: identity.key, .credentials.yaml, /etc, ../ and a symlink escape are refused')
+  await call('member', 'workspace/pinSession', { sessionId })
+  await call('member', 'workspace/unpinSession', { sessionId })
+  await call('member', 'workspace/insertSessionBefore', { workspaceId, sessionId })
+  await call('member', 'messageFeedback/list', { sessionId })
+  await call('member', 'session/projections', { sessionId })
+  await expectDenied('member', 'session/selectModel', { request: { sessionId, provider: 'x', model: 'y' } }, 'tenant-action-not-granted')
+  console.log('   member: pin/unpin, insertSessionBefore, messageFeedback/list, projections; selectModel stays refused')
 } else {
   fail(`usage: membership-smoke.mjs workspace <dir> | session <workspaceId> | check <json>`)
 }
