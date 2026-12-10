@@ -272,6 +272,14 @@ boot_roles 1
 IDS="$(PORT="$PORT" KEYFILE="$DSH_HOME/.workain/identity.key" node "$MEMBERSHIP" session "$WS_ID")" || { tail -30 "$SCRATCH/host-roles.log" >&2; exit 1; }
 echo "   created $IDS"
 membership_check
+echo "   (a2) a member uses the Files panel and the daily session actions; escapes are refused"
+printf 'hc2270 smoke\n' > "$SCRATCH/member-ws/smoke.txt"
+printf 'outside\n' > "$SCRATCH/escape.txt"
+ln -sfn "$DSH_HOME/.workain/identity.key" "$SCRATCH/member-ws/key-link"
+mkdir -p "$DSH_HOME/.workain/sub" && ln -sfn "$DSH_HOME/.workain/sub" "$SCRATCH/member-ws/out-link"
+mkdir -p "$SCRATCH/member-ws/a" && ln -sfn .. "$SCRATCH/member-ws/a/up"
+PORT="$PORT" KEYFILE="$DSH_HOME/.workain/identity.key" WS_DIR="$SCRATCH/member-ws" node "$MEMBERSHIP" core "$IDS" \
+  || { tail -30 "$SCRATCH/host-roles.log" >&2; exit 1; }
 STORE_BEFORE="$(sha256sum "$STORE" | cut -d' ' -f1)"
 echo "   (b) after a relaunch"
 stop_host; boot_roles 2; membership_check
