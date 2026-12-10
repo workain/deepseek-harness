@@ -45,7 +45,17 @@ export const TENANT_GLOBAL_ROLE: RemoteAccessRole<'global'> = {
   ],
 }
 
-/** Reading one session the tenant may see, and the forwarded notifications about it. */
+/**
+ * Reading one session the tenant may see, and the forwarded notifications about it.
+ *
+ * `workspace/follow` is here as well as on the workspace: the Workspace controller filters each
+ * Workspace's `sessionIds` (and the archived/pinned lists) through `allows({kind:'session', id})`
+ * under its OWN action, `workspace/follow`. Without this action every session id was dropped for
+ * every tenant, so a member's Workspaces arrived with `sessionIds: []`, the new-chat hero found no
+ * Workspace owning the blank Session it had just created, and the picker fell back to "Choose
+ * workspace" after each pick (harness-control#2270). liveshare's viewer session role carries the
+ * same action for the same reason.
+ */
 export const TENANT_SESSION_READ_ROLE: RemoteAccessRole<'session'> = {
   name: 'tenancy:session-read',
   resource: 'session',
@@ -59,6 +69,7 @@ export const TENANT_SESSION_READ_ROLE: RemoteAccessRole<'session'> = {
     'session/projections',
     'session/state',
     'session/wait',
+    'workspace/follow',
     'event:api-session/activity',
     'event:api-session/status',
   ],
