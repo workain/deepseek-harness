@@ -114,6 +114,7 @@ export function OutcomeAction({ sessionId, api, t }: OutcomeActionProps): ReactN
         disabled={busy}
         onClick={() => {
           // Open: the first click is the common action, marking solved.
+          setError(undefined)
           if (view.state === 'open') void run(() => api.mark(sessionId, true))
           else setMenu(open => !open)
         }}
@@ -133,6 +134,8 @@ export function OutcomeAction({ sessionId, api, t }: OutcomeActionProps): ReactN
           )}
         </span>
       )}
+      {/* A failed write must be seen: a tooltip and a color alone read as "nothing happened" (hc#2270 M5, dev 2026-12-10). */}
+      {error !== undefined && <span className={css.error} role="alert">{error}</span>}
     </span>
   )
 }
