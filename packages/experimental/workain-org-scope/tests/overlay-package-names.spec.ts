@@ -45,9 +45,12 @@ function treePackages(): Set<string> {
 
 /** What harness-control's `_roles_package_names` extracts: each hit, one pair of matching quotes removed. */
 function hcNames(text: string): string[] {
-  return [...text.matchAll(HC_PATCH_NAME_LINE)].map(([, raw]) => {
+  return [...text.matchAll(HC_PATCH_NAME_LINE)].map(([line, raw]) => {
+    // The pattern always captures group 1; a miss means the copy above no longer matches hc's, so fail loudly.
+    if (raw === undefined) throw new Error(`hc name pattern matched without its value group: ${JSON.stringify(line)}`)
     const value = raw.trim()
-    return value.length >= 2 && value[0] === value.at(-1) && '\'"'.includes(value[0]) ? value.slice(1, -1) : value
+    const quote = value[0]
+    return value.length >= 2 && quote !== undefined && quote === value.at(-1) && '\'"'.includes(quote) ? value.slice(1, -1) : value
   })
 }
 
