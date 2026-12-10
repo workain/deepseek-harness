@@ -91,6 +91,34 @@
       "file": "packages/util/official-bundles/src/plugin-manager.ts",
       "find": "export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([",
       "replace": "export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([\n  '@deepseek-ai/dsh-experimental-badge-skill-bundle',"
+    },
+    {
+      "id": "hero-no-beta-badge",
+      "why": "operator 2026-12-10: remove the Beta chip beside the home headline (upstream's Preview badge)",
+      "file": "packages/client/ui-conversation/src/client/skeleton/EmptyHero.tsx",
+      "find": "            <span className={css.previewBadge}>{t('hero.preview')}</span>\n",
+      "replace": ""
+    },
+    {
+      "id": "favicon-dark-cache-bust",
+      "why": "operator 2026-12-10: browsers kept DeepSeek's cached favicon because the URL is unchanged; a new URL forces a refetch. Bump the version when the icon changes.",
+      "file": "apps/web/index.html",
+      "find": "href=\"/favicon-dark.svg\"",
+      "replace": "href=\"/favicon-dark.svg?v=workain1\""
+    },
+    {
+      "id": "favicon-light-cache-bust",
+      "why": "see favicon-dark-cache-bust",
+      "file": "apps/web/index.html",
+      "find": "href=\"/favicon.svg\"",
+      "replace": "href=\"/favicon.svg?v=workain1\""
+    },
+    {
+      "id": "apple-touch-icon-cache-bust",
+      "why": "see favicon-dark-cache-bust",
+      "file": "apps/web/index.html",
+      "find": "href=\"/apple-touch-icon.png\"",
+      "replace": "href=\"/apple-touch-icon.png?v=workain1\""
     }
   ]
 }

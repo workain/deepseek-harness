@@ -31,3 +31,10 @@
 - id: ui-account-notifications
   name: '@deepseek-ai/dsh-client-ui-account-notifications'
   disabled: true
+
+# Settings -> General "Upload Session Log when using the official model API / Help improve DeepSeek
+# models and products" and its upload toast. The upload itself is off on every Host
+# (DSH_TELEMETRY_DISABLED=1, harness-control#2371); operator 2026-12-10: no DeepSeek mention in Settings.
+- id: ui-settings-session-log
+  name: '@deepseek-ai/dsh-client-ui-settings-session-log'
+  disabled: true
