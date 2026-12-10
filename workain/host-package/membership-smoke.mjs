@@ -51,6 +51,23 @@ async function call(role, endpoint, request) {
   return callArgs(role, endpoint, { request })
 }
 
+/**
+ * Decode one RPC response the way the web client does (`client/connection/src/client/rpc.ts`): a JSON
+ * envelope, or -- when the result carries bytes (`workspaceFiles/readBytes` and the like) -- a
+ * `multipart/form-data` body whose `metadata` part is the JSON envelope and whose other parts are the
+ * bytes (`rpc-host.ts` `fullResponse`). Returns the envelope text and the byte parts (Blobs).
+ * Build 32's smoke failed exactly here: it parsed a multipart body as JSON (hc#2270).
+ */
+async function decodeResponse(response) {
+  const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (mediaType !== 'multipart/form-data') return { text: await response.text(), byteParts: 0, bytes: [] }
+  const form = await response.formData()
+  const metadata = form.get('metadata')
+  if (typeof metadata !== 'string') fail(`multipart RPC response without a metadata part (content-type ${mediaType})`)
+  const bytes = [...form.entries()].filter(([name]) => name !== 'metadata').map(([, part]) => part)
+  return { text: metadata, byteParts: bytes.length, bytes }
+}
+
 /** One RPC with its raw named arguments; returns the decoded `{ ok, value | error }` without failing. */
 async function rawCall(role, endpoint, args) {
   const rpcId = randomUUID()
@@ -60,17 +77,17 @@ async function rawCall(role, endpoint, args) {
     headers: { 'content-type': 'application/json', ...auth, origin: `http://127.0.0.1:${port}` },
     body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload: { args } }),
   })
-  const text = await response.text()
+  const { text, byteParts, bytes } = await decodeResponse(response)
   let result
   try { result = JSON.parse(text) } catch { result = undefined }
   result = result?.result ?? result
-  return { status: response.status, text, result }
+  return { status: response.status, text, result, byteParts, bytes }
 }
 
 /** Require one call to be refused by remote access with `reason`. */
 async function expectDenied(role, endpoint, args, reason) {
-  const { text } = await rawCall(role, endpoint, args)
-  if (!text.includes('remote-access/denied') || !text.includes(reason)) {
+  const { text, byteParts } = await rawCall(role, endpoint, args)
+  if (byteParts > 0 || !text.includes('remote-access/denied') || !text.includes(reason)) {
     fail(`${endpoint} as ${role} with ${JSON.stringify(args).slice(0, 200)} was not refused ${reason}: ${text.slice(0, 300)}`)
   }
 }
@@ -100,9 +117,10 @@ async function callArgs(role, endpoint, args) {
     headers: { 'content-type': 'application/json', ...auth, origin: `http://127.0.0.1:${port}` },
     body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload: { args } }),
   })
-  const text = await response.text()
+  const { text } = await decodeResponse(response)
   if (!response.ok) fail(`${endpoint} as ${role} -> HTTP ${response.status}: ${text.slice(0, 300)}`)
-  const body = JSON.parse(text)
+  let body
+  try { body = JSON.parse(text) } catch { fail(`${endpoint} as ${role} -> not a JSON envelope: ${text.slice(0, 120)}`) }
   const result = body.result ?? body
   if (result.ok === false || result.error !== undefined) fail(`${endpoint} as ${role} -> ${text.slice(0, 300)}`)
   return result.value ?? result
@@ -180,7 +198,10 @@ if (command === 'workspace') {
   await callArgs('member', 'workspaceFiles/stat', { ...scope, path: `${root}/smoke.txt` })
   const page = await callArgs('member', 'workspaceFiles/read', { ...scope, path: 'smoke.txt', range: {} })
   if (!String(page.text).includes('hc2270')) fail(`workspaceFiles/read returned ${JSON.stringify(page).slice(0, 200)}`)
-  await callArgs('member', 'workspaceFiles/readBytes', { ...scope, path: 'smoke.txt', options: {} })
+  const bytes = await rawCall('member', 'workspaceFiles/readBytes', { ...scope, path: 'smoke.txt', options: {} })
+  if (bytes.result?.ok !== true || bytes.byteParts !== 1) fail(`workspaceFiles/readBytes did not return one bytes part: ${bytes.text.slice(0, 300)}`)
+  const content = await bytes.bytes[0].text()
+  if (!content.includes('hc2270')) fail(`workspaceFiles/readBytes bytes part is not smoke.txt: ${JSON.stringify(content.slice(0, 120))}`)
   await callArgs('member', 'workspaceFiles/search', { ...scope, request: { query: 'smoke', excludedPaths: [], includeHidden: false } })
   try { await firstItem('member', 'workspaceFiles/changes', { ...scope, path: root }) } catch (error) { fail(error.message) }
   console.log('   member: workspaceFiles list/stat/read/readBytes/search/changes inside the workspace')
