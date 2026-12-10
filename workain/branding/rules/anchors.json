@@ -84,6 +84,13 @@
       "file": "packages/api/workspace-controller/src/default-directory.ts",
       "find": "return paths.join(directory, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY)",
       "replace": "return paths.join(directory, 'workain', DEFAULT_WORKSPACE_DIRECTORY)"
+    },
+    {
+      "id": "hide-badge-skill-bundle",
+      "why": "operator 2026-12-10: remove the 'Powered by DSH' badge skill from the plugin manager catalog. HIDDEN_BUNDLES keeps the package shipped (workspace constraints and profile checks unchanged) but the plugin manager page never lists it; it ships disabled, so no model-visible content either.",
+      "file": "packages/util/official-bundles/src/plugin-manager.ts",
+      "find": "export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([",
+      "replace": "export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([\n  '@deepseek-ai/dsh-experimental-badge-skill-bundle',"
     }
   ]
 }
