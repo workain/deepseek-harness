@@ -88,8 +88,9 @@ test('the brand plugin registers its occupants below upstream priority and overr
   assert.deepEqual([...plugin.inject], ['slots']) // the module runs in its own realm: compare by value
   plugin.apply(ctx)
   const names = registrations.map(r => `${r.options.name}${r.options.id ? `#${r.options.id}` : ''}`)
-  assert.deepEqual(names, ['sidebar.brand.mark', 'sidebar.brand.name', 'conversation.hero.brand.mark', 'conversation.hero.frame#pixel-whale', 'settings.onboarding#welcome-notice'])
-  for (const r of registrations) assert.ok(r.options.priority < 0, `${r.options.name} must shadow the upstream occupant (priority < 0)`)
+  assert.deepEqual(names, ['sidebar.brand.mark', 'sidebar.brand.name', 'conversation.hero.brand.mark', 'conversation.hero.frame#pixel-whale', 'settings.onboarding#welcome-notice', 'sidebar.footer.action#workain-account'])
+  // Single-occupant slots shadow upstream; the footer action is a list entry beside upstream's.
+  for (const r of registrations.filter(r => r.options.name !== 'sidebar.footer.action')) assert.ok(r.options.priority < 0, `${r.options.name} must shadow the upstream occupant (priority < 0)`)
   assert.equal(overrides.source, '@workain/dsh-brand')
   assert.deepEqual(JSON.parse(JSON.stringify(overrides.tokens)), brand.theme.tokens)
   // The preview-notice occupant completes its step instead of rendering anything.
@@ -101,4 +102,77 @@ test('the brand plugin registers its occupants below upstream priority and overr
   const [, props] = registrations[0].component({ size: 24 })
   assert.equal(props.style.width, '24px')
   assert.match(props.dangerouslySetInnerHTML.__html, /^<svg width="100%" height="100%"/)
+})
+
+/** Load the plugin with a fake DOM and React whose `open` state is `open`; returns the account row component. */
+function accountRow({ badge, open = false, lang = 'ru' }) {
+  let loaded
+  const doc = { documentElement: { lang }, getElementById: id => (id === '__hc_door_id' ? badge : null), head: { appendChild() {} }, createElement: () => ({ setAttribute() {}, remove() {} }), addEventListener() {}, removeEventListener() {} }
+  vm.runInNewContext(readFileSync(join(here, '../plugin/client.js'), 'utf8'), { window: { __ModuleLoader__: { load: (m) => { loaded = m } } }, document: doc })
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+    useState: init => [typeof init === 'function' ? init() : (init === false ? open : init), () => {}],
+    useRef: () => ({ current: null }),
+    useEffect: () => {},
+  }
+  const plugin = loaded.factory(() => react)
+  let row
+  plugin.apply({ effect: fn => fn(), slots: { inject: (_n, fn) => fn(), register: (o, c) => { if (o.id === 'workain-account') row = c; return () => {} } }, inject() {} })
+  return row
+}
+function find(node, pred, out = []) {
+  if (!node || typeof node !== 'object') return out
+  if (pred(node)) out.push(node)
+  for (const c of node.children || []) find(c, pred, out)
+  return out
+}
+function text(node) { return typeof node === 'string' ? node : (node && node.children ? node.children.map(text).join('') : '') }
+function fakeForm(action, label) {
+  const form = { submitted: 0, getAttribute: k => (k === 'action' ? action : null), requestSubmit() { this.submitted += 1 }, querySelector: () => (label ? { textContent: label } : null) }
+  return form
+}
+function fakeBadge({ user = 'max', org = 'Workain Lab', orgs = [] } = {}) {
+  const signOut = fakeForm('/_frontdoor/logout')
+  const switches = orgs.map(o => fakeForm('/_frontdoor/select-workspace', o))
+  return {
+    signOut, switches,
+    children: [{ tagName: 'SPAN' }, { tagName: 'B', textContent: user }, { tagName: 'SPAN' }, { tagName: 'B', textContent: org }],
+    querySelectorAll: sel => (sel === 'form' ? [...switches, signOut] : sel === '#__hc_door_orgs form' ? switches : []),
+  }
+}
+
+test('the account row renders nothing when the page did not come through the front door', () => {
+  const Row = accountRow({ badge: null })
+  assert.equal(Row({ wide: true }), null)
+})
+
+test('the account row shows the door badge user and organization, and its menu submits the door forms', () => {
+  const badge = fakeBadge({ orgs: ['Acme', 'Beta Org'] })
+  const closed = accountRow({ badge })({ wide: true })
+  assert.match(text(closed), /max/)
+  assert.match(text(closed), /Workain Lab/)
+  assert.equal(find(closed, n => n.props && n.props['data-testid'] === 'workain-account-menu').length, 0)
+  const tree = accountRow({ badge, open: true })({ wide: true })
+  const switches = find(tree, n => n.props && n.props['data-testid'] === 'workain-account-switch')
+  assert.deepEqual(switches.map(text), ['Acme', 'Beta Org'])
+  assert.match(text(tree), /Сменить организацию/)
+  switches[1].props.onClick()
+  assert.equal(badge.switches[1].submitted, 1)
+  assert.equal(badge.switches[0].submitted, 0)
+  const [signOut] = find(tree, n => n.props && n.props['data-testid'] === 'workain-account-signout')
+  assert.equal(text(signOut), 'Выйти')
+  signOut.props.onClick()
+  assert.equal(badge.signOut.submitted, 1)
+  // English, one organization: no switch section, and the rail shows only the avatar.
+  const one = fakeBadge()
+  const en = accountRow({ badge: one, open: true, lang: 'en' })({ wide: false })
+  assert.equal(find(en, n => n.props && n.props['data-testid'] === 'workain-account-switch').length, 0)
+  assert.match(text(en), /Sign out/)
+  assert.equal(find(en, n => n.props && n.props.className === 'wk-acct-txt').length, 0)
+})
+
+test('the account row ignores a badge without its sign-out form', () => {
+  const badge = fakeBadge()
+  badge.querySelectorAll = () => []
+  assert.equal(accountRow({ badge })({ wide: true }), null)
 })
