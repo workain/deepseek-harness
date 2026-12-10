@@ -228,5 +228,8 @@ export const ORG_TENANT_UI_REFUSED: Readonly<Partial<Record<RemoteAccessAction, 
   'agentPresets/list': 'the roster includes the instance AI-analyst preset; preset choice for members is an open product question (follow-up)',
   'agentPresets/read': 'dumps a preset\'s plugin configuration, which may carry Host configuration values',
   'agentPresets/select': 'would let a member switch a session to any preset, the AI-analyst one included; same open question as agentPresets/list',
+  'workspace/insertBefore': 'does not scope-check beforeWorkspaceId and returns the full Host workspace order; needs a scope check and a filtered response (follow-up)',
+  'workspace/pinSession': 'returns the Host\'s complete pin set, other tenants\' sessions included; needs a filtered response (follow-up)',
+  'workspace/unpinSession': 'returns the Host\'s complete pin set, other tenants\' sessions included; needs a filtered response (follow-up)',
   'officeKit/generation': 'Host renderer generation counter, global; not needed to render a file',
 }

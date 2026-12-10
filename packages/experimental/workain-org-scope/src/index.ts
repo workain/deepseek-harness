@@ -53,7 +53,7 @@ export {
   ORG_MEMBER_SESSION_ROLE,
   ORG_TENANT_UI_REFUSED,
 } from './roles.ts'
-export { containedIn, fileCallContained, requestedPaths, type Realpath } from './files.ts'
+export { containedIn, fileCallContained, hostTarget, type Realpath } from './files.ts'
 export { FETCH_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience } from './routes.ts'
 
 /** Deployment configuration. */
@@ -108,6 +108,24 @@ export function orgBindings(
 }
 
 /**
+ * The root a tenant's file reads are contained in: the path of the workspace holding the session.
+ *
+ * The Host resolves file paths against the session's header `cwd` (the `workspaceFileScope` lookup).
+ * The two are equal for every session `session/create { workspaceId }` and `session/fork` make; when
+ * a live session's `cwd` is known and differs, the check would be deciding about a different tree
+ * than the Host reads, so no root is returned and every file read is refused (ROAST R1 hardening).
+ * @param ctx - owning Host plugin Context.
+ * @param sessionId - the session the call names.
+ * @returns the workspace path, or `undefined` to refuse.
+ */
+function fileRootOf(ctx: Context, sessionId: string): string | undefined {
+  const root = ctx.get('workspaceRegistry')?.list().find(workspace => workspace.sessionIds.includes(sessionId as SessionId))?.path
+  if (root === undefined) return undefined
+  const cwd = ctx.get('sessions')?.get(sessionId as SessionId)?.header.cwd
+  return cwd === undefined || cwd === root ? root : undefined
+}
+
+/**
  * Mount the organization scope feeder and the Host-admin role.
  * @param ctx - owning Host plugin Context.
  * @param config - deployment configuration.
@@ -118,8 +136,7 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`workain-org-scope: refreshMs (${config.refreshMs}) must be shorter than tenancy scopeMaxAgeMs (${store.maxAgeMs})`)
   }
   ctx.effect(() => ctx.tenantBindings.register(
-    principal => orgBindings(principal, store.sessionIds(principal.tenantId), sessionId =>
-      ctx.get('workspaceRegistry')?.list().find(workspace => workspace.sessionIds.includes(sessionId as SessionId))?.path),
+    principal => orgBindings(principal, store.sessionIds(principal.tenantId), sessionId => fileRootOf(ctx, sessionId)),
   ), 'workain-org-scope: organization role bindings')
 
   const tenantId = ctx.workainIdentity.organizationId

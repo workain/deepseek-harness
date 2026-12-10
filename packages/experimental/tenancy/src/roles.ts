@@ -90,7 +90,8 @@ export const TENANT_SESSION_WRITE_ROLE: RemoteAccessRole<'session'> = {
   resource: 'session',
   // harness-control#2270 class sweep: fork takes its cwd and workspace from the SOURCE session
   // (`commands.ts` `fork`/`forkWorkspace`), never from the caller; updateQueue edits this session's
-  // own queued turns; pin/unpin and insertSessionBefore change where this session is shown. None of
+  // own queued turns; insertSessionBefore reorders it inside its own workspace (and returns only that
+  // workspace). pin/unpin are NOT here: they return the Host's whole pin set. None of
   // them reads a caller-supplied path or writes Host-wide state. `session/selectModel` is NOT here:
   // it also saves the Host's GLOBAL default model (`agentDefaultModel.saveSelection`).
   actions: [
@@ -99,8 +100,6 @@ export const TENANT_SESSION_WRITE_ROLE: RemoteAccessRole<'session'> = {
     'session/rename',
     'session/fork',
     'session/updateQueue',
-    'workspace/pinSession',
-    'workspace/unpinSession',
     'workspace/insertSessionBefore',
   ],
 }
@@ -218,8 +217,6 @@ export const TENANT_WORKSPACE_ADMIN_ROLE: RemoteAccessRole<'workspace'> = {
     'workspace/unarchiveSession',
     'workspace/delete',
     'workspace/rename',
-    // Reorders the organization's workspace list for everyone: an admin act, like rename.
-    'workspace/insertBefore',
   ],
 }
 

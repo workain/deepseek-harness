@@ -47,7 +47,7 @@ describe('read actions on an in-scope session: every tenant role', () => {
 })
 
 describe('write actions on an in-scope session: members and admins, not viewers', () => {
-  for (const action of ['session/fork', 'session/updateQueue', 'workspace/pinSession', 'workspace/unpinSession']) {
+  for (const action of ['session/fork', 'session/updateQueue']) {
     it(action, async () => {
       const ctx = await host()
       for (const principal of [MEMBER, ADMIN]) expect(decide(ctx, principal, action, [S])).toBe('allow')
@@ -67,10 +67,16 @@ describe('write actions on an in-scope session: members and admins, not viewers'
 })
 
 describe('admin-only and refused', () => {
-  it('workspace/insertBefore reorders the organization\'s workspaces: admin only', async () => {
+  it('workspace/insertBefore stays refused: no scope check on beforeWorkspaceId, full order in the response', async () => {
     const ctx = await host()
-    expect(decide(ctx, ADMIN, 'workspace/insertBefore', [W])).toBe('allow')
-    expect(decide(ctx, MEMBER, 'workspace/insertBefore', [W])).toBe('deny:tenant-admin-required')
+    for (const principal of [MEMBER, ADMIN]) expect(decide(ctx, principal, 'workspace/insertBefore', [W])).toBe('deny:tenant-action-not-granted')
+  })
+
+  it('pin/unpin stay refused: they return the Host\'s complete pin set', async () => {
+    const ctx = await host()
+    for (const action of ['workspace/pinSession', 'workspace/unpinSession']) {
+      for (const principal of [MEMBER, ADMIN]) expect(decide(ctx, principal, action, [S])).toBe('deny:tenant-action-not-granted')
+    }
   })
 
   it('session/selectModel stays refused: it also rewrites the Host-wide default model', async () => {

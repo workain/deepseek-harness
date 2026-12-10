@@ -185,19 +185,24 @@ if (command === 'workspace') {
   try { await firstItem('member', 'workspaceFiles/changes', { ...scope, path: root }) } catch (error) { fail(error.message) }
   console.log('   member: workspaceFiles list/stat/read/readBytes/search/changes inside the workspace')
   const home = dirname(dirname(process.env.KEYFILE))
-  for (const path of [process.env.KEYFILE, `${home}/.credentials.yaml`, '/etc/passwd', '../escape.txt', 'key-link']) {
+  // ROAST R1 canaries: `~` (the Host expands it), `link/../` (physical parent through a symlink), and
+  // readBytes through an in-root symlink to an ancestor (the Host joins onto the real base).
+  // The `~` canary names a file that does not exist: the old check ALLOWED it (it read `~/x` as
+  // `<root>/~/x`), and a regression must not be able to print a real ~/.dsh key in this output.
+  for (const path of [process.env.KEYFILE, `${home}/.credentials.yaml`, '/etc/passwd', '../escape.txt', 'key-link', '~/.hc2270-smoke-canary', 'out-link/../identity.key']) {
     await expectDenied('member', 'workspaceFiles/read', { ...scope, path, range: {} }, 'tenant-path-outside-workspace')
     await expectDenied('admin', 'workspaceFiles/readBytes', { ...scope, path, options: {} }, 'tenant-path-outside-workspace')
   }
   await expectDenied('member', 'workspaceFiles/list', { ...scope, path: home }, 'tenant-path-outside-workspace')
+  // `a/up -> ..` points INSIDE the root, so the base is in-root; the Host joins `../home/...` onto the REAL base's directory.
+  await expectDenied('member', 'workspaceFiles/readBytes', { ...scope, path: '../home/.workain/identity.key', options: { baseFile: 'a/up/smoke.txt' } }, 'tenant-path-outside-workspace')
   console.log('   member and admin: identity.key, .credentials.yaml, /etc, ../ and a symlink escape are refused')
-  await call('member', 'workspace/pinSession', { sessionId })
-  await call('member', 'workspace/unpinSession', { sessionId })
+  await expectDenied('member', 'workspace/pinSession', { request: { sessionId } }, 'tenant-action-not-granted')
   await call('member', 'workspace/insertSessionBefore', { workspaceId, sessionId })
   await call('member', 'messageFeedback/list', { sessionId })
   await call('member', 'session/projections', { sessionId })
   await expectDenied('member', 'session/selectModel', { request: { sessionId, provider: 'x', model: 'y' } }, 'tenant-action-not-granted')
-  console.log('   member: pin/unpin, insertSessionBefore, messageFeedback/list, projections; selectModel stays refused')
+  console.log('   member: insertSessionBefore, messageFeedback/list, projections; pinSession and selectModel stay refused')
 } else {
   fail(`usage: membership-smoke.mjs workspace <dir> | session <workspaceId> | check <json>`)
 }

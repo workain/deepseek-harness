@@ -11,6 +11,10 @@
  *   home/ws/etc-link   -> /etc                       (symlink escape to a directory)
  *   home/ws/inner-link -> docs                       (symlink that stays inside)
  *   home/ws-evil/x     a sibling whose name starts with the root's name
+ *   home/.workain/sub/                               (a directory outside the root)
+ *   home/ws/out-link   -> ../.workain/sub           (ROAST R1 B2: `out-link/../identity.key`)
+ *   home/ws/a/up       -> ..                         (ROAST R1 B3: points INSIDE the root)
+ *   home/ws/f.md
  */
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +24,8 @@ import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import * as Tenancy from '@deepseek-ai/dsh-experimental-tenancy'
 import type { TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { containedIn, fileCallContained } from '../src/files.ts'
+import { containedIn, fileCallContained, hostTarget } from '../src/files.ts'
+import { expandHomePrefix, resolveLocalTarget } from '../../../fs/fs-local/src/fsio.ts'
 import { orgBindings } from '../src/index.ts'
 
 let home: string
@@ -39,8 +44,18 @@ beforeAll(() => {
   symlinkSync('docs', join(ws, 'inner-link'))
   mkdirSync(join(home, 'ws-evil'))
   writeFileSync(join(home, 'ws-evil', 'x'), 'secret')
+  mkdirSync(join(home, '.workain', 'sub'))
+  symlinkSync('../.workain/sub', join(ws, 'out-link'))
+  mkdirSync(join(ws, 'a'))
+  symlinkSync('..', join(ws, 'a', 'up'))
+  writeFileSync(join(ws, 'f.md'), 'ok')
+  // `~` expands to the Host user's home; point it at the fixture so `~/...` reaches the canary key.
+  savedHome = process.env.HOME
+  process.env.HOME = home
 })
+let savedHome: string | undefined
 afterAll(() => {
+  process.env.HOME = savedHome
   rmSync(home, { recursive: true, force: true })
 })
 
@@ -70,7 +85,7 @@ function escapes(): readonly string[] {
 
 describe('containedIn', () => {
   it('admits the root itself (the Files panel sends the absolute cwd) and paths below it', () => {
-    for (const path of [ws, `${ws}/`, '.', '', 'notes.md', 'docs', 'docs/a.md', join(ws, 'docs', 'a.md'), 'inner-link/a.md', 'not-yet-created.md', 'new-dir/new.md']) {
+    for (const path of [ws, `${ws}/`, '.', 'notes.md', 'docs', 'docs/a.md', join(ws, 'docs', 'a.md'), 'inner-link/a.md', 'not-yet-created.md', 'new-dir/new.md']) {
       expect(containedIn(ws, path), path).toBe(true)
     }
   })
@@ -85,8 +100,56 @@ describe('containedIn', () => {
     expect(containedIn('ws', 'notes.md')).toBe(false)
   })
 
-  it('refuses a path that is not a string', () => {
-    for (const path of [undefined, null, 1, {}, ['notes.md']]) expect(containedIn(ws, path)).toBe(false)
+  it('refuses a path that is not a string, or is empty', () => {
+    for (const path of [undefined, null, 1, {}, ['notes.md'], '', '  ']) expect(containedIn(ws, path)).toBe(false)
+  })
+})
+
+// ROAST R1 on #52: three escapes the first version ALLOWED, each reaching the canary identity.key.
+describe('ROAST R1 canaries', () => {
+  it('B1: a leading `~` is refused (the Host expands it to the home directory)', () => {
+    for (const path of ['~/.workain/identity.key', '~/.credentials.yaml', '~', '~/ws/notes.md', '~/missing']) {
+      expect(containedIn(ws, path), path).toBe(false)
+      expect(fileCallContained('workspaceFiles/read', { path }, ws), path).toBe(false)
+      expect(fileCallContained('workspaceFiles/readBytes', { path: 'notes.md', options: { baseFile: path } }, ws), path).toBe(false)
+    }
+  })
+
+  it('B2: `link/..` is refused (the Host resolves `..` physically through the symlink)', () => {
+    for (const path of ['out-link/../identity.key', `${ws}/out-link/../identity.key`, 'etc-link/../etc/passwd', 'docs/../notes.md']) {
+      expect(containedIn(ws, path), path).toBe(false)
+      expect(fileCallContained('workspaceFiles/stat', { path }, ws), path).toBe(false)
+    }
+  })
+
+  it('B3: readBytes joins onto the REAL base, so an in-root symlink to an ancestor cannot climb out', () => {
+    const call = (path: string, baseFile: string) => fileCallContained('workspaceFiles/readBytes', { path, options: { baseFile } }, ws)
+    expect(call('../.workain/identity.key', 'a/up/f.md')).toBe(false)
+    expect(call('../.credentials.yaml', 'a/up/f.md')).toBe(false)
+    // The legitimate shapes of the same call still pass: the real base is ws/f.md.
+    expect(call('notes.md', 'a/up/f.md')).toBe(true)
+    expect(call('docs/a.md', 'a/up/f.md')).toBe(true)
+  })
+})
+
+describe('parity with fs-local\'s own resolution', () => {
+  // Every spelling the check resolves must land where the Host's resolver lands. A divergence in a
+  // future fs-local (a new expansion, a different `..` rule) fails here instead of opening an escape.
+  const corpus = [
+    'notes.md', 'docs/a.md', 'docs', '.', 'missing.md', 'new-dir/new.md', 'inner-link/a.md', 'key-link', 'etc-link',
+    'etc-link/passwd', 'out-link/../identity.key', 'a/up/f.md', 'a/up/a/up/notes.md', 'docs/../notes.md',
+    '../.credentials.yaml', '~/.workain/identity.key', '~/missing', '~',
+  ]
+  it('hostTarget matches resolveLocalTarget(cwd, expandHomePrefix(path)).targetKey', async () => {
+    for (const path of corpus) {
+      const expected = await resolveLocalTarget(ws, expandHomePrefix(path)).then(target => String(target.targetKey), () => undefined)
+      expect(hostTarget(ws, path), path).toBe(expected)
+    }
+    // Concatenated, not path.join: join would collapse `..` lexically, the very spelling under test.
+    for (const path of corpus.filter(path => !path.startsWith('~')).map(path => `${ws}/${path}`)) {
+      const expected = await resolveLocalTarget(ws, path).then(target => String(target.targetKey), () => undefined)
+      expect(hostTarget(ws, path), path).toBe(expected)
+    }
   })
 })
 
