@@ -37,11 +37,26 @@ export interface RemoteSnapshotResubscribe<Snapshot, Delta> {
   /**
    * Delay before the next reopen.
    * @param error - the terminal failure just published.
-   * @param attempt - consecutive terminal failures since the last applied opening snapshot, from 1.
+   * @param attempt - consecutive terminal failures, from 1. A generation counts as recovered (and
+   *   the count starts over) only once its opening snapshot was applied AND it then stayed up for
+   *   {@link healthyMs}; a Host that sends a baseline and fails right after keeps the count growing.
    * @returns milliseconds to wait, or `undefined` to stay failed.
    */
   readonly delayMs: (error: unknown, attempt: number) => number | undefined
+  /**
+   * How long a generation must stay up after its opening snapshot before the failure count resets.
+   * Default {@link RESUBSCRIBE_HEALTHY_MS}.
+   */
+  readonly healthyMs?: number
 }
+
+/**
+ * Default {@link RemoteSnapshotResubscribe.healthyMs}: 10 s. Long enough that a baseline followed at
+ * once by a refusal is not mistaken for a recovery (which reset the backoff to its ~1 s base and
+ * re-followed such a Host about once a second per tab, forever); short enough that a real
+ * recovery's next outage starts again from the base delay.
+ */
+export const RESUBSCRIBE_HEALTHY_MS = 10_000
 
 /** Bounds for {@link resubscribeBackoff}. */
 export interface ResubscribeBackoffOptions {
@@ -117,15 +132,21 @@ export class RemoteSnapshotStream<Snapshot, Delta> {
 
   private async consume(): Promise<void> {
     let failures = 0
+    // When the current generation's opening snapshot was applied; undefined until then.
+    let appliedAt: number | undefined
     while (!this.disposed) {
+      appliedAt = undefined
       try {
-        await this.consumeOne(() => { failures = 0 })
+        await this.consumeOne(() => { appliedAt = Date.now() })
         return
       } catch (error) {
         if (this.disposed) return
         this.options.failed(error)
         const resubscribe = this.options.resubscribe
         if (resubscribe === undefined) return
+        // Only a generation that stayed up for `healthyMs` after its baseline counts as a recovery.
+        const healthyMs = resubscribe.healthyMs ?? RESUBSCRIBE_HEALTHY_MS
+        if (appliedAt !== undefined && Date.now() - appliedAt >= healthyMs) failures = 0
         failures++
         const delay = resubscribe.delayMs(error, failures)
         if (delay === undefined || !(await this.wait(delay)) || this.disposed) return
