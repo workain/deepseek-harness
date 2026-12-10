@@ -43,6 +43,7 @@ const DECIDED: Readonly<Record<string, Site>> = {
   'packages/client/ui-deliverables/src/present-open.ts': { fetchRoutes: 3, decision: 'partly-granted', why: 'present.host, changes.summary and changes.diff: member; present.open and changes.open start Host desktop applications: refused' },
   'packages/boot/plugin-manager/src/index.ts': { fetchRoutes: 1, decision: 'granted', why: 'plugin detail files: admin, with the plugin manager' },
   'packages/boot/plugin-market/src/index.ts': { fetchRoutes: 1, decision: 'granted', why: 'market detail files: admin, with the plugin manager' },
+  'packages/experimental/workain-prompt-dryrun/src/index.ts': { fetchRoutes: 1, decision: 'granted', why: 'system-prompt dry-run (harness-control#2270 M4): admin only, the whole assembled prompt of any workspace or session' },
   'packages/experimental/deepseek-chat-import/src/index.ts': { fetchRoutes: 1, decision: 'not-on-hc-host', why: 'optional bundle, not installed on harness-control Hosts' },
   'packages/experimental/liveshare/src/host/owner-http-routes.ts': { fetchRoutes: 3, decision: 'not-on-hc-host', why: 'optional bundle; owner credential relay' },
   'packages/experimental/inspector/src/host/plugin.ts': { fetchRoutes: 1, requestRejection: 1, decision: 'not-on-hc-host', why: 'optional inspector profile; its index uses authorizeIndex, which stays owner-only' },
