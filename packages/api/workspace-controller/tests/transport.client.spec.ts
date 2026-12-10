@@ -319,6 +319,34 @@ describe('Workspace state stream', () => {
     await stream.dispose()
   })
 
+  it('after a terminal refusal (a just-restarted Host), resubscribes and the folders come back from the fresh baseline', async ({ mock, start }) => {
+    const { remote } = await gatewayClient(mock, start)
+    const stale = new RemoteError('remote-access/denied', 'remote access: workspace/follow: access denied (tenant-scope-stale)', {
+      action: 'workspace/follow',
+      reason: 'tenant-scope-stale',
+    })
+    mock.stream(FOLLOW, followGenerations([
+      (_args, stream) => { stream.fail(stale) },
+      (_args, stream) => { stream.fail(stale) },
+      openStream([baseline('folder-a', 'folder-b')]),
+    ]))
+    const model = new ClientWorkspaceModel(remote.workspace)
+    const attempts: number[] = []
+    const stream = createWorkspaceStateStream(remote, {
+      accept: model,
+      failed: (error) => { model.handleStreamFailure(error) },
+      resubscribeDelayMs: (attempt) => { attempts.push(attempt); return 1 },
+    })
+
+    stream.start()
+    await vi.waitFor(() => {
+      expect(model.getSnapshot()).toMatchObject({ state: 'idle', error: null, items: [{ workspaceId: 'folder-a' }, { workspaceId: 'folder-b' }] })
+    })
+    expect(attempts).toEqual([1, 2])
+    expect(mock.log.requests(FOLLOW)).toHaveLength(3)
+    await stream.dispose()
+  })
+
   it('restarts a live generation without reporting cancellation as failure', async ({ mock, start }) => {
     const { remote } = await gatewayClient(mock, start)
     mock.stream(FOLLOW, followGenerations([

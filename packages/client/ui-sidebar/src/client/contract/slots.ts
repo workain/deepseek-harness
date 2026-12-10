@@ -237,6 +237,11 @@ export type SidebarRootInjected = {
     entryPins: ObservableSnapshot<readonly string[]>
     /** Whether `sidebar.panellist.actions` has registrations. */
     entryActions: ObservableSnapshot<boolean>
+    /**
+     * Whether this page's access snapshot is reconnecting after its stream failed (every access
+     * answer, New Session's included, is false meanwhile); false without a `remoteAccess` service.
+     */
+    accessReconnecting: ObservableSnapshot<boolean>
   }
 }
 

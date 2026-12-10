@@ -44,8 +44,8 @@ export type {
 } from './journal-stream.ts'
 export { RemoteStream } from './remote-stream.ts'
 export type { RemoteStreamItem, RemoteStreamOptions } from './remote-stream.ts'
-export { RemoteSnapshotStream } from './snapshot-stream.ts'
-export type { RemoteSnapshotStreamOptions } from './snapshot-stream.ts'
+export { RemoteSnapshotStream, resubscribeBackoff } from './snapshot-stream.ts'
+export type { RemoteSnapshotResubscribe, RemoteSnapshotStreamOptions, ResubscribeBackoffOptions } from './snapshot-stream.ts'
 
 interface MountToken {
   active: boolean

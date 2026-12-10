@@ -49,6 +49,11 @@ export class StaticRemoteAccess extends Service implements ClientRemoteAccess {
     super(ctx, 'remoteAccess')
   }
 
+  /** Fixed answers never reconnect. */
+  get reconnecting(): HostObservable<boolean> {
+    return REFUSED
+  }
+
   source(_kind: TypertResourceKind, _id: string, action: string): HostObservable<boolean> {
     return this.allows(action) ? ALLOWED : REFUSED
   }

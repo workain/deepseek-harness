@@ -75,6 +75,18 @@ export class ClientAccessState {
   }
   private readonly listeners = new Set<() => void>()
   private readonly sources = new Map<string, HostObservable<boolean>>()
+  private reconnectingNow = false
+  /**
+   * True from a non-owner's terminal stream failure until the next opening baseline is applied:
+   * every answer is false meanwhile (fail closed), and the UI says so instead of silently hiding.
+   */
+  readonly reconnecting: HostObservable<boolean> = {
+    getSnapshot: () => this.reconnectingNow,
+    subscribe: (listener) => {
+      this.listeners.add(listener)
+      return () => { this.listeners.delete(listener) }
+    },
+  }
 
   /**
    * Answer for one action on the global resource.
@@ -101,6 +113,7 @@ export class ClientAccessState {
    * @param frame - owner or non-owner baseline.
    */
   replace(frame: Baseline): void {
+    this.reconnectingNow = false
     if (frame.owner) {
       this.publish(OWNER_SNAPSHOT)
       return
@@ -148,9 +161,14 @@ export class ClientAccessState {
     return this.snapshot.kind === 'owner'
   }
 
-  /** The stream failed terminally: the owner keeps every answer; a non-owner's answers become false. */
+  /**
+   * The stream failed terminally: the owner keeps every answer; a non-owner's answers become false
+   * and stay false while the stream reconnects, until a fresh baseline replaces them.
+   */
   unavailable(): void {
-    if (this.snapshot.kind !== 'owner') this.publish(CLOSED)
+    if (this.snapshot.kind === 'owner') return
+    this.reconnectingNow = true
+    this.publish(CLOSED)
   }
 
   private cached(kind: string, id: string, action: string): HostObservable<boolean> {

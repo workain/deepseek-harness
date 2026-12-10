@@ -75,6 +75,12 @@ export function apply(ctx: ClientContext): void {
     subscribe: (listener: () => void) => ctx.slots.subscribe('sidebar.panellist.actions', listener),
   }
 
+  // Read softly: the access client is mounted by the web shell, not injected here, and a host
+  // without it simply never reconnects.
+  const accessReconnecting = {
+    getSnapshot: () => ctx.get('remoteAccess')?.reconnecting.getSnapshot() ?? false,
+    subscribe: (listener: () => void) => ctx.get('remoteAccess')?.reconnecting.subscribe(listener) ?? (() => {}),
+  }
   const injectProps = (): SidebarRootInjected => ({
     // The shell's New Session button rides the Workspace UI's shared action
     // (current Session Workspace, then recent Workspace).
@@ -83,7 +89,7 @@ export function apply(ctx: ClientContext): void {
     selectPanel: (id) => { ctx.layout.selectPanel(id) },
     setPinned: panelPins.setPinned,
     trackEntryClick: (attributes) => { ctx.get('productAnalytics')?.track('sidebar_menu_click', attributes) },
-    hooks: { panels, shortcuts: ctx.shortcuts.catalog, entryPins: panelPins.unpinned, entryActions },
+    hooks: { panels, shortcuts: ctx.shortcuts.catalog, entryPins: panelPins.unpinned, entryActions, accessReconnecting },
   })
   ctx.slots.inject('sidebar', function* () {
     yield ctx.slots.registerFactory({
