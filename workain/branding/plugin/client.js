@@ -112,6 +112,9 @@ window.__ModuleLoader__.load({
         window.addEventListener('resize', onResize)
         return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize) }
       }, [open])
+      React.useEffect(() => {
+        if (open && menuBox.current) { const first = menuBox.current.querySelector('button'); if (first) first.focus() }
+      }, [open])
       if (!door) return null
       const t = accountText()
       const initial = (door.user.charAt(0) || '?').toUpperCase()
@@ -129,7 +132,9 @@ window.__ModuleLoader__.load({
         else setPlace({ left: r.right + 8, bottom: Math.max(8, vh - r.bottom), maxWidth: Math.max(200, Math.min(300, vw - r.right - 16)) })
         setOpen(true)
       }
-      const menuEl = open ? h('div', { ref: menuBox, className: 'wk-acct-menu', 'data-testid': 'workain-account-menu', style: place ? { left: place.left + 'px', bottom: place.bottom + 'px', maxWidth: place.maxWidth + 'px' } : undefined },
+      // role=menu: the mobile drawer's focus trap (useModalLayer) exempts closest('[role="menu"]'), and focus
+      // moves into the menu on open, so a keyboard user can reach Sign out from inside the drawer (ROAST R2 B2).
+      const menuEl = open ? h('div', { ref: menuBox, role: 'menu', className: 'wk-acct-menu', 'data-testid': 'workain-account-menu', style: place ? { left: place.left + 'px', bottom: place.bottom + 'px', maxWidth: place.maxWidth + 'px' } : undefined },
         h('div', { className: 'wk-acct-head' },
           h('span', { className: 'wk-acct-name' }, door.user),
           door.org ? h('span', { className: 'wk-acct-org' }, door.org) : null),
