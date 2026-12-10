@@ -158,6 +158,7 @@ export function SidebarRoot({
   setPinned,
   trackEntryClick,
   useRemoteAccess,
+  useAccessReconnecting,
   usePanels,
   useEntryPins,
   useEntryActions,
@@ -175,6 +176,8 @@ export function SidebarRoot({
   const newShortcut = useShortcuts(rows => rows.find(row => row.id === 'session.new'))
   // A page whose access snapshot excludes starting a Session offers no New Session affordance.
   const canStartSession = useRemoteAccess('session/create')
+  // While a non-owner's access snapshot reconnects every answer is false; say so rather than hide.
+  const accessReconnecting = useAccessReconnecting(reconnecting => reconnecting)
   const toggleLabel = collapsed ? t('toggle.open') : t('toggle.collapse')
   // Wide content stays mounted while the collapse animates (fading via
   // .collapsed .wide), unmounts at settle, and remounts right away on expand.
@@ -404,6 +407,15 @@ export function SidebarRoot({
               </Tooltip>
             ),
           })}
+        </div>
+      )}
+
+      {!canStartSession && accessReconnecting && (
+        <div className={css.newSessionRow}>
+          <div role="status" aria-live="polite" className={css.accessReconnecting} data-testid="sidebar-access-reconnecting" title={t('access.reconnecting')}>
+            <span className={css.accessReconnectingDot} aria-hidden="true" />
+            {wide && <span className={css.accessReconnectingLabel}>{t('access.reconnecting')}</span>}
+          </div>
         </div>
       )}
 

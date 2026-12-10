@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   RemoteSnapshotStream,
   RemoteStreamCarrierError,
+  resubscribeBackoff,
   type ClientRemote,
 } from '@deepseek-ai/dsh-api-gateway/client'
 import type { WorkspaceFollowFrame, WorkspaceFollowIncrement } from '../types.ts'
@@ -51,6 +52,9 @@ export function apply(ctx: Context): void {
     accept: model,
     carrierFailed: () => { model.handleCarrierFailure() },
     failed: (error) => { model.handleStreamFailure(error) },
+    // A terminal failure (e.g. a follow refused while a just-restarted Host has not yet loaded its
+    // tenant scope) used to leave the workspace list in its error state until a page reload.
+    resubscribeDelayMs: resubscribeBackoff(),
   })
   control.start()
   ctx.effect(
@@ -67,6 +71,12 @@ export interface WorkspaceStateStreamOptions {
   readonly carrierFailed?: (error: RemoteStreamCarrierError) => void
   /** Publish a terminal business or protocol failure. */
   readonly failed: (error: unknown) => void
+  /**
+   * Backoff after the n-th consecutive terminal failure. When given, the stream reopens after it
+   * (the model stays in its error state until the new opening baseline); without it a terminal
+   * failure ends the stream for good.
+   */
+  readonly resubscribeDelayMs?: (attempt: number) => number
 }
 
 /**
@@ -79,7 +89,7 @@ export function createWorkspaceStateStream(
   remote: ClientRemote,
   options: WorkspaceStateStreamOptions,
 ): WorkspaceStateStream {
-  const stream = remote.$stream<WorkspaceFollowFrame>({
+  const open = () => remote.$stream<WorkspaceFollowFrame>({
     name: 'Workspace state stream',
     open: signal => remote.workspace.follow(signal),
     ended: accepted => accepted
@@ -87,12 +97,14 @@ export function createWorkspaceStateStream(
       : new Error('Workspace state stream ended before its opening snapshot'),
     ...(options.carrierFailed === undefined ? {} : { carrierFailed: options.carrierFailed }),
   })
-  return new RemoteSnapshotStream<WorkspaceBaselineFrame, WorkspaceFollowIncrement>(stream, {
+  const delayMs = options.resubscribeDelayMs
+  return new RemoteSnapshotStream<WorkspaceBaselineFrame, WorkspaceFollowIncrement>(open(), {
     name: 'Workspace state stream',
     isSnapshot: (frame): frame is WorkspaceBaselineFrame => frame.type === 'baseline',
     replace: (frame) => { options.accept.replaceBaseline(frame.value) },
     update: (frame) => { acceptIncrement(options.accept, frame) },
     failed: options.failed,
+    ...(delayMs === undefined ? {} : { resubscribe: { reopen: open, delayMs: (_error: unknown, attempt: number) => delayMs(attempt) } }),
   })
 }
 

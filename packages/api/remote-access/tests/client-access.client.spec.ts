@@ -191,9 +191,11 @@ function value(source: HostObservable<unknown> | undefined): unknown {
   return source.getSnapshot()
 }
 
-async function mounted(initial?: Baseline): Promise<{
+async function mounted(initial?: Baseline, resubscribeDelayMs?: (attempt: number) => number): Promise<{
   readonly ctx: Context
   readonly stream: () => FakeAccessStream
+  readonly opened: () => number
+  readonly reconnecting: () => HostObservable<unknown> | undefined
   readonly global: (action: string) => HostObservable<unknown> | undefined
   readonly follow: ReturnType<typeof vi.fn>
   readonly mount: ReturnType<typeof vi.fn>
@@ -203,11 +205,13 @@ async function mounted(initial?: Baseline): Promise<{
 }> {
   const ctx = new Context()
   let stream: FakeAccessStream | undefined
+  let opened = 0
   const follow = vi.fn()
   const unmount = vi.fn(async () => {})
   const remote = {
     $mount: vi.fn(async () => unmount),
     $stream: (options: FakeStreamOptions) => {
+      opened++
       stream = new FakeAccessStream(options)
       return stream
     },
@@ -225,7 +229,7 @@ async function mounted(initial?: Baseline): Promise<{
   let dispose: (() => Promise<void>) | undefined
   await ctx.plugin({
     inject: ['remote', 'slots'],
-    apply: async (pluginCtx: Context) => { dispose = await mountAccess(pluginCtx, contribution, initial) },
+    apply: async (pluginCtx: Context) => { dispose = await mountAccess(pluginCtx, contribution, initial, resubscribeDelayMs) },
   })
   // The generated namespace arrives after the mount, as `$mount` provides it.
   ctx.provide('remote.remoteAccess', remote.remoteAccess as never)
@@ -233,6 +237,8 @@ async function mounted(initial?: Baseline): Promise<{
   return {
     ctx,
     stream: () => stream as FakeAccessStream,
+    opened: () => opened,
+    reconnecting: () => ctx.remoteAccess.reconnecting,
     global: action => root?.keyedHooks?.['remoteAccess']?.(action),
     follow,
     mount: remote.$mount,
@@ -270,19 +276,60 @@ describe('remote-access Client mount', () => {
   })
 
   it('answers from the injected baseline at once and false once a non-owner stream fails terminally', async () => {
-    const access = await mounted(GRANTED)
+    const access = await mounted(GRANTED, () => 60_000)
     const report = vi.spyOn(access.ctx.logger, 'error').mockImplementation(() => undefined)
     const globalList = access.global('session/list')
     expect(value(globalList)).toBe(true)
+    expect(value(access.reconnecting())).toBe(false)
     const failure = new Error('carrier closed for good')
     access.stream().fail(failure)
     await vi.waitFor(() => { expect(value(globalList)).toBe(false) })
-    expect(report).toHaveBeenCalledWith('access snapshot stream failed; reload the page to reconnect', failure)
+    expect(value(access.reconnecting())).toBe(true)
+    expect(report).toHaveBeenCalledWith('access snapshot stream failed; reconnecting', failure)
+    await access.dispose()
+  })
+
+  it('a non-owner whose stream fails terminally resubscribes and gets New session back from the fresh baseline only', async () => {
+    const withCreate: Baseline = {
+      type: 'baseline',
+      owner: false,
+      grants: [{ resource: { kind: 'global' }, actions: ['session/create', 'session/list'] }],
+    }
+    const access = await mounted(withCreate, () => 1)
+    vi.spyOn(access.ctx.logger, 'error').mockImplementation(() => undefined)
+    const create = access.global('session/create')
+    expect(value(create)).toBe(true)
+    const first = access.stream()
+    // A Host restart: the reopened follow is refused while the new Host loads its tenant scope.
+    first.fail(new Error('remote access: workspace/follow: access denied (tenant-scope-stale)'))
+    await vi.waitFor(() => { expect(access.opened()).toBe(2) })
+    // Fail closed: nothing from before the failure is republished while reconnecting.
+    expect(value(create)).toBe(false)
+    expect(value(access.reconnecting())).toBe(true)
+    access.stream().push(withCreate)
+    await vi.waitFor(() => { expect(value(create)).toBe(true) })
+    expect(value(access.reconnecting())).toBe(false)
+    await access.dispose()
+  })
+
+  it('a non-owner stream that keeps failing backs off, reports once, and never grants', async () => {
+    const attempts: number[] = []
+    const access = await mounted(GRANTED, (attempt) => { attempts.push(attempt); return 1 })
+    const report = vi.spyOn(access.ctx.logger, 'error').mockImplementation(() => undefined)
+    const globalList = access.global('session/list')
+    for (let n = 1; n <= 4; n++) {
+      access.stream().fail(new Error(`refused ${n}`))
+      await vi.waitFor(() => { expect(access.opened()).toBe(n + 1) })
+      expect(value(globalList)).toBe(false)
+      expect(value(access.reconnecting())).toBe(true)
+    }
+    expect(attempts).toEqual([1, 2, 3, 4])
+    expect(report).toHaveBeenCalledOnce()
     await access.dispose()
   })
 
   it('keeps the owner\'s answers when its stream fails terminally', async () => {
-    const access = await mounted({ type: 'baseline', owner: true })
+    const access = await mounted({ type: 'baseline', owner: true }, () => 1)
     const report = vi.spyOn(access.ctx.logger, 'error').mockImplementation(() => undefined)
     const globalFork = access.global('session/fork')
     expect(value(globalFork)).toBe(true)
@@ -291,6 +338,10 @@ describe('remote-access Client mount', () => {
     await vi.waitFor(() => { expect(report).toHaveBeenCalledOnce() })
     expect(report).toHaveBeenCalledWith('access snapshot stream failed; owner access answers are unaffected', failure)
     expect(value(globalFork)).toBe(true)
+    // The owner path is unchanged: no reconnecting state and no resubscription.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(access.opened()).toBe(1)
+    expect(value(access.reconnecting())).toBe(false)
     await access.dispose()
   })
 })

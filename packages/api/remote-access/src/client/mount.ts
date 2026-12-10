@@ -10,6 +10,7 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import {
   RemoteSnapshotStream,
   RemoteStreamCarrierError,
+  resubscribeBackoff,
   type ClientRemote,
 } from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-remote-access/remote'
@@ -64,6 +65,13 @@ export interface ClientRemoteAccess {
    * @returns idempotent disposer for the observation and any installed effects.
    */
   whenResourceAccess(kind: TypertResourceKind, id: string, action: RemoteEndpoint, callback: () => AccessEffect): () => void
+  /**
+   * True from a non-owner's terminal snapshot-stream failure until the reconnected stream's
+   * opening baseline is applied. Every answer is false meanwhile (fail closed); UI that gates on
+   * access reads this to say "reconnecting" instead of silently hiding what it gates. Always
+   * false for the owner.
+   */
+  readonly reconnecting: HostObservable<boolean>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -92,6 +100,10 @@ class ClientRemoteAccessService extends Service implements ClientRemoteAccess {
     super(ctx, 'remoteAccess')
   }
 
+  get reconnecting(): HostObservable<boolean> {
+    return this.state.reconnecting
+  }
+
   source(kind: TypertResourceKind, id: string, action: string): HostObservable<boolean> {
     return this.state.resource(kind, id, action)
   }
@@ -115,12 +127,15 @@ class ClientRemoteAccessService extends Service implements ClientRemoteAccess {
  * @param ctx - Client root Context injecting `remote` and `slots`.
  * @param contribution - generated `remoteAccess` Remote contribution.
  * @param initial - the page's injected opening baseline, read before the stream connects.
+ * @param resubscribeDelayMs - a non-owner's backoff after its n-th consecutive terminal stream
+ *   failure; defaults to capped exponential backoff (1 s doubling to 30 s, ±20% jitter).
  * @returns disposer that withdraws the namespace after the stream stops.
  */
 export async function mountAccess(
   ctx: Context,
   contribution: TypertRemoteContribution,
   initial?: Baseline,
+  resubscribeDelayMs?: (attempt: number) => number,
 ): Promise<() => Promise<void>> {
   const state = new ClientAccessState(initial)
   new ClientRemoteAccessService(ctx, state)
@@ -129,7 +144,7 @@ export async function mountAccess(
   } satisfies RootStandardSourceContribution)
   const unmount = await ctx.remote.$mount(contribution)
   const follow = ctx.inject(['remote.remoteAccess'], (remoteCtx) => {
-    const control = createAccessStream(remoteCtx.remote, state, remoteCtx.logger)
+    const control = createAccessStream(remoteCtx.remote, state, remoteCtx.logger, resubscribeDelayMs)
     control.start()
     remoteCtx.effect(() => async () => { await control.dispose() }, 'remote-access.client.follow')
   })
@@ -141,31 +156,48 @@ export async function mountAccess(
 
 /**
  * Create the reconnecting access snapshot stream. A carrier loss keeps the
- * last snapshot while the stream reconnects; a terminal failure keeps the
- * owner's answers and turns a non-owner's answers false.
+ * last snapshot while the stream reconnects. A terminal failure keeps the
+ * owner's answers and ends the owner's stream as before; a non-owner's answers
+ * turn false (fail closed) and its stream resubscribes with capped backoff, so
+ * a Host restart no longer leaves the page degraded until a reload. Answers
+ * come back only from the new stream's opening baseline.
+ * @param remote - Client Remote face carrying the stream factory and the namespace.
+ * @param state - snapshot owner.
+ * @param logger - failure reports.
+ * @param delayMs - backoff for the n-th consecutive terminal failure; injectable for tests.
+ * @returns an unstarted stream.
  */
-function createAccessStream(
+export function createAccessStream(
   remote: ClientRemote,
   state: ClientAccessState,
   logger: Context['logger'],
+  delayMs: (attempt: number) => number = resubscribeBackoff(),
 ): RemoteSnapshotStream<Baseline, IncrementFrame> {
-  const stream = remote.$stream<RemoteAccessFrame>({
+  const open = () => remote.$stream<RemoteAccessFrame>({
     name: 'Remote access stream',
     open: signal => remote.remoteAccess.follow(signal),
     ended: accepted => accepted
       ? new RemoteStreamCarrierError('Remote access stream ended without a terminal result')
       : new Error('Remote access stream ended before its opening snapshot'),
   })
-  return new RemoteSnapshotStream<Baseline, IncrementFrame>(stream, {
+  return new RemoteSnapshotStream<Baseline, IncrementFrame>(open(), {
     name: 'Remote access stream',
     isSnapshot: (frame): frame is Baseline => frame.type === 'baseline',
     replace: (frame) => { state.replace(frame) },
     update: (frame) => { state.update(frame) },
     failed: (error) => {
-      // Only a non-owner's answers turn false after a terminal failure, so only its report names the recovery.
-      if (state.owner) logger.error('access snapshot stream failed; owner access answers are unaffected', error)
-      else logger.error('access snapshot stream failed; reload the page to reconnect', error)
+      if (state.owner) {
+        logger.error('access snapshot stream failed; owner access answers are unaffected', error)
+        return
+      }
+      // One report per outage: a Host that keeps refusing must not flood the console every backoff step.
+      if (!state.reconnecting.getSnapshot()) logger.error('access snapshot stream failed; reconnecting', error)
       state.unavailable()
+    },
+    resubscribe: {
+      reopen: open,
+      // The owner's stream ends as before; only a non-owner, whose answers are now false, reconnects.
+      delayMs: (_error, attempt) => (state.owner ? undefined : delayMs(attempt)),
     },
   })
 }

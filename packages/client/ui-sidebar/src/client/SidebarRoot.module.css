@@ -842,3 +842,43 @@
     animation: none;
   }
 }
+
+/* Non-owner access snapshot reconnecting after its stream failed (every access answer is false
+   meanwhile): a quiet status in New Session's place, so gated actions read as "coming back",
+   not "gone". */
+.accessReconnecting {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.accessReconnectingDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: accessReconnectingPulse 1.2s ease-in-out infinite;
+}
+
+.accessReconnectingLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes accessReconnectingPulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .accessReconnectingDot { animation: none; }
+}
