@@ -37,6 +37,7 @@ import {
   TENANT_GLOBAL_ROLE,
   TENANT_SESSION_ADMIN_ROLE,
   TENANT_SESSION_READ_ROLE,
+  TENANT_SESSION_SPAWN_ROLE,
   TENANT_SESSION_WRITE_ROLE,
   TENANT_WORKSPACE_ADMIN_ROLE,
   TENANT_WORKSPACE_READ_ROLE,
@@ -53,11 +54,27 @@ export type TenantRefusal =
   | 'tenant-read-only'
   /** In scope, but workspace lifecycle needs `tenant-admin`. */
   | 'tenant-admin-required'
+  /** `session/create` named a session but no workspace, so its directory would be the caller's. */
+  | 'tenant-create-needs-workspace'
 
 const ALLOW: RemoteAccessDecision = Object.freeze({ kind: 'allow' })
 
 function deny(reason: TenantRefusal): RemoteAccessDecision {
   return { kind: 'deny', reason }
+}
+
+/**
+ * Whether a `session/create` call names a workspace. This reads the same place the gateway's
+ * `defaultFieldId` reads `workspaceId` from: the first object argument. When it is true, the gateway
+ * resolved that workspace as a resource as well, so the workspace binding decides the directory.
+ */
+function createNamesWorkspace(args: Readonly<Record<string, unknown>> | undefined): boolean {
+  if (args === undefined) return false
+  for (const value of Object.values(args)) {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+    return typeof Reflect.get(value, 'workspaceId') === 'string'
+  }
+  return false
 }
 
 /** A clock, injected so the freshness rule is testable without waiting. */
@@ -102,6 +119,18 @@ export function createTenantAccessPolicy(
           role: TENANT_SESSION_WRITE_ROLE,
           resource,
           condition: () => (writes ? ALLOW : deny('tenant-read-only')),
+        })
+        // The session half of `create({ workspaceId, sessionId })`, the client's blank-reuse path
+        // (harness-control#2270). The workspace half is still decided by TENANT_WORKSPACE_SPAWN_ROLE.
+        // A create that names no workspace is refused here, so a tenant can never pick the directory
+        // by naming a session it holds (hc#1955).
+        bindings.push({
+          role: TENANT_SESSION_SPAWN_ROLE,
+          resource,
+          condition: ({ args }: { readonly args?: Readonly<Record<string, unknown>> }) => {
+            if (!writes) return deny('tenant-read-only')
+            return createNamesWorkspace(args) ? ALLOW : deny('tenant-create-needs-workspace')
+          },
         })
         // The session half of the two-resource workspace lifecycle calls; see the role's own note.
         bindings.push({

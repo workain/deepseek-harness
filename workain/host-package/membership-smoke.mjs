@@ -10,7 +10,9 @@
 //                    register Workspace <dir>; print its id. On a harness-control Host, Workspaces arrive the
 //                    same way: imported by the owner side, never created by a tenant.
 //   session <wid>    as an organization MEMBER (the overlay is on), create a Session in Workspace <wid> over the
-//                    Host's own RPC, the new-chat path; print {"workspaceId","sessionId"} as JSON.
+//                    Host's own RPC, the new-chat path; then, as a member and as an admin, create again naming
+//                    that blank Session (the client's blank-reuse path) and require the same id back; print
+//                    {"workspaceId","sessionId"} as JSON.
 //   check <json>   as an organization MEMBER, open workspace/follow and require that the baseline names the
 //                  Workspace with the Session in its sessionIds; and, when GROUP is set, that the composed
 //                  better-workspace config (`--dump-config`) still files the Workspace under that group path.
@@ -82,6 +84,14 @@ if (command === 'workspace') {
 } else if (command === 'session') {
   const session = await call('member', 'session/create', { workspaceId: argument })
   if (typeof session.sessionId !== 'string') fail(`session/create returned no sessionId: ${JSON.stringify(session).slice(0, 300)}`)
+  // harness-control#2270: the web client's new-chat path REUSES the workspace's blank Session, sending
+  // { workspaceId, sessionId }. That resolves a session resource too, and was refused
+  // tenant-action-not-granted for every tenant once #42 let them see the workspace's sessionIds.
+  for (const role of ['member', 'admin']) {
+    const reused = await call(role, 'session/create', { workspaceId: argument, sessionId: session.sessionId })
+    if (reused.sessionId !== session.sessionId) fail(`session/create reusing blank ${session.sessionId} as ${role} returned ${JSON.stringify(reused).slice(0, 300)}`)
+  }
+  console.error(`   member and admin reused blank ${session.sessionId} through session/create { workspaceId, sessionId }`)
   process.stdout.write(JSON.stringify({ workspaceId: argument, sessionId: session.sessionId }))
 } else if (command === 'check') {
   const { workspaceId, sessionId } = JSON.parse(argument)

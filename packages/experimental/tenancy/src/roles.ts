@@ -142,6 +142,31 @@ export const TENANT_WORKSPACE_SPAWN_ROLE: RemoteAccessRole<'workspace'> = {
   actions: ['session/create'],
 }
 
+/**
+ * The SESSION half of `session/create` when the call reuses a blank Session (harness-control#2270).
+ *
+ * The web client's new-chat path reuses the workspace's blank Session when it has one:
+ * `createInWorkspace()` sends `create({ workspaceId, sessionId: <blank> })`. That call resolves TWO
+ * resources: the workspace by its `workspaceId` field and the session by `sessionId`
+ * (`resolveSessionResource`). `decide()` allows a call only when EVERY resource allows it, the same
+ * rule {@link TENANT_SESSION_ADMIN_ROLE} documents for `workspace/archiveSession`. With
+ * `session/create` listed on the workspace alone, every reuse was refused
+ * `tenant-action-not-granted` for admins and members alike. The bug stayed hidden while
+ * `workspace/follow` sent tenants `sessionIds: []`, because the client then never found a blank to
+ * reuse. Fork #42 fixed that, and new chat broke on dev for every org member.
+ *
+ * The binding is CONDITIONAL on the request naming a workspace (see `createNamesWorkspace` in
+ * access-policy.ts). Without that condition, `create({ cwd, sessionId: <in scope> })` would resolve
+ * the session alone and be allowed, which reopens exactly the arbitrary-directory hole
+ * {@link TENANT_WORKSPACE_SPAWN_ROLE} closes (hc#1955). With it, a granted create always resolves
+ * the workspace too, and that workspace is checked against the tenant's scope and write role.
+ */
+export const TENANT_SESSION_SPAWN_ROLE: RemoteAccessRole<'session'> = {
+  name: 'tenancy:session-spawn',
+  resource: 'session',
+  actions: ['session/create'],
+}
+
 /** Following one workspace that holds a session the tenant may see. */
 export const TENANT_WORKSPACE_READ_ROLE: RemoteAccessRole<'workspace'> = {
   name: 'tenancy:workspace-read',
@@ -167,6 +192,7 @@ export const TENANT_ROLES = [
   TENANT_SESSION_READ_ROLE,
   TENANT_SESSION_WRITE_ROLE,
   TENANT_SESSION_ADMIN_ROLE,
+  TENANT_SESSION_SPAWN_ROLE,
   TENANT_WORKSPACE_READ_ROLE,
   TENANT_WORKSPACE_SPAWN_ROLE,
   TENANT_WORKSPACE_ADMIN_ROLE,
