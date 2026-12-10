@@ -267,7 +267,7 @@ boot_roles() {
   [ "$CODE" = 401 ] || { echo "FAIL: the relaunched Host did not answer" >&2; exit 1; }
   sleep 3
 }
-echo "   (a) a member creates a session in it (the new-chat path) and sees it there"
+echo "   (a) a member creates a session in it (the new-chat path, plain and blank-reuse) and sees it there"
 boot_roles 1
 IDS="$(PORT="$PORT" KEYFILE="$DSH_HOME/.workain/identity.key" node "$MEMBERSHIP" session "$WS_ID")" || { tail -30 "$SCRATCH/host-roles.log" >&2; exit 1; }
 echo "   created $IDS"
