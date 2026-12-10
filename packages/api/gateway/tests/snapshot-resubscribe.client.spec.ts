@@ -133,6 +133,26 @@ describe('RemoteSnapshotStream resubscribe', () => {
     await h.control.dispose()
   })
 
+  it('forgets an earlier healthy generation: a Host that then refuses before any baseline keeps the backoff growing', async () => {
+    const attempts: number[] = []
+    const h = harness((_error, attempt) => { attempts.push(attempt); return 1 }, 300)
+    // One healthy generation (baseline, then up past healthyMs) ends in a failure: attempt 1.
+    h.last().push({ type: 'baseline', n: 1 })
+    await vi.waitFor(() => { expect(h.events.at(-1)).toBe('baseline 1') })
+    await new Promise(resolve => setTimeout(resolve, 450))
+    h.last().fail(new Error('host restarted'))
+    await vi.waitFor(() => { expect(h.reopen).toHaveBeenCalledTimes(1) })
+    // Every reopened generation is refused before its opening snapshot. That earlier baseline is
+    // not evidence of recovery for these generations, so the count must keep growing; reusing its
+    // timestamp would reset it to 1 each time and re-follow the Host at the base delay forever.
+    for (let n = 2; n <= 5; n++) {
+      h.last().fail(new Error(`refused ${n}`))
+      await vi.waitFor(() => { expect(h.reopen).toHaveBeenCalledTimes(n) })
+    }
+    expect(attempts).toEqual([1, 2, 3, 4, 5])
+    await h.control.dispose()
+  })
+
   it('stays failed when delayMs declines', async () => {
     const h = harness(() => undefined)
     h.last().fail(new Error('owner'))
