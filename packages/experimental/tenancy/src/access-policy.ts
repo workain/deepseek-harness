@@ -42,6 +42,7 @@ import {
   TENANT_WORKSPACE_ADMIN_ROLE,
   TENANT_WORKSPACE_READ_ROLE,
   TENANT_WORKSPACE_SPAWN_ROLE,
+  TENANT_WORKSPACE_WRITE_ROLE,
 } from './roles.ts'
 
 /** Refusal codes this policy produces; each names one cause, so a client can classify it. */
@@ -154,6 +155,12 @@ export function createTenantAccessPolicy(
         // role would let any tenant own any absolute path on the Host (hc#1955).
         bindings.push({
           role: TENANT_WORKSPACE_SPAWN_ROLE,
+          resource,
+          condition: () => (writes ? ALLOW : deny('tenant-read-only')),
+        })
+        // The workspace half of `workspace/insertSessionBefore`; see the role's own note.
+        bindings.push({
+          role: TENANT_WORKSPACE_WRITE_ROLE,
           resource,
           condition: () => (writes ? ALLOW : deny('tenant-read-only')),
         })
