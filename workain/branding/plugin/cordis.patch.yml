@@ -31,3 +31,18 @@
 - id: ui-account-notifications
   name: '@deepseek-ai/dsh-client-ui-account-notifications'
   disabled: true
+
+# Session-log upload to DeepSeek. `session-log-deepseek` (mounted by dsh-base, `enabled` defaults to
+# true) adds a `dsh_session_log` field to every official DeepSeek API request. DSH_TELEMETRY_DISABLED
+# (harness-control#2371) only switches off the OTel feedback exporter, not this. Operator decision 4
+# (no session logs to DeepSeek) is enforced here, and the Settings toggle for it goes too.
+- id: session-log-deepseek
+  name: '@deepseek-ai/dsh-session-log-deepseek'
+  disabled: true
+
+# Settings -> General "Upload Session Log when using the official model API / Help improve DeepSeek
+# models and products" and its upload toast: it controls the plugin disabled above, so it has nothing
+# left to switch. Operator 2026-12-10: no DeepSeek mention in Settings.
+- id: ui-settings-session-log
+  name: '@deepseek-ai/dsh-client-ui-settings-session-log'
+  disabled: true
