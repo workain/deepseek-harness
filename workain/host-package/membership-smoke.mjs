@@ -202,7 +202,10 @@ if (command === 'workspace') {
   if (bytes.result?.ok !== true || bytes.byteParts !== 1) fail(`workspaceFiles/readBytes did not return one bytes part: ${bytes.text.slice(0, 300)}`)
   const content = await bytes.bytes[0].text()
   if (!content.includes('hc2270')) fail(`workspaceFiles/readBytes bytes part is not smoke.txt: ${JSON.stringify(content.slice(0, 120))}`)
-  await callArgs('member', 'workspaceFiles/search', { ...scope, request: { query: 'smoke', excludedPaths: [], includeHidden: false } })
+  // WorkspaceFileSearchRequest has four required fields; the Host's strict codec refuses a request without
+  // `respectGitignore` (gateway/input-invalid, build 33). Values are the Files panel's defaults (search-rules.ts).
+  const found = await callArgs('member', 'workspaceFiles/search', { ...scope, request: { query: 'smoke', excludedPaths: [], includeHidden: false, respectGitignore: true } })
+  if (!JSON.stringify(found.matches ?? []).includes('smoke.txt')) fail(`workspaceFiles/search for "smoke" did not find smoke.txt: ${JSON.stringify(found).slice(0, 300)}`)
   try { await firstItem('member', 'workspaceFiles/changes', { ...scope, path: root }) } catch (error) { fail(error.message) }
   console.log('   member: workspaceFiles list/stat/read/readBytes/search/changes inside the workspace')
   const home = dirname(dirname(process.env.KEYFILE))
