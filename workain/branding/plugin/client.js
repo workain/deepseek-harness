@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
   id: '@workain/dsh-brand',
   factory(require) {
     const React = require('react')
+    const ReactDom = require('react-dom')
     const h = React.createElement
     const MARK = "<svg width=\"100%\" height=\"100%\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 640\"><rect width=\"640\" height=\"640\" rx=\"128\" fill=\"#1B1A16\"/><rect x=\"16\" y=\"16\" width=\"608\" height=\"608\" rx=\"112\" fill=\"none\" stroke=\"#B77529\" stroke-width=\"24\"/><path d=\"M93.8 161.4L170.5 161.4L226.4 392.8L281 161.4L359 161.4L413.6 392.8L469.5 161.4L546.2 161.4L470.8 478.6L378.5 478.6L320 239.4L261.5 478.6L169.2 478.6Z\" fill=\"#E8A94A\"/></svg>"
     const WORDMARK = "<svg height=\"100%\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"27 -772 4251 779\" fill=\"currentColor\"><path d=\"M259 0 27 -700H162L336 -168L517 -700H637L814 -165L993 -700H1117L885 0H747L574 -517L398 0ZM1411 7Q1329 7 1265.0 -28.5Q1201 -64 1164.0 -125.5Q1127 -187 1127 -267Q1127 -347 1164.0 -408.5Q1201 -470 1265.0 -505.0Q1329 -540 1411 -540Q1494 -540 1558.5 -505.0Q1623 -470 1659.5 -408.5Q1696 -347 1696 -267Q1696 -187 1659.5 -125.5Q1623 -64 1558.5 -28.5Q1494 7 1411 7ZM1411 -100Q1480 -100 1525.0 -145.0Q1570 -190 1570 -267Q1570 -344 1525.0 -389.0Q1480 -434 1411 -434Q1366 -434 1330.5 -413.5Q1295 -393 1274.0 -355.5Q1253 -318 1253 -267Q1253 -216 1274.0 -178.5Q1295 -141 1330.5 -120.5Q1366 -100 1411 -100ZM1816 0V-534H1935V-456Q1990 -540 2125 -540V-421Q2117 -422 2110.0 -423.0Q2103 -424 2096 -424Q2025 -424 1983.0 -382.5Q1941 -341 1941 -259V0ZM2231 0V-742H2356V-294L2615 -534H2765L2542 -310L2786 0H2634L2449 -229L2356 -141V0ZM3185 0V-64Q3137 7 3017 7Q2925 7 2871.5 -38.0Q2818 -83 2818 -153Q2818 -198 2839.5 -234.0Q2861 -270 2910.0 -291.0Q2959 -312 3040 -312H3178V-320Q3178 -375 3145.0 -405.5Q3112 -436 3045 -436Q3000 -436 2956.5 -422.0Q2913 -408 2883 -383L2834 -474Q2877 -507 2936.5 -523.5Q2996 -540 3060 -540Q3176 -540 3239.5 -484.5Q3303 -429 3303 -313V0ZM3178 -167V-229H3049Q2985 -229 2963.0 -208.0Q2941 -187 2941 -158Q2941 -124 2968.0 -104.0Q2995 -84 3043 -84Q3089 -84 3125.5 -105.0Q3162 -126 3178 -167ZM3463 0V-534H3588V0ZM3526 -622Q3491 -622 3468.5 -644.0Q3446 -666 3446 -697Q3446 -728 3468.5 -750.0Q3491 -772 3526 -772Q3561 -772 3583.5 -751.5Q3606 -731 3606 -700Q3606 -667 3583.5 -644.5Q3561 -622 3526 -622ZM3752 0V-534H3871V-465Q3902 -502 3949.5 -521.0Q3997 -540 4055 -540Q4119 -540 4169.5 -515.0Q4220 -490 4249.0 -438.0Q4278 -386 4278 -306V0H4153V-290Q4153 -361 4119.5 -396.0Q4086 -431 4026 -431Q3959 -431 3918.0 -390.5Q3877 -350 3877 -270V0Z\"/></svg>"
@@ -55,7 +56,7 @@ window.__ModuleLoader__.load({
       + '.wk-acct-txt{display:flex;flex-direction:column;min-width:0;line-height:1.25}'
       + '.wk-acct-name{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
       + '.wk-acct-org{font-size:12px;color:var(--dsw-alias-label-secondary,#8a8f98);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-      + '.wk-acct-menu{position:absolute;left:8px;bottom:calc(100% + 4px);z-index:1000;min-width:232px;max-width:300px;padding:6px;border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 4px 24px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:2px}'
+      + '.wk-acct-menu{position:fixed;z-index:2147483000;min-width:232px;max-width:300px;padding:6px;border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 4px 24px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:2px}'
       + '.wk-acct-head{padding:6px 8px 8px;display:flex;flex-direction:column;line-height:1.3}'
       + '.wk-acct-sec{padding:6px 8px 2px;font-size:12px;color:var(--dsw-alias-label-secondary,#8a8f98)}'
       + '.wk-acct-item{border:0;background:transparent;font:inherit;font-size:13px;color:inherit;text-align:left;padding:7px 8px;border-radius:6px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
@@ -89,7 +90,9 @@ window.__ModuleLoader__.load({
     function AccountRow({ wide }) {
       const [door] = React.useState(() => readDoorBadge(document))
       const [open, setOpen] = React.useState(false)
+      const [place, setPlace] = React.useState(null)
       const box = React.useRef(null)
+      const menuBox = React.useRef(null)
       React.useEffect(() => {
         if (!door) return undefined
         const style = document.createElement('style')
@@ -100,28 +103,45 @@ window.__ModuleLoader__.load({
       }, [door])
       React.useEffect(() => {
         if (!open) return undefined
-        const onDown = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false) }
+        const inside = (node, target) => !!(node && node.contains(target))
+        const onDown = (e) => { if (!inside(box.current, e.target) && !inside(menuBox.current, e.target)) setOpen(false) }
         const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+        const onResize = () => setOpen(false)
         document.addEventListener('mousedown', onDown)
         document.addEventListener('keydown', onKey)
-        return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+        window.addEventListener('resize', onResize)
+        return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize) }
       }, [open])
       if (!door) return null
       const t = accountText()
       const initial = (door.user.charAt(0) || '?').toUpperCase()
       const title = door.org ? door.user + ' · ' + door.org : door.user
-      const menu = open ? h('div', { className: 'wk-acct-menu', role: 'menu', 'data-testid': 'workain-account-menu' },
+      // The menu is portalled to <body> with fixed placement from the row's rect: the sidebar column clips
+      // (overflow:hidden), so a menu inside it is cut to the 56px rail or the 280px column (ROAST R1 B1).
+      // Wide: above the row, left-aligned with it. Rail: to the right of the rail, bottom-aligned with the row.
+      const toggle = () => {
+        if (open) { setOpen(false); return }
+        const r = box.current && box.current.getBoundingClientRect ? box.current.getBoundingClientRect() : null
+        const vw = window.innerWidth || 1024
+        const vh = window.innerHeight || 768
+        if (!r) setPlace({ left: 8, bottom: 8, maxWidth: 300 })
+        else if (wide) setPlace({ left: Math.max(8, r.left + 8), bottom: Math.max(8, vh - r.top + 4), maxWidth: Math.max(200, Math.min(300, vw - r.left - 16)) })
+        else setPlace({ left: r.right + 8, bottom: Math.max(8, vh - r.bottom), maxWidth: Math.max(200, Math.min(300, vw - r.right - 16)) })
+        setOpen(true)
+      }
+      const menuEl = open ? h('div', { ref: menuBox, className: 'wk-acct-menu', 'data-testid': 'workain-account-menu', style: place ? { left: place.left + 'px', bottom: place.bottom + 'px', maxWidth: place.maxWidth + 'px' } : undefined },
         h('div', { className: 'wk-acct-head' },
           h('span', { className: 'wk-acct-name' }, door.user),
           door.org ? h('span', { className: 'wk-acct-org' }, door.org) : null),
         door.orgs.length > 0 ? h('div', { className: 'wk-acct-sep' }) : null,
         door.orgs.length > 0 ? h('div', { className: 'wk-acct-sec' }, t.switchTo) : null,
-        ...door.orgs.map((o, i) => h('button', { key: 'org' + i, type: 'button', role: 'menuitem', className: 'wk-acct-item', title: o.label, 'data-testid': 'workain-account-switch', onClick: () => submitForm(o.form) }, o.label)),
+        ...door.orgs.map((o, i) => h('button', { key: 'org' + i, type: 'button', className: 'wk-acct-item', title: o.label, 'data-testid': 'workain-account-switch', onClick: () => submitForm(o.form) }, o.label)),
         h('div', { className: 'wk-acct-sep' }),
-        h('button', { type: 'button', role: 'menuitem', className: 'wk-acct-item', 'data-testid': 'workain-account-signout', onClick: () => submitForm(door.signOut) }, t.signOut)) : null
+        h('button', { type: 'button', className: 'wk-acct-item', 'data-testid': 'workain-account-signout', onClick: () => submitForm(door.signOut) }, t.signOut)) : null
+      const menu = menuEl && document.body && ReactDom && ReactDom.createPortal ? ReactDom.createPortal(menuEl, document.body) : menuEl
       return h('div', { ref: box, className: wide ? 'wk-acct' : 'wk-acct wk-acct-narrow', 'data-testid': 'workain-account' },
         menu,
-        h('button', { type: 'button', className: 'wk-acct-row', title, 'aria-label': t.account + ': ' + title, 'aria-haspopup': 'menu', 'aria-expanded': open ? 'true' : 'false', onClick: () => setOpen(!open) },
+        h('button', { type: 'button', className: 'wk-acct-row', title, 'aria-label': t.account + ': ' + title, 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', onClick: toggle },
           h('span', { className: 'wk-acct-av', 'aria-hidden': 'true' }, initial),
           wide ? h('span', { className: 'wk-acct-txt' },
             h('span', { className: 'wk-acct-name' }, door.user),

@@ -77,7 +77,7 @@ test('the brand plugin registers its occupants below upstream priority and overr
   vm.runInNewContext(readFileSync(join(here, '../plugin/client.js'), 'utf8'), sandbox)
   assert.equal(loaded.id, '@workain/dsh-brand')
   const react = { createElement: (...args) => args, useEffect: (fn) => fn() }
-  const plugin = loaded.factory((name) => { assert.equal(name, 'react'); return react })
+  const plugin = loaded.factory((name) => { assert.ok(name === 'react' || name === 'react-dom', name); return name === 'react' ? react : {} })
   const registrations = []
   let overrides
   const ctx = {
@@ -107,15 +107,15 @@ test('the brand plugin registers its occupants below upstream priority and overr
 /** Load the plugin with a fake DOM and React whose `open` state is `open`; returns the account row component. */
 function accountRow({ badge, open = false, lang = 'ru' }) {
   let loaded
-  const doc = { documentElement: { lang }, getElementById: id => (id === '__hc_door_id' ? badge : null), head: { appendChild() {} }, createElement: () => ({ setAttribute() {}, remove() {} }), addEventListener() {}, removeEventListener() {} }
+  const doc = { body: { tag: 'body' }, documentElement: { lang }, getElementById: id => (id === '__hc_door_id' ? badge : null), head: { appendChild() {} }, createElement: () => ({ setAttribute() {}, remove() {} }), addEventListener() {}, removeEventListener() {} }
   vm.runInNewContext(readFileSync(join(here, '../plugin/client.js'), 'utf8'), { window: { __ModuleLoader__: { load: (m) => { loaded = m } } }, document: doc })
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
-    useState: init => [typeof init === 'function' ? init() : (init === false ? open : init), () => {}],
+    useState: init => [typeof init === 'function' ? init() : (init === false ? open : init === null && open ? { left: 64, bottom: 8, maxWidth: 300 } : init), () => {}],
     useRef: () => ({ current: null }),
     useEffect: () => {},
   }
-  const plugin = loaded.factory(() => react)
+  const plugin = loaded.factory(name => (name === 'react' ? react : { createPortal: (el, target) => ({ type: 'portal', props: { target }, children: [el] }) }))
   let row
   plugin.apply({ effect: fn => fn(), slots: { inject: (_n, fn) => fn(), register: (o, c) => { if (o.id === 'workain-account') row = c; return () => {} } }, inject() {} })
   return row
@@ -153,6 +153,12 @@ test('the account row shows the door badge user and organization, and its menu s
   assert.match(text(closed), /Workain Lab/)
   assert.equal(find(closed, n => n.props && n.props['data-testid'] === 'workain-account-menu').length, 0)
   const tree = accountRow({ badge, open: true })({ wide: true })
+  // The open menu is portalled to <body> with fixed placement, so the sidebar column cannot clip it.
+  const [portal] = find(tree, n => n.type === 'portal')
+  assert.ok(portal, 'the menu must render through a portal')
+  assert.equal(portal.props.target.tag, 'body')
+  const [menu] = find(portal, n => n.props && n.props['data-testid'] === 'workain-account-menu')
+  assert.equal(menu.props.style.left, '64px')
   const switches = find(tree, n => n.props && n.props['data-testid'] === 'workain-account-switch')
   assert.deepEqual(switches.map(text), ['Acme', 'Beta Org'])
   assert.match(text(tree), /Сменить организацию/)

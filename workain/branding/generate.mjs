@@ -71,6 +71,7 @@ window.__ModuleLoader__.load({
   id: '@workain/dsh-brand',
   factory(require) {
     const React = require('react')
+    const ReactDom = require('react-dom')
     const h = React.createElement
     const MARK = ${JSON.stringify(mark)}
     const WORDMARK = ${JSON.stringify(word)}
@@ -119,7 +120,7 @@ window.__ModuleLoader__.load({
       + '.wk-acct-txt{display:flex;flex-direction:column;min-width:0;line-height:1.25}'
       + '.wk-acct-name{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
       + '.wk-acct-org{font-size:12px;color:var(--dsw-alias-label-secondary,#8a8f98);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
-      + '.wk-acct-menu{position:absolute;left:8px;bottom:calc(100% + 4px);z-index:1000;min-width:232px;max-width:300px;padding:6px;border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 4px 24px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:2px}'
+      + '.wk-acct-menu{position:fixed;z-index:2147483000;min-width:232px;max-width:300px;padding:6px;border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary);box-shadow:0 4px 24px rgba(0,0,0,.16),0 0 0 1px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:2px}'
       + '.wk-acct-head{padding:6px 8px 8px;display:flex;flex-direction:column;line-height:1.3}'
       + '.wk-acct-sec{padding:6px 8px 2px;font-size:12px;color:var(--dsw-alias-label-secondary,#8a8f98)}'
       + '.wk-acct-item{border:0;background:transparent;font:inherit;font-size:13px;color:inherit;text-align:left;padding:7px 8px;border-radius:6px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
@@ -153,7 +154,9 @@ window.__ModuleLoader__.load({
     function AccountRow({ wide }) {
       const [door] = React.useState(() => readDoorBadge(document))
       const [open, setOpen] = React.useState(false)
+      const [place, setPlace] = React.useState(null)
       const box = React.useRef(null)
+      const menuBox = React.useRef(null)
       React.useEffect(() => {
         if (!door) return undefined
         const style = document.createElement('style')
@@ -164,28 +167,45 @@ window.__ModuleLoader__.load({
       }, [door])
       React.useEffect(() => {
         if (!open) return undefined
-        const onDown = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false) }
+        const inside = (node, target) => !!(node && node.contains(target))
+        const onDown = (e) => { if (!inside(box.current, e.target) && !inside(menuBox.current, e.target)) setOpen(false) }
         const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+        const onResize = () => setOpen(false)
         document.addEventListener('mousedown', onDown)
         document.addEventListener('keydown', onKey)
-        return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+        window.addEventListener('resize', onResize)
+        return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize) }
       }, [open])
       if (!door) return null
       const t = accountText()
       const initial = (door.user.charAt(0) || '?').toUpperCase()
       const title = door.org ? door.user + ' · ' + door.org : door.user
-      const menu = open ? h('div', { className: 'wk-acct-menu', role: 'menu', 'data-testid': 'workain-account-menu' },
+      // The menu is portalled to <body> with fixed placement from the row's rect: the sidebar column clips
+      // (overflow:hidden), so a menu inside it is cut to the 56px rail or the 280px column (ROAST R1 B1).
+      // Wide: above the row, left-aligned with it. Rail: to the right of the rail, bottom-aligned with the row.
+      const toggle = () => {
+        if (open) { setOpen(false); return }
+        const r = box.current && box.current.getBoundingClientRect ? box.current.getBoundingClientRect() : null
+        const vw = window.innerWidth || 1024
+        const vh = window.innerHeight || 768
+        if (!r) setPlace({ left: 8, bottom: 8, maxWidth: 300 })
+        else if (wide) setPlace({ left: Math.max(8, r.left + 8), bottom: Math.max(8, vh - r.top + 4), maxWidth: Math.max(200, Math.min(300, vw - r.left - 16)) })
+        else setPlace({ left: r.right + 8, bottom: Math.max(8, vh - r.bottom), maxWidth: Math.max(200, Math.min(300, vw - r.right - 16)) })
+        setOpen(true)
+      }
+      const menuEl = open ? h('div', { ref: menuBox, className: 'wk-acct-menu', 'data-testid': 'workain-account-menu', style: place ? { left: place.left + 'px', bottom: place.bottom + 'px', maxWidth: place.maxWidth + 'px' } : undefined },
         h('div', { className: 'wk-acct-head' },
           h('span', { className: 'wk-acct-name' }, door.user),
           door.org ? h('span', { className: 'wk-acct-org' }, door.org) : null),
         door.orgs.length > 0 ? h('div', { className: 'wk-acct-sep' }) : null,
         door.orgs.length > 0 ? h('div', { className: 'wk-acct-sec' }, t.switchTo) : null,
-        ...door.orgs.map((o, i) => h('button', { key: 'org' + i, type: 'button', role: 'menuitem', className: 'wk-acct-item', title: o.label, 'data-testid': 'workain-account-switch', onClick: () => submitForm(o.form) }, o.label)),
+        ...door.orgs.map((o, i) => h('button', { key: 'org' + i, type: 'button', className: 'wk-acct-item', title: o.label, 'data-testid': 'workain-account-switch', onClick: () => submitForm(o.form) }, o.label)),
         h('div', { className: 'wk-acct-sep' }),
-        h('button', { type: 'button', role: 'menuitem', className: 'wk-acct-item', 'data-testid': 'workain-account-signout', onClick: () => submitForm(door.signOut) }, t.signOut)) : null
+        h('button', { type: 'button', className: 'wk-acct-item', 'data-testid': 'workain-account-signout', onClick: () => submitForm(door.signOut) }, t.signOut)) : null
+      const menu = menuEl && document.body && ReactDom && ReactDom.createPortal ? ReactDom.createPortal(menuEl, document.body) : menuEl
       return h('div', { ref: box, className: wide ? 'wk-acct' : 'wk-acct wk-acct-narrow', 'data-testid': 'workain-account' },
         menu,
-        h('button', { type: 'button', className: 'wk-acct-row', title, 'aria-label': t.account + ': ' + title, 'aria-haspopup': 'menu', 'aria-expanded': open ? 'true' : 'false', onClick: () => setOpen(!open) },
+        h('button', { type: 'button', className: 'wk-acct-row', title, 'aria-label': t.account + ': ' + title, 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', onClick: toggle },
           h('span', { className: 'wk-acct-av', 'aria-hidden': 'true' }, initial),
           wide ? h('span', { className: 'wk-acct-txt' },
             h('span', { className: 'wk-acct-name' }, door.user),
