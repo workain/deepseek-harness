@@ -127,7 +127,7 @@ export function createTenantAccessPolicy(
         bindings.push({
           role: TENANT_SESSION_SPAWN_ROLE,
           resource,
-          condition: ({ args }) => {
+          condition: ({ args }: { readonly args?: Readonly<Record<string, unknown>> }) => {
             if (!writes) return deny('tenant-read-only')
             return createNamesWorkspace(args) ? ALLOW : deny('tenant-create-needs-workspace')
           },
