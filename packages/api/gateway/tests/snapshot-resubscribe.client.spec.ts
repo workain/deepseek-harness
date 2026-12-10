@@ -42,7 +42,7 @@ class FakeStream {
   }
 }
 
-function harness(delayMs?: (error: unknown, attempt: number) => number | undefined) {
+function harness(delayMs?: (error: unknown, attempt: number) => number | undefined, healthyMs?: number) {
   const streams: FakeStream[] = [new FakeStream()]
   const events: string[] = []
   const reopen = vi.fn(() => {
@@ -56,7 +56,7 @@ function harness(delayMs?: (error: unknown, attempt: number) => number | undefin
     replace: (frame) => { events.push(`baseline ${frame.n}`) },
     update: (frame) => { events.push(`delta ${frame.n}`) },
     failed: (error) => { events.push(`failed ${(error as Error).message}`) },
-    ...(delayMs === undefined ? {} : { resubscribe: { reopen, delayMs } }),
+    ...(delayMs === undefined ? {} : { resubscribe: { reopen, delayMs, ...(healthyMs === undefined ? {} : { healthyMs }) } }),
   })
   control.start()
   return { control, streams, events, reopen, last: () => streams[streams.length - 1] as FakeStream }
@@ -89,18 +89,47 @@ describe('RemoteSnapshotStream resubscribe', () => {
     await h.control.dispose()
   })
 
-  it('counts consecutive failures until a snapshot is applied, then starts over', async () => {
+  it('a Host that sends a baseline and fails at once keeps the backoff growing instead of resetting it', async () => {
+    const backoff = resubscribeBackoff({ baseMs: 2, maxMs: 1_000_000, random: () => 0.5 })
     const attempts: number[] = []
-    const h = harness((_error, attempt) => { attempts.push(attempt); return 1 })
+    const delays: number[] = []
+    // Default healthyMs (10 s): none of these generations lives that long.
+    const h = harness((_error, attempt) => {
+      attempts.push(attempt)
+      const delay = backoff(attempt)
+      delays.push(delay)
+      return delay
+    })
+    for (let n = 1; n <= 5; n++) {
+      h.last().push({ type: 'baseline', n })
+      await vi.waitFor(() => { expect(h.events.at(-1)).toBe(`baseline ${n}`) })
+      h.last().fail(new Error(`refused after baseline ${n}`))
+      await vi.waitFor(() => { expect(h.reopen).toHaveBeenCalledTimes(n) })
+    }
+    expect(attempts).toEqual([1, 2, 3, 4, 5])
+    expect(delays).toEqual([2, 4, 8, 16, 32])
+    await h.control.dispose()
+  })
+
+  it('counts a generation as recovered only after it stayed up for healthyMs past its baseline', async () => {
+    const attempts: number[] = []
+    const h = harness((_error, attempt) => { attempts.push(attempt); return 1 }, 300)
     h.last().fail(new Error('a'))
     await vi.waitFor(() => { expect(h.reopen).toHaveBeenCalledTimes(1) })
     h.last().fail(new Error('b'))
     await vi.waitFor(() => { expect(h.reopen).toHaveBeenCalledTimes(2) })
+    // A baseline, then a failure well inside healthyMs: still the same outage.
     h.last().push({ type: 'baseline', n: 1 })
     await vi.waitFor(() => { expect(h.events.at(-1)).toBe('baseline 1') })
     h.last().fail(new Error('c'))
     await vi.waitFor(() => { expect(h.reopen).toHaveBeenCalledTimes(3) })
-    expect(attempts).toEqual([1, 2, 1])
+    // A baseline, then healthy past healthyMs: the next failure starts a new outage at attempt 1.
+    h.last().push({ type: 'baseline', n: 2 })
+    await vi.waitFor(() => { expect(h.events.at(-1)).toBe('baseline 2') })
+    await new Promise(resolve => setTimeout(resolve, 450))
+    h.last().fail(new Error('d'))
+    await vi.waitFor(() => { expect(h.reopen).toHaveBeenCalledTimes(4) })
+    expect(attempts).toEqual([1, 2, 3, 1])
     await h.control.dispose()
   })
 
