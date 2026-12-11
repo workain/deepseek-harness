@@ -3,7 +3,12 @@ import { TenantScopeStore, type TenantPrincipal } from '@deepseek-ai/dsh-experim
 import { describe, expect, it } from 'vitest'
 import { orgBindings } from '../src/index.ts'
 import { ORG_ADMIN_HOST_ROLE, ORG_ADMIN_PLUGIN_ROLE, ORG_MEMBER_PLUGIN_ROLE } from '../src/roles.ts'
-import { createFetchAdmission, FETCH_ROUTE_GRANTS } from '../src/routes.ts'
+import {
+  CODEX_SUBSCRIPTION_ADMIN_ENDPOINTS,
+  CODEX_SUBSCRIPTION_MEMBER_ENDPOINTS,
+  createFetchAdmission,
+  FETCH_ROUTE_GRANTS,
+} from '../src/routes.ts'
 
 const NOW = 5_000_000
 const ORG = '7'
@@ -54,6 +59,32 @@ describe('createFetchAdmission', () => {
   it('refuses everything once the projection is stale', () => {
     const stale = createFetchAdmission(facts(NOW - 60_000), ORG, () => NOW)
     expect(stale(request(ADMIN, '/api/dsh-board'))).toBe(false)
+  })
+
+  it('admits members to the Codex subscription status, settings reads and model list', () => {
+    for (const endpoint of ['status', 'preferences/status', 'preferences/models', 'usage']) {
+      expect(admit(request(MEMBER, `/api/codex-subscription/${endpoint}`, 'POST'))).toBe(true)
+      expect(admit(request(ADMIN, `/api/codex-subscription/${endpoint}`, 'POST'))).toBe(true)
+      expect(admit(request(MEMBER, `/api/codex-subscription/${endpoint}`, 'GET'))).toBe(false)
+    }
+  })
+
+  it('admits only admins to Codex subscription sign-in, accounts and Host-wide settings', () => {
+    for (const endpoint of ['login/start', 'logout', 'account/select', 'preferences/update', 'default-model/select', 'reset-credit/consume']) {
+      expect(admit(request(MEMBER, `/api/codex-subscription/${endpoint}`, 'POST'))).toBe(false)
+      expect(admit(request(ADMIN, `/api/codex-subscription/${endpoint}`, 'POST'))).toBe(true)
+    }
+  })
+
+  it('refuses the Codex subscription desktop-voice and phone-pairing routes to everyone', () => {
+    for (const endpoint of ['voice/native/start', 'remote/enable', 'remote/pair']) {
+      expect(admit(request(ADMIN, `/api/codex-subscription/${endpoint}`, 'POST'))).toBe(false)
+    }
+  })
+
+  it('puts no Codex subscription endpoint in both audiences', () => {
+    const admin = new Set(CODEX_SUBSCRIPTION_ADMIN_ENDPOINTS)
+    expect(CODEX_SUBSCRIPTION_MEMBER_ENDPOINTS.filter(endpoint => admin.has(endpoint))).toEqual([])
   })
 
   it('grants only GET-family methods, POST, or both, never anything else', () => {
