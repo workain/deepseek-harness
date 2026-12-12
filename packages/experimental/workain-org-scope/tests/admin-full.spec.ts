@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import * as Tenancy from '@deepseek-ai/dsh-experimental-tenancy'
 import type { TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
@@ -186,19 +186,45 @@ describe('folders and workspaces: inside the organization\'s roots only (admin)'
     expect(decideArgs(ctx, ADMIN, 'workspace/create', { request: { path: other } })).toBe('deny:tenant-path-outside-workspace')
   })
 
-  it('refuses every organization\'s DSH_HOME, not only this Host\'s: the shared dsh-homes parent (hc#2270 R1)', () => {
+  it('refuses every organization\'s DSH_HOME, not only this Host\'s, but not their siblings (hc#2270 build 40)', () => {
+    // A harness-control box: <data>/dsh-homes/workspace-<id> is each Host's DSH_HOME (with its identity
+    // key), and <data>/dsh-homes/workspace-<id>-project is that Host's cwd, a legitimate directory.
     const homes = join(base, 'data', 'dsh-homes')
     const mine = join(homes, 'workspace-10')
     const theirs = join(homes, 'workspace-4')
-    mkdirSync(join(mine, '.workain'), { recursive: true })
-    mkdirSync(join(theirs, '.workain'), { recursive: true })
+    const project = join(homes, 'workspace-10-project')
+    for (const home of [mine, theirs]) {
+      mkdirSync(join(home, '.workain'), { recursive: true })
+      writeFileSync(join(home, '.workain', 'identity.key'), '{}')
+    }
+    mkdirSync(join(project, 'sub'), { recursive: true })
     const forbidden = forbiddenRootsOf(mine)
-    expect(forbidden).toEqual([mine, homes])
+    expect(forbidden).toEqual([mine])
     // Even under a (misconfigured) root that spans the data directory:
-    for (const path of [theirs, join(theirs, '.workain'), homes, join(base, 'data'), mine]) {
+    for (const path of [theirs, join(theirs, '.workain'), join(theirs, 'new-dir'), homes, join(base, 'data'), mine]) {
       expect(pathAdmitted(path, [base], forbidden), path).toBe(false)
     }
-    expect(pathAdmitted(join(base, 'org', 'ws'), [base], forbidden)).toBe(true)
+    for (const path of [project, join(project, 'sub'), join(project, 'new-dir'), join(base, 'org', 'ws')]) {
+      expect(pathAdmitted(path, [base], forbidden), path).toBe(true)
+    }
+  })
+
+  it('admits the build smoke\'s workspace next to its DSH_HOME in one scratch dir (hc#2270 build 40)', () => {
+    // smoke.sh: DSH_HOME=$SCRATCH/home (with the identity key), WS_DIR=$SCRATCH/member-ws, and an
+    // in-workspace symlink to $DSH_HOME/.workain/sub.
+    const scratch = join(base, 'smoke-scratch')
+    const home = join(scratch, 'home')
+    const wsDir = join(scratch, 'member-ws')
+    mkdirSync(join(home, '.workain', 'sub'), { recursive: true })
+    writeFileSync(join(home, '.workain', 'identity.key'), '{}')
+    mkdirSync(wsDir, { recursive: true })
+    symlinkSync(join(home, '.workain', 'sub'), join(wsDir, 'out-link'))
+    const forbidden = forbiddenRootsOf(home)
+    expect(pathAdmitted(wsDir, [wsDir], forbidden)).toBe(true)
+    expect(pathAdmitted(join(wsDir, 'smoke-sub'), [wsDir], forbidden)).toBe(true)
+    for (const path of [join(wsDir, 'out-link'), home, scratch]) {
+      expect(pathAdmitted(path, [wsDir, scratch], forbidden), path).toBe(false)
+    }
   })
 
   it('gives members, viewers and another organization\'s admin none of it', async () => {
