@@ -212,6 +212,8 @@ echo "== 6. a new session keeps its workspace and group, as a member sees them, 
 # moves to a new build). Group membership is the better-workspace entry harness-control's import writes into
 # the profile's own patch layer.
 MEMBERSHIP="$(dirname "$0")/membership-smoke.mjs"
+# The build Host has no harness-control users; these ids only label the assertions (live Hosts must pass real ones).
+export SMOKE_ADMIN_UID=1 SMOKE_MEMBER_UID=2
 mkdir -p "$SCRATCH/member-ws"
 # The Workspace comes from the owner side (as harness-control's import does); a tenant cannot create one.
 stop_host

@@ -29,9 +29,20 @@ import { dirname } from 'node:path'
 const port = process.env.PORT
 const key = process.env.KEYFILE ? JSON.parse(readFileSync(process.env.KEYFILE, 'utf8')) : undefined
 
+/**
+ * The harness-control user id an assertion names for `role`: SMOKE_ADMIN_UID / SMOKE_MEMBER_UID, required.
+ * No default: on a live Host a guessed id is a real person's (uid 1 is the installation admin on dev).
+ */
+function uidOf(role) {
+  const name = role === 'admin' ? 'SMOKE_ADMIN_UID' : 'SMOKE_MEMBER_UID'
+  const raw = process.env[name]
+  if (raw === undefined || !/^[1-9]\d*$/.test(raw)) fail(`${name} must be set to the harness-control user id of the smoke ${role} (got ${JSON.stringify(raw)})`)
+  return Number(raw)
+}
+
 function assertion(role) {
   const now = Math.floor(Date.now() / 1000)
-  const seg = Buffer.from(JSON.stringify({ exp: now + 60, hgen: key.hgen, iat: now, role, uid: role === 'admin' ? 1 : 2, username: `smoke-${role}`, ws: key.ws })).toString('base64url')
+  const seg = Buffer.from(JSON.stringify({ exp: now + 60, hgen: key.hgen, iat: now, role, uid: uidOf(role), username: `smoke-${role}`, ws: key.ws })).toString('base64url')
   return `v1.${seg}.${createHmac('sha256', Buffer.from(key.key, 'base64url')).update(seg, 'ascii').digest('base64url')}`
 }
 
@@ -166,12 +177,14 @@ async function adminChecks(workspaceId, sessionId, root, home) {
     // The admin's pick becomes the Host default: on a live Host only the current default is re-selected.
     if (pick === undefined || (role === 'admin' && keep === undefined && process.env.ADMIN_WRITES !== '1')) {
       const picked = await expectAdmitted(role, 'session/selectModel', { request: { sessionId, provider: 'smoke-none', model: 'smoke-none' } })
-      if (picked?.error?.code !== 'session/model-unavailable') fail(`session/selectModel as ${role} on an empty catalog: ${JSON.stringify(picked).slice(0, 300)}`)
+      if (picked?.error?.code !== 'session/model-unavailable') fail(`session/selectModel as ${role} with an absent model: ${JSON.stringify(picked).slice(0, 300)}`)
+      const why = pick === undefined ? 'empty catalog' : 'the Host default is not routable; a real pick would move it'
+      console.log(`   ${role}: session/selectModel ADMITTED, checked with an absent model (refused model-unavailable; ${why})`)
     } else {
       await call(role, 'session/selectModel', { sessionId, ...pick })
+      console.log(`   ${role}: session/selectModel SELECTED ${pick.provider}/${pick.model}${keep === undefined ? ' (not the Host default)' : ' (the Host default)'}`)
     }
   }
-  console.log(`   member and admin: session/selectModel admitted (${pick === undefined ? 'empty catalog, model-unavailable' : `${pick.provider}/${pick.model}${keep === undefined ? ', NOTE: not the Host default' : ', the Host default'}`})`)
   await expectDenied('member', 'workspace/pinSession', { request: { sessionId } }, 'tenant-action-not-granted')
   // Folders and workspaces inside the organization's own workspace roots: admin only.
   await callArgs('admin', 'directoryPicker/list', { path: root })
