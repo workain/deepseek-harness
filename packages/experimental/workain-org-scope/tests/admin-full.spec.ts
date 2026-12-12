@@ -173,8 +173,11 @@ describe('folders and workspaces: inside the organization\'s roots only (admin)'
 
   it('reports the contained-path actions in the admin\'s access snapshot, and not the member\'s (hc#2270 R1)', async () => {
     const ctx = await host()
-    const actionsOf = (principal: TenantPrincipal) => ctx.remoteAccess.snapshotFor(principal).grants
-      .filter(grant => grant.resource.kind === 'global').flatMap(grant => [...grant.actions])
+    const actionsOf = (principal: TenantPrincipal) => {
+      const snapshot = ctx.remoteAccess.snapshotFor(principal)
+      if (snapshot.owner) throw new Error('a tenant principal must not get the owner snapshot')
+      return snapshot.grants.filter(grant => grant.resource.kind === 'global').flatMap(grant => [...grant.actions])
+    }
     for (const action of ['workspace/create', 'directoryPicker/list', 'directoryPicker/createDirectory']) {
       expect(actionsOf(ADMIN), action).toContain(action)
       expect(actionsOf(MEMBER), action).not.toContain(action)
