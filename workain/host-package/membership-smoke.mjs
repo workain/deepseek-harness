@@ -29,9 +29,20 @@ import { dirname } from 'node:path'
 const port = process.env.PORT
 const key = process.env.KEYFILE ? JSON.parse(readFileSync(process.env.KEYFILE, 'utf8')) : undefined
 
+/**
+ * The harness-control user id an assertion names for `role`: SMOKE_ADMIN_UID / SMOKE_MEMBER_UID, required.
+ * No default: on a live Host a guessed id is a real person's (uid 1 is the installation admin on dev).
+ */
+function uidOf(role) {
+  const name = role === 'admin' ? 'SMOKE_ADMIN_UID' : 'SMOKE_MEMBER_UID'
+  const raw = process.env[name]
+  if (raw === undefined || !/^[1-9]\d*$/.test(raw)) fail(`${name} must be set to the harness-control user id of the smoke ${role} (got ${JSON.stringify(raw)})`)
+  return Number(raw)
+}
+
 function assertion(role) {
   const now = Math.floor(Date.now() / 1000)
-  const seg = Buffer.from(JSON.stringify({ exp: now + 60, hgen: key.hgen, iat: now, role, uid: role === 'admin' ? 1 : 2, username: `smoke-${role}`, ws: key.ws })).toString('base64url')
+  const seg = Buffer.from(JSON.stringify({ exp: now + 60, hgen: key.hgen, iat: now, role, uid: uidOf(role), username: `smoke-${role}`, ws: key.ws })).toString('base64url')
   return `v1.${seg}.${createHmac('sha256', Buffer.from(key.key, 'base64url')).update(seg, 'ascii').digest('base64url')}`
 }
 
@@ -152,25 +163,31 @@ function followBaseline(role) {
 /**
  * harness-control#2270: a member may choose the model of its own session (session-only), and the
  * organization admin has full rights on its own Host, up to the organization's boundary. Assertions only:
- * no owner token. Safe on a live organization Host: the admin re-selects the Host's CURRENT default
- * model (so the Host default is unchanged), and pin/unpin plus creating a folder and a workspace run only with
- * ADMIN_WRITES=1 (the build smoke sets it; elsewhere it is reported SKIPPED).
+ * no owner token. Safe on a live organization Host: without ADMIN_WRITES=1 the admin writes nothing
+ * (its selectModel is an absent-model admission probe; pin/unpin, folder and workspace creation are
+ * reported SKIPPED). The member re-selects the full current default selection on the smoke session only.
  */
 async function adminChecks(workspaceId, sessionId, root, home) {
+  const writes = process.env.ADMIN_WRITES === '1'
   const catalog = await callArgs('admin', 'session/modelCatalog', {})
   const groups = (catalog.groups ?? []).filter(candidate => candidate.models.length > 0)
-  const current = catalog.default
-  const keep = groups.find(group => group.id === current?.provider && group.models.some(model => model.id === current?.model))
-  const pick = keep !== undefined ? { provider: current.provider, model: current.model } : groups[0] === undefined ? undefined : { provider: groups[0].id, model: groups[0].models[0].id }
+  // The FULL current selection, reasoningEffort included: a re-select with less would reset it.
+  const current = catalog.default === undefined ? undefined : { ...catalog.default }
+  const routable = current !== undefined && groups.some(group => group.id === current.provider && group.models.some(model => model.id === current.model))
   for (const role of ['member', 'admin']) {
-    if (pick === undefined) {
+    // An admin's successful pick is saved as the Host default -- a write even with the same value. On a
+    // live Host (no ADMIN_WRITES=1) the admin only proves admission with an absent model, which the Host
+    // refuses before selecting or saving anything. A member's pick changes this session alone.
+    if (!routable || (role === 'admin' && !writes)) {
       const picked = await expectAdmitted(role, 'session/selectModel', { request: { sessionId, provider: 'smoke-none', model: 'smoke-none' } })
-      if (picked?.error?.code !== 'session/model-unavailable') fail(`session/selectModel as ${role} on an empty catalog: ${JSON.stringify(picked).slice(0, 300)}`)
+      if (picked?.error?.code !== 'session/model-unavailable') fail(`session/selectModel as ${role} with an absent model: ${JSON.stringify(picked).slice(0, 300)}`)
+      const why = !routable ? 'the Host default is not routable' : 'no admin writes without ADMIN_WRITES=1'
+      console.log(`   ${role}: session/selectModel ADMITTED, checked with an absent model (refused model-unavailable; ${why})`)
     } else {
-      await call(role, 'session/selectModel', { sessionId, ...pick })
+      await call(role, 'session/selectModel', { sessionId, ...current })
+      console.log(`   ${role}: session/selectModel SELECTED the current default ${JSON.stringify(current)}`)
     }
   }
-  console.log(`   member and admin: session/selectModel admitted (${pick === undefined ? 'empty catalog, model-unavailable' : `${pick.provider}/${pick.model}${keep === undefined ? ', NOTE: not the Host default' : ', the Host default'}`})`)
   await expectDenied('member', 'workspace/pinSession', { request: { sessionId } }, 'tenant-action-not-granted')
   // Folders and workspaces inside the organization's own workspace roots: admin only.
   await callArgs('admin', 'directoryPicker/list', { path: root })
@@ -194,6 +211,8 @@ async function adminChecks(workspaceId, sessionId, root, home) {
 }
 
 const [command, argument] = process.argv.slice(2)
+// Every subcommand that signs assertions needs both ids; fail before the first call, not midway.
+if (command !== 'workspace') for (const role of ['admin', 'member']) uidOf(role)
 if (command === 'workspace') {
   const created = await call('owner', 'workspace/create', { path: argument })
   const workspaceId = created.workspace?.workspaceId
