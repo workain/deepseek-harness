@@ -22,6 +22,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteAccessBinding } from '@deepseek-ai/dsh-api-remote-access/types'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-storage-domain'
@@ -32,6 +33,11 @@ import type {} from '@deepseek-ai/dsh-workain-identity'
 import z from '@deepseek-ai/schemastery'
 import { createFetchAdmission } from './routes.ts'
 import {
+  containedPathArgument,
+  ORG_ADMIN_CONTAINED_PATH_ROLE,
+  ORG_ADMIN_FULL_GLOBAL_ROLE,
+  ORG_ADMIN_FULL_SESSION_ROLE,
+  ORG_ADMIN_FULL_WORKSPACE_ROLE,
   ORG_ADMIN_HOST_ROLE,
   ORG_ADMIN_PLUGIN_ROLE,
   ORG_ADMIN_SESSION_ROLE,
@@ -40,10 +46,18 @@ import {
   ORG_MEMBER_PLUGIN_SESSION_ROLE,
   ORG_MEMBER_SESSION_ROLE,
 } from './roles.ts'
-import { fileCallContained, type Realpath } from './files.ts'
+import { fileCallContained, pathAdmitted, type Realpath } from './files.ts'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
 export {
+  containedPathArgument,
+  ORG_ADMIN_CONTAINED_PATH_ROLE,
+  ORG_ADMIN_FULL_ACTIONS,
+  ORG_ADMIN_FULL_GLOBAL_ROLE,
+  ORG_ADMIN_FULL_SESSION_ROLE,
+  ORG_ADMIN_FULL_WORKSPACE_ROLE,
   ORG_ADMIN_HOST_REFUSED,
+  ORG_ADMIN_OUTSIDE_TENANT_REFUSED,
   ORG_ADMIN_HOST_ROLE,
   ORG_ADMIN_PLUGIN_ROLE,
   ORG_ADMIN_SESSION_ROLE,
@@ -53,31 +67,43 @@ export {
   ORG_MEMBER_SESSION_ROLE,
   ORG_TENANT_UI_REFUSED,
 } from './roles.ts'
-export { containedIn, fileCallContained, hostTarget, type Realpath } from './files.ts'
+export { containedIn, fileCallContained, hostTarget, pathAdmitted, type Realpath } from './files.ts'
 export { FETCH_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience } from './routes.ts'
 
 /** Deployment configuration. */
 export interface Config {
   /** Interval of the full rebuild, in ms; must be shorter than tenancy's `scopeMaxAgeMs`. */
   readonly refreshMs: number
+  /**
+   * Directories of the organization, besides its existing workspaces, under which an admin may create
+   * folders and workspaces (harness-control#2270), e.g. the organization's project directory.
+   */
+  readonly workspaceRoots: string[]
 }
 
 export const Config: z<Config> = z.object({
   refreshMs: z.natural().min(1).default(10_000),
+  workspaceRoots: z.array(z.string()).default([]),
 })
 
 /**
  * The bindings a tenant caller holds beyond tenancy's own roles.
  * @param principal - the tenant caller.
  * @param sessionIds - sessions in the caller's scope.
- * @returns for a member, the daily-use plugin roles; for an admin, those plus the Host-admin and
- *   admin plugin roles; nothing for any other role.
+ * @param rootOf - workspace root of a session, for the file-read containment.
+ * @param realpath - symlink resolution for that containment; the Host's by default.
+ * @param workspaceIds - workspaces in the caller's scope.
+ * @param admitPath - whether a Host path is inside the organization's roots (see `pathAdmitted`).
+ * @returns for a member, the daily-use plugin roles; for an admin, those plus the Host-admin, admin
+ *   plugin and full-rights roles; nothing for any other role.
  */
 export function orgBindings(
   principal: TenantPrincipal,
   sessionIds: readonly string[],
   rootOf: (sessionId: string) => string | undefined = () => undefined,
   realpath?: Realpath,
+  workspaceIds: readonly string[] = [],
+  admitPath: (path: unknown) => boolean = () => false,
 ): readonly RemoteAccessBinding[] {
   const admin = hasRole(principal, 'tenant-admin')
   if (!admin && !hasRole(principal, 'tenant-member')) return []
@@ -102,6 +128,19 @@ export function orgBindings(
       { role: ORG_ADMIN_HOST_ROLE, resource: { kind: 'global' } },
       { role: ORG_ADMIN_PLUGIN_ROLE, resource: { kind: 'global' } },
       ...sessions.map(resource => ({ role: ORG_ADMIN_SESSION_ROLE, resource })),
+      // harness-control#2270: full rights on this organization's Host, on whichever resource a call names.
+      { role: ORG_ADMIN_FULL_GLOBAL_ROLE, resource: { kind: 'global' } },
+      ...sessions.map(resource => ({ role: ORG_ADMIN_FULL_SESSION_ROLE, resource })),
+      ...workspaceIds.map(id => ({ role: ORG_ADMIN_FULL_WORKSPACE_ROLE, resource: { kind: 'workspace', id: id as WorkspaceId } as const })),
+      // harness-control#2270: create folders and workspaces, only inside the organization's own roots.
+      {
+        role: ORG_ADMIN_CONTAINED_PATH_ROLE,
+        resource: { kind: 'global' },
+        condition: ({ action, args }: { readonly action: string; readonly args?: Readonly<Record<string, unknown>> }) =>
+          admitPath(containedPathArgument(action, args))
+            ? { kind: 'allow' as const }
+            : { kind: 'deny' as const, reason: 'tenant-path-outside-workspace' },
+      },
     )
   }
   return bindings
@@ -126,6 +165,17 @@ function fileRootOf(ctx: Context, sessionId: string): string | undefined {
 }
 
 /**
+ * The directories of the organization's workspaces on this Host.
+ * @param ctx - owning Host plugin Context.
+ * @param workspaceIds - workspaces in the organization's scope.
+ * @returns their paths.
+ */
+function workspaceRootsOf(ctx: Context, workspaceIds: readonly string[]): string[] {
+  const inScope = new Set(workspaceIds)
+  return (ctx.get('workspaceRegistry')?.list() ?? []).filter(workspace => inScope.has(workspace.id)).map(workspace => workspace.path)
+}
+
+/**
  * Mount the organization scope feeder and the Host-admin role.
  * @param ctx - owning Host plugin Context.
  * @param config - deployment configuration.
@@ -136,7 +186,13 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`workain-org-scope: refreshMs (${config.refreshMs}) must be shorter than tenancy scopeMaxAgeMs (${store.maxAgeMs})`)
   }
   ctx.effect(() => ctx.tenantBindings.register(
-    principal => orgBindings(principal, store.sessionIds(principal.tenantId), sessionId => fileRootOf(ctx, sessionId)),
+    principal => orgBindings(
+      principal, store.sessionIds(principal.tenantId), sessionId => fileRootOf(ctx, sessionId), undefined,
+      store.workspaceIds(principal.tenantId),
+      path => pathAdmitted(
+        path, [...config.workspaceRoots, ...workspaceRootsOf(ctx, store.workspaceIds(principal.tenantId))], [resolveDshHome()],
+      ),
+    ),
   ), 'workain-org-scope: organization role bindings')
 
   const tenantId = ctx.workainIdentity.organizationId

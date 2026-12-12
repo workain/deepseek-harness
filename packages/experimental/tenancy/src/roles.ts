@@ -92,10 +92,12 @@ export const TENANT_SESSION_WRITE_ROLE: RemoteAccessRole<'session'> = {
   // (`commands.ts` `fork`/`forkWorkspace`), never from the caller; updateQueue edits this session's
   // own queued turns; insertSessionBefore reorders it inside its own workspace (and returns only that
   // workspace). pin/unpin are NOT here: they return the Host's whole pin set. None of
-  // them reads a caller-supplied path or writes Host-wide state. `session/selectModel` is NOT here:
-  // it also saves the Host's GLOBAL default model (`agentDefaultModel.saveSelection`).
+  // them reads a caller-supplied path or writes Host-wide state. `session/selectModel` changes this
+  // session's model; it saves the Host's GLOBAL default model only for a caller that also holds it on
+  // `global` (session-controller checks `allows({kind:'global'})`), which no role here grants.
   actions: [
     'session/prompt',
+    'session/selectModel',
     'session/cancel',
     'session/rename',
     'session/fork',

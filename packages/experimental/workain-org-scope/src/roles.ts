@@ -75,11 +75,31 @@ const DYNAMIC_PLUGIN_ACTIONS: readonly RemoteAccessAction[] = [
   'dynamicCordisRunner/invoke',
 ]
 
+/**
+ * The DeepSeek web account signed in on this Host. Its grant lives in the Host's own credential store
+ * under `DSH_HOME`, and every organization Host has its own `DSH_HOME`, so the account is the
+ * organization's (harness-control#2270, operator decision 2026-12-12: the admin has full rights).
+ */
+const ACCOUNT_ACTIONS: readonly RemoteAccessAction[] = [
+  'account/getState',
+  'account/getProfile',
+  'account/getBalance',
+  'account/getNotifications',
+  'account/getNotificationContent',
+  'account/reportNotificationEvent',
+  'account/startSignIn',
+  'account/cancelSignIn',
+  'account/signOut',
+  'account/hasRunningAccountTasks',
+  'account/watchExpiry',
+  'account/watch',
+]
+
 /** Host-wide administration, bound on `global` for `tenant-admin` only. */
 export const ORG_ADMIN_HOST_ROLE: RemoteAccessRole<'global'> = {
   name: 'workain:org-admin-host',
   resource: 'global',
-  actions: [...PLUGIN_ACTIONS, ...SETTINGS_ACTIONS, ...CREDENTIAL_ACTIONS, ...DYNAMIC_PLUGIN_ACTIONS],
+  actions: [...PLUGIN_ACTIONS, ...SETTINGS_ACTIONS, ...CREDENTIAL_ACTIONS, ...ACCOUNT_ACTIONS, ...DYNAMIC_PLUGIN_ACTIONS],
 }
 
 /**
@@ -93,21 +113,127 @@ export const ORG_ADMIN_SESSION_ROLE: RemoteAccessRole<'session'> = {
   actions: DYNAMIC_PLUGIN_ACTIONS,
 }
 
+/**
+ * Everything else the organization admin may call on its own Host (harness-control#2270, operator
+ * decision 2026-12-12: «админ должен полные права иметь»). Each was refused or simply ungranted
+ * before; none reaches past this organization, because every organization Host has its own
+ * `DSH_HOME` (settings, credentials, default model, sessions) and serves that organization alone:
+ *
+ * - `session/selectModel` on `global` also saves the Host default model (session-controller reads
+ *   `allows({kind:'global'})`); `session/initializeDefaultModel` writes it. Both are this Host's.
+ * - `commands/execute` runs a slash command in one of the organization's sessions.
+ * - `agentPresets/*` read and pick this Host's presets.
+ * - `workspace/insertBefore`, `pinSession`, `unpinSession` return the Host's whole order or pin set,
+ *   which on an organization Host is this organization's.
+ * - `officeKit/generation`, `llm/*`, `mcpManager/*`, `permissionPresets/catalog`, `web/listProviders`,
+ *   `productAnalytics/*`: this Host's renderer, providers, MCP servers and catalogs.
+ * - `skills/list`, `toolResults/watch`, `job/*`, `sessionReferenceResolver/candidates`: one of the
+ *   organization's sessions, its jobs, and the Host's other sessions (all the organization's).
+ *
+ * Bound on `global`, on every in-scope session and on every in-scope workspace, so an action is
+ * allowed whichever of those resources it names -- and still refused for a session or workspace
+ * outside the organization. What stays refused, and why, is {@link ORG_ADMIN_OUTSIDE_TENANT_REFUSED}
+ * and the path entries of {@link ORG_TENANT_UI_REFUSED}.
+ */
+export const ORG_ADMIN_FULL_ACTIONS: readonly RemoteAccessAction[] = [
+  'session/selectModel',
+  'session/initializeDefaultModel',
+  'commands/execute',
+  'agentPresets/list',
+  'agentPresets/read',
+  'agentPresets/select',
+  'workspace/insertBefore',
+  'workspace/pinSession',
+  'workspace/unpinSession',
+  'officeKit/generation',
+  'llm/listProviders',
+  'llm/listConfigurableProviders',
+  'llm/discoverModels',
+  'mcpManager/watch',
+  'mcpManager/restart',
+  'mcpManager/probe',
+  'permissionPresets/catalog',
+  'web/listProviders',
+  'productAnalytics/enabled',
+  'productAnalytics/watchPolicy',
+  'productAnalytics/report',
+  'skills/list',
+  'toolResults/watch',
+  'job/list',
+  'job/follow',
+  'job/kill',
+  'sessionReferenceResolver/candidates',
+]
+
+/** {@link ORG_ADMIN_FULL_ACTIONS} on `global`. */
+export const ORG_ADMIN_FULL_GLOBAL_ROLE: RemoteAccessRole<'global'> = {
+  name: 'workain:org-admin-full',
+  resource: 'global',
+  actions: ORG_ADMIN_FULL_ACTIONS,
+}
+
+/** {@link ORG_ADMIN_FULL_ACTIONS} on each in-scope session. */
+export const ORG_ADMIN_FULL_SESSION_ROLE: RemoteAccessRole<'session'> = {
+  name: 'workain:org-admin-full-session',
+  resource: 'session',
+  actions: ORG_ADMIN_FULL_ACTIONS,
+}
+
+/** {@link ORG_ADMIN_FULL_ACTIONS} on each in-scope workspace. */
+export const ORG_ADMIN_FULL_WORKSPACE_ROLE: RemoteAccessRole<'workspace'> = {
+  name: 'workain:org-admin-full-workspace',
+  resource: 'workspace',
+  actions: ORG_ADMIN_FULL_ACTIONS,
+}
+
+/**
+ * Actions no person holds, the organization admin included, because they reach past the
+ * organization. Every organization Host runs as the same OS user with the same `HOME`; only
+ * `DSH_HOME` is per organization. Anything that browses or names an arbitrary Host path, or runs a
+ * shell, can therefore read another organization's `DSH_HOME` -- its key file included, from which
+ * that organization's assertions can be minted. Refused by deny-by-default (no role lists them);
+ * recorded here so the refusal is a decision with a reason, and pinned by tests.
+ */
+export const ORG_ADMIN_OUTSIDE_TENANT_REFUSED: Readonly<Partial<Record<RemoteAccessAction, string>>> = {
+  'terminal/create': 'an interactive shell as the Host OS user, shared by every organization Host',
+  'terminal/attach': 'an interactive shell as the Host OS user, shared by every organization Host',
+  'terminal/list': 'terminals of the Host OS user',
+  'terminal/watch': 'terminals of the Host OS user',
+  'terminal/retain': 'terminals of the Host OS user',
+  'terminal/rename': 'terminals of the Host OS user',
+  'terminal/close': 'terminals of the Host OS user',
+  'terminal/environment': 'the Host process environment',
+  'terminal/shells': 'shells installed for the Host OS user',
+  'directoryPicker/pick': 'opens the Host machine\'s native chooser, which can return any path on the machine',
+}
+
+/**
+ * Creating workspaces and folders INSIDE the organization's own directories (harness-control#2270,
+ * operator decision 2026-12-12): the new-workspace flow browses (`directoryPicker/list`), may create a
+ * folder (`directoryPicker/createDirectory`) and registers the chosen one (`workspace/create`). Admin
+ * only, and only when the path the call names resolves -- physically, through symlinks -- inside one of
+ * the organization's workspace roots, and neither inside nor above the Host's `DSH_HOME` (its key file
+ * signs every assertion). Anywhere else on the machine stays refused (`tenant-path-outside-workspace`).
+ */
+export const ORG_ADMIN_CONTAINED_PATH_ROLE: RemoteAccessRole<'global'> = {
+  name: 'workain:org-admin-contained-paths',
+  resource: 'global',
+  actions: ['workspace/create', 'directoryPicker/list', 'directoryPicker/createDirectory'],
+}
+
+/** The path a contained-path call names, or `undefined` when it names none. */
+export function containedPathArgument(action: string, args: Readonly<Record<string, unknown>> | undefined): unknown {
+  if (action === 'workspace/create') {
+    const request = args?.request
+    return typeof request === 'object' && request !== null ? (request as { readonly path?: unknown }).path : undefined
+  }
+  return args?.path
+}
+
+
 /** Actions in the censused namespaces that no human holds, with the reason. */
 export const ORG_ADMIN_HOST_REFUSED: Readonly<Partial<Record<RemoteAccessAction, string>>> = {
   'settings/openSettingsDocument': 'opens a text editor on the Host machine itself; a remote person never sees it',
-  'account/getState': 'DeepSeek web account of the Host owner; organization connections come from harness-control (hc#2264)',
-  'account/getProfile': 'DeepSeek web account of the Host owner',
-  'account/getBalance': 'DeepSeek web account of the Host owner',
-  'account/getNotifications': 'DeepSeek web account of the Host owner',
-  'account/getNotificationContent': 'DeepSeek web account of the Host owner',
-  'account/reportNotificationEvent': 'DeepSeek web account of the Host owner',
-  'account/startSignIn': 'DeepSeek web account of the Host owner',
-  'account/cancelSignIn': 'DeepSeek web account of the Host owner',
-  'account/signOut': 'DeepSeek web account of the Host owner',
-  'account/hasRunningAccountTasks': 'DeepSeek web account of the Host owner',
-  'account/watchExpiry': 'DeepSeek web account of the Host owner',
-  'account/watchState': 'DeepSeek web account of the Host owner',
 }
 
 /**
@@ -163,8 +289,8 @@ export const ORG_ADMIN_PLUGIN_ROLE: RemoteAccessRole<'global'> = {
  * - `messageFeedback/*`, `sessionFeedback/record` append feedback events to this session;
  * - `agentTeams/setEnabled` appends `team/mode` to this session;
  * - `subagents/prompt`, `subagents/interruptByUser` act on a child session, the resource they name;
- * - `commands/list` reads this session's slash-command view (execution stays refused, see
- *   {@link ORG_TENANT_UI_REFUSED}).
+ * - `commands/list` reads this session's slash-command view (execution is the admin's, see
+ *   {@link ORG_ADMIN_FULL_ACTIONS}).
  */
 export const ORG_MEMBER_SESSION_ROLE: RemoteAccessRole<'session'> = {
   name: 'workain:org-member-session',
@@ -188,6 +314,9 @@ export const ORG_MEMBER_SESSION_ROLE: RemoteAccessRole<'session'> = {
     'subagents/prompt',
     'subagents/interruptByUser',
     'commands/list',
+    // `@` path completion, members and admins (hc#2270): file-reference-local lists only below the
+    // session's cwd -- `..`, absolute paths outside it and symlinks list nothing (its search.spec.ts).
+    'fileReferences/list',
   ],
 }
 
@@ -217,19 +346,8 @@ export const ORG_MEMBER_FILES_ROLE: RemoteAccessRole<'session'> = {
  * granted by a role or listed here, exactly once.
  */
 export const ORG_TENANT_UI_REFUSED: Readonly<Partial<Record<RemoteAccessAction, string>>> = {
-  'session/selectModel': 'also saves the Host-wide default model (agentDefaultModel.saveSelection); needs a session-only variant (follow-up)',
-  'session/initializeDefaultModel': 'writes the Host-wide default model',
   'session/canOpenWorkspacePath': 'asks whether the Host machine can open a path in a desktop app; a remote person never sees it',
-  'session/openWorkspacePath': 'opens a caller-supplied path in a desktop app on the Host machine',
+  'session/openWorkspacePath': 'starts a desktop app on the Host machine on a caller-supplied path, as the OS user every organization Host shares',
   'session/workspacePathApplications': 'lists desktop applications installed on the Host machine for a caller-supplied path',
-  'workspace/create': 'registers a caller-supplied directory as a workspace; workspaces come from harness-control',
-  'workspace/initializeDefault': 'creates the Host default workspace directory; workspaces come from harness-control',
-  'commands/execute': 'a command may do anything its plugin does, including Host-wide changes (e.g. the default model); needs a per-command allowlist (follow-up)',
-  'agentPresets/list': 'the roster includes the instance AI-analyst preset; preset choice for members is an open product question (follow-up)',
-  'agentPresets/read': 'dumps a preset\'s plugin configuration, which may carry Host configuration values',
-  'agentPresets/select': 'would let a member switch a session to any preset, the AI-analyst one included; same open question as agentPresets/list',
-  'workspace/insertBefore': 'does not scope-check beforeWorkspaceId and returns the full Host workspace order; needs a scope check and a filtered response (follow-up)',
-  'workspace/pinSession': 'returns the Host\'s complete pin set, other tenants\' sessions included; needs a filtered response (follow-up)',
-  'workspace/unpinSession': 'returns the Host\'s complete pin set, other tenants\' sessions included; needs a filtered response (follow-up)',
-  'officeKit/generation': 'Host renderer generation counter, global; not needed to render a file',
+  'workspace/initializeDefault': 'creates the default workspace under the OS user\'s Documents directory, which every organization Host shares (HOME is not per organization)',
 }

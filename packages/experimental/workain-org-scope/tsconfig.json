@@ -15,6 +15,7 @@
     { "path": "../../core/session" },
     { "path": "../../session-query/session-query" },
     { "path": "../../storage/storage-domain" },
+    { "path": "../../util/home-paths" },
     { "path": "../../workspace/workspace" },
     { "path": "../tenancy" },
     { "path": "../workain-identity" }

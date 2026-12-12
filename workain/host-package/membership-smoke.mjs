@@ -92,6 +92,13 @@ async function expectDenied(role, endpoint, args, reason) {
   }
 }
 
+/** Require one call to pass remote access: it may still fail inside the method, but never `remote-access/denied`. */
+async function expectAdmitted(role, endpoint, args) {
+  const { text, result } = await rawCall(role, endpoint, args)
+  if (text.includes('remote-access/denied')) fail(`${endpoint} as ${role} was refused by remote access: ${text.slice(0, 300)}`)
+  return result
+}
+
 /** Open one stream over remote.mux and resolve on its first item, reject on an error frame. */
 function firstItem(role, endpoint, args) {
   return new Promise((resolve, reject) => {
@@ -140,6 +147,50 @@ function followBaseline(role) {
       if (frame.type === 'item' && frame.value?.type === 'baseline') { clearTimeout(timer); socket.close(); resolve(frame.value.value) }
     }
   })
+}
+
+/**
+ * harness-control#2270: a member may choose the model of its own session (session-only), and the
+ * organization admin has full rights on its own Host, up to the organization's boundary. Assertions only:
+ * no owner token. Safe on a live organization Host: the admin re-selects the Host's CURRENT default
+ * model (so the Host default is unchanged), and pin/unpin plus creating a folder and a workspace run only with
+ * ADMIN_WRITES=1 (the build smoke sets it; elsewhere it is reported SKIPPED).
+ */
+async function adminChecks(workspaceId, sessionId, root, home) {
+  const catalog = await callArgs('admin', 'session/modelCatalog', {})
+  const groups = (catalog.groups ?? []).filter(candidate => candidate.models.length > 0)
+  const current = catalog.default
+  const keep = groups.find(group => group.id === current?.provider && group.models.some(model => model.id === current?.model))
+  const pick = keep !== undefined ? { provider: current.provider, model: current.model } : groups[0] === undefined ? undefined : { provider: groups[0].id, model: groups[0].models[0].id }
+  for (const role of ['member', 'admin']) {
+    if (pick === undefined) {
+      const picked = await expectAdmitted(role, 'session/selectModel', { request: { sessionId, provider: 'smoke-none', model: 'smoke-none' } })
+      if (picked?.error?.code !== 'session/model-unavailable') fail(`session/selectModel as ${role} on an empty catalog: ${JSON.stringify(picked).slice(0, 300)}`)
+    } else {
+      await call(role, 'session/selectModel', { sessionId, ...pick })
+    }
+  }
+  console.log(`   member and admin: session/selectModel admitted (${pick === undefined ? 'empty catalog, model-unavailable' : `${pick.provider}/${pick.model}${keep === undefined ? ', NOTE: not the Host default' : ', the Host default'}`})`)
+  await expectDenied('member', 'workspace/pinSession', { request: { sessionId } }, 'tenant-action-not-granted')
+  // Folders and workspaces inside the organization's own workspace roots: admin only.
+  await callArgs('admin', 'directoryPicker/list', { path: root })
+  await expectDenied('member', 'directoryPicker/createDirectory', { path: root, name: 'smoke-sub-2' }, 'tenant-action-not-granted')
+  if (process.env.ADMIN_WRITES === '1') {
+    await call('admin', 'workspace/pinSession', { sessionId })
+    await call('admin', 'workspace/unpinSession', { sessionId })
+    const sub = await callArgs('admin', 'directoryPicker/createDirectory', { path: root, name: 'smoke-sub' })
+    await call('admin', 'workspace/create', { path: typeof sub === 'string' ? sub : `${root}/smoke-sub` })
+    console.log('   admin: pin/unpin; listed, created a folder in, and registered a workspace under the workspace root')
+  } else {
+    console.log('   admin: listed the workspace root; pin/unpin and folder + workspace creation SKIPPED (set ADMIN_WRITES=1)')
+  }
+  // The line full rights stop at: anything that reaches past the organization (shared OS user and HOME).
+  await expectDenied('admin', 'workspace/create', { request: { path: '/tmp' } }, 'tenant-path-outside-workspace')
+  await expectDenied('admin', 'directoryPicker/list', { path: '/' }, 'tenant-path-outside-workspace')
+  await expectDenied('admin', 'directoryPicker/list', { path: home }, 'tenant-path-outside-workspace')
+  await expectDenied('admin', 'terminal/list', { sessionId }, 'tenant-action-not-granted')
+  console.log('   admin: /tmp, /, DSH_HOME and terminal/list stay refused')
+  void workspaceId
 }
 
 const [command, argument] = process.argv.slice(2)
@@ -221,12 +272,17 @@ if (command === 'workspace') {
   // `a/up -> ..` points INSIDE the root, so the base is in-root; the Host joins `../home/...` onto the REAL base's directory.
   await expectDenied('member', 'workspaceFiles/readBytes', { ...scope, path: '../home/.workain/identity.key', options: { baseFile: 'a/up/smoke.txt' } }, 'tenant-path-outside-workspace')
   console.log('   member and admin: identity.key, .credentials.yaml, /etc, ../ and a symlink escape are refused')
-  await expectDenied('member', 'workspace/pinSession', { request: { sessionId } }, 'tenant-action-not-granted')
   await call('member', 'workspace/insertSessionBefore', { workspaceId, sessionId })
   await call('member', 'messageFeedback/list', { sessionId })
   await call('member', 'session/projections', { sessionId })
-  await expectDenied('member', 'session/selectModel', { request: { sessionId, provider: 'x', model: 'y' } }, 'tenant-action-not-granted')
-  console.log('   member: insertSessionBefore, messageFeedback/list, projections; pinSession and selectModel stay refused')
+  console.log('   member: insertSessionBefore, messageFeedback/list, projections')
+  await adminChecks(workspaceId, sessionId, root, home)
+} else if (command === 'admin') {
+  // harness-control#2270: only the admin/member rights checks, assertions only, for a live organization
+  // Host. <json> is {"workspaceId","sessionId"} of a session in that workspace; WS_DIR is the workspace's
+  // directory; KEYFILE is DSH_HOME/.workain/identity.key.
+  const { workspaceId, sessionId } = JSON.parse(argument)
+  await adminChecks(workspaceId, sessionId, process.env.WS_DIR, dirname(dirname(process.env.KEYFILE)))
 } else {
-  fail(`usage: membership-smoke.mjs workspace <dir> | session <workspaceId> | check <json>`)
+  fail(`usage: membership-smoke.mjs workspace <dir> | session <workspaceId> | check <json> | core <json> | admin <json>`)
 }
