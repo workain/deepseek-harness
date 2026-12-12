@@ -113,6 +113,26 @@ describe('directoryPicker browse Remotes', () => {
     expect(await picker.createDirectory('/home/user', 'fresh')).toBe('/home/user/fresh')
   })
 
+  it('starts a browse with no path at the caller\'s start directory when one is provided (hc#2270)', async () => {
+    const picker = await harness(BROWSE_STUB)
+    const signal = new AbortController().signal
+    const seen: unknown[] = []
+    const ctx = roots.at(-1)!
+    ctx.provide('directoryPickerStart', { start: (invocation: unknown) => { seen.push(invocation); return '/srv/org/ws' } })
+    // The start becomes the listing's home too, so the browser's breadcrumbs root there.
+    expect(await picker.list(undefined, signal)).toMatchObject({ path: '/srv/org/ws', home: '/srv/org/ws' })
+    expect(seen).toHaveLength(1)
+    // An explicit path is listed as asked and never consults the start.
+    expect(await picker.list('/home/user/projects', signal)).toMatchObject({ path: '/home/user/projects', home: '/home/user' })
+    expect(seen).toHaveLength(1)
+  })
+
+  it('keeps the home default when the start provider has no start for this caller', async () => {
+    const picker = await harness(BROWSE_STUB)
+    roots.at(-1)!.provide('directoryPickerStart', { start: () => undefined })
+    expect(await picker.list(undefined, new AbortController().signal)).toMatchObject({ path: '/home/user', home: '/home/user' })
+  })
+
   it('maps the seam\'s typed failures and folds unknown throws to internal', async () => {
     const picker = await harness(BROWSE_STUB)
     expect(await refused(picker.list('/denied', new AbortController().signal)))

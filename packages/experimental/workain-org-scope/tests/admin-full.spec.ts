@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { orgBindings, pathAdmitted } from '../src/index.ts'
+import { containedPathCall, forbiddenRootsOf, orgBindings, pathAdmitted } from '../src/index.ts'
 import {
   ORG_ADMIN_FULL_ACTIONS,
   ORG_ADMIN_HOST_REFUSED,
@@ -53,7 +53,7 @@ symlinkSync(other, join(ws, 'escape'))
 afterAll(() => rmSync(base, { recursive: true, force: true }))
 const admit = (path: unknown) => pathAdmitted(path, [ws], [dshHome])
 
-async function host(): Promise<Context> {
+async function host(start: string | null = ws): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(RemoteAccessService)
@@ -61,7 +61,7 @@ async function host(): Promise<Context> {
   ctx.tenantScope.put({ tenantId: 't1', sessionIds: ['s'], workspaceIds: ['w1'], roles: {}, fetchedAtMs: Date.now() })
   ctx.tenantBindings.register(principal => orgBindings(
     principal, ctx.tenantScope.sessionIds(principal.tenantId), () => undefined, undefined,
-    ctx.tenantScope.workspaceIds(principal.tenantId), admit,
+    ctx.tenantScope.workspaceIds(principal.tenantId), admit, () => start ?? undefined,
   ))
   return ctx
 }
@@ -159,8 +159,43 @@ describe('folders and workspaces: inside the organization\'s roots only (admin)'
     // A path that CONTAINS DSH_HOME is refused even under a root: a workspace there would expose the key.
     expect(pathAdmitted(join(base, 'org'), [base], [dshHome])).toBe(false)
     expect(pathAdmitted(join(base, 'other'), [base], [dshHome])).toBe(true)
-    // No path at all (the browser's "home" view) is refused.
-    expect(decideArgs(ctx, ADMIN, 'directoryPicker/list', {})).toBe('deny:tenant-path-outside-workspace')
+    // No path for the other verbs is refused.
+    expect(decideArgs(ctx, ADMIN, 'workspace/create', { request: {} })).toBe('deny:tenant-path-outside-workspace')
+    expect(decideArgs(ctx, ADMIN, 'directoryPicker/createDirectory', { name: 'x' })).toBe('deny:tenant-path-outside-workspace')
+  })
+
+  it('lets the browser open with no path when the admin has a start root, and only then (hc#2270 R1)', async () => {
+    expect(decideArgs(await host(ws), ADMIN, 'directoryPicker/list', {})).toBe('allow')
+    expect(decideArgs(await host(null), ADMIN, 'directoryPicker/list', {})).toBe('deny:tenant-path-outside-workspace')
+    expect(decideArgs(await host(ws), MEMBER, 'directoryPicker/list', {})).toBe('deny:tenant-action-not-granted')
+    expect(containedPathCall('directoryPicker/list', {}, () => true, () => undefined)).toBe(false)
+  })
+
+  it('reports the contained-path actions in the admin\'s access snapshot, and not the member\'s (hc#2270 R1)', async () => {
+    const ctx = await host()
+    const actionsOf = (principal: TenantPrincipal) => ctx.remoteAccess.snapshotFor(principal).grants
+      .filter(grant => grant.resource.kind === 'global').flatMap(grant => [...grant.actions])
+    for (const action of ['workspace/create', 'directoryPicker/list', 'directoryPicker/createDirectory']) {
+      expect(actionsOf(ADMIN), action).toContain(action)
+      expect(actionsOf(MEMBER), action).not.toContain(action)
+    }
+    // The snapshot grants the action; every real call is still decided on its path.
+    expect(decideArgs(ctx, ADMIN, 'workspace/create', { request: { path: other } })).toBe('deny:tenant-path-outside-workspace')
+  })
+
+  it('refuses every organization\'s DSH_HOME, not only this Host\'s: the shared dsh-homes parent (hc#2270 R1)', () => {
+    const homes = join(base, 'data', 'dsh-homes')
+    const mine = join(homes, 'workspace-10')
+    const theirs = join(homes, 'workspace-4')
+    mkdirSync(join(mine, '.workain'), { recursive: true })
+    mkdirSync(join(theirs, '.workain'), { recursive: true })
+    const forbidden = forbiddenRootsOf(mine)
+    expect(forbidden).toEqual([mine, homes])
+    // Even under a (misconfigured) root that spans the data directory:
+    for (const path of [theirs, join(theirs, '.workain'), homes, join(base, 'data'), mine]) {
+      expect(pathAdmitted(path, [base], forbidden), path).toBe(false)
+    }
+    expect(pathAdmitted(join(base, 'org', 'ws'), [base], forbidden)).toBe(true)
   })
 
   it('gives members, viewers and another organization\'s admin none of it', async () => {

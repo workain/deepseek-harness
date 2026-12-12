@@ -28,7 +28,7 @@ import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import { workspaceDomainSpec, workspaceDomainState, workspaceRecord } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-experimental-tenancy'
-import { hasRole, type TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
+import { hasRole, tenantOf, type TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import type {} from '@deepseek-ai/dsh-workain-identity'
 import z from '@deepseek-ai/schemastery'
 import { createFetchAdmission } from './routes.ts'
@@ -47,6 +47,7 @@ import {
   ORG_MEMBER_SESSION_ROLE,
 } from './roles.ts'
 import { fileCallContained, pathAdmitted, type Realpath } from './files.ts'
+import { dirname } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
 export {
@@ -94,6 +95,7 @@ export const Config: z<Config> = z.object({
  * @param realpath - symlink resolution for that containment; the Host's by default.
  * @param workspaceIds - workspaces in the caller's scope.
  * @param admitPath - whether a Host path is inside the organization's roots (see `pathAdmitted`).
+ * @param startRoot - where a browse with no path starts for this admin (`directoryPickerStart`).
  * @returns for a member, the daily-use plugin roles; for an admin, those plus the Host-admin, admin
  *   plugin and full-rights roles; nothing for any other role.
  */
@@ -104,6 +106,7 @@ export function orgBindings(
   realpath?: Realpath,
   workspaceIds: readonly string[] = [],
   admitPath: (path: unknown) => boolean = () => false,
+  startRoot: () => string | undefined = () => undefined,
 ): readonly RemoteAccessBinding[] {
   const admin = hasRole(principal, 'tenant-admin')
   if (!admin && !hasRole(principal, 'tenant-member')) return []
@@ -137,13 +140,51 @@ export function orgBindings(
         role: ORG_ADMIN_CONTAINED_PATH_ROLE,
         resource: { kind: 'global' },
         condition: ({ action, args }: { readonly action: string; readonly args?: Readonly<Record<string, unknown>> }) =>
-          admitPath(containedPathArgument(action, args))
+          containedPathCall(action, args, admitPath, startRoot)
             ? { kind: 'allow' as const }
             : { kind: 'deny' as const, reason: 'tenant-path-outside-workspace' },
       },
     )
   }
   return bindings
+}
+
+/**
+ * Decide one contained-path call (harness-control#2270).
+ *
+ * - No arguments: the access snapshot (and list filtering), which asks about the action alone. The
+ *   admin may use these actions, so the snapshot reports them and the UI shows them; every real
+ *   call carries arguments and is decided on its path below.
+ * - `directoryPicker/list` with no path: the browser's first view. Allowed only when this admin has
+ *   a start root, because `directoryPickerStart` then lists that root instead of the Host home.
+ * - Otherwise: the path must be admitted.
+ * @param action - the Remote action.
+ * @param args - wire arguments; absent for snapshots.
+ * @param admitPath - the organization's path check.
+ * @param startRoot - this admin's start directory.
+ * @returns true to allow.
+ */
+export function containedPathCall(
+  action: string,
+  args: Readonly<Record<string, unknown>> | undefined,
+  admitPath: (path: unknown) => boolean,
+  startRoot: () => string | undefined,
+): boolean {
+  if (args === undefined) return true
+  const path = containedPathArgument(action, args)
+  if (action === 'directoryPicker/list' && path === undefined) return startRoot() !== undefined
+  return admitPath(path)
+}
+
+/**
+ * Directories no organization path may be in or around: this Host's `DSH_HOME` and its parent, which
+ * on a harness-control box is the gateway's root of EVERY organization's `DSH_HOME`
+ * (`.../dsh-homes/workspace-<id>`), derived from this Host's own home rather than configured.
+ * @param dshHome - this Host's `DSH_HOME`.
+ * @returns the forbidden directories.
+ */
+export function forbiddenRootsOf(dshHome: string): string[] {
+  return [dshHome, dirname(dshHome)]
 }
 
 /**
@@ -185,15 +226,25 @@ export function apply(ctx: Context, config: Config): void {
   if (config.refreshMs >= store.maxAgeMs) {
     throw new Error(`workain-org-scope: refreshMs (${config.refreshMs}) must be shorter than tenancy scopeMaxAgeMs (${store.maxAgeMs})`)
   }
+  const forbidden = forbiddenRootsOf(resolveDshHome())
+  const rootsOf = (tenant: string): string[] => [...config.workspaceRoots, ...workspaceRootsOf(ctx, store.workspaceIds(tenant))]
+  const admitFor = (tenant: string) => (path: unknown): boolean => pathAdmitted(path, rootsOf(tenant), forbidden)
+  const startFor = (tenant: string): string | undefined => rootsOf(tenant).find(admitFor(tenant))
   ctx.effect(() => ctx.tenantBindings.register(
     principal => orgBindings(
       principal, store.sessionIds(principal.tenantId), sessionId => fileRootOf(ctx, sessionId), undefined,
-      store.workspaceIds(principal.tenantId),
-      path => pathAdmitted(
-        path, [...config.workspaceRoots, ...workspaceRootsOf(ctx, store.workspaceIds(principal.tenantId))], [resolveDshHome()],
-      ),
+      store.workspaceIds(principal.tenantId), admitFor(principal.tenantId), () => startFor(principal.tenantId),
     ),
   ), 'workain-org-scope: organization role bindings')
+  // harness-control#2270: an admin's browse with no path starts at its first admitted root, not at the
+  // Host account's home (which it may not list). Everyone else keeps the default.
+  ctx.provide('directoryPickerStart', {
+    start: (invocation: { readonly peer: { readonly principal: Parameters<typeof tenantOf>[0] } } | undefined): string | undefined => {
+      const principal = invocation === undefined ? undefined : tenantOf(invocation.peer.principal)
+      if (principal === undefined || !hasRole(principal, 'tenant-admin')) return undefined
+      return startFor(principal.tenantId)
+    },
+  })
 
   const tenantId = ctx.workainIdentity.organizationId
   if (tenantId === undefined) {
