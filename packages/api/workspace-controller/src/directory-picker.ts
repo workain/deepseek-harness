@@ -13,7 +13,7 @@ import type {
 // site to name that package rather than this package's re-export of it.
 import type { DirectoryListing } from '@deepseek-ai/dsh-host-directory-picker/types'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import type { RemoteErrorCode } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteErrorCode, RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 
 const createDirectoryRequestSchema = z.object({
   path: z.string(),
@@ -24,8 +24,23 @@ const createDirectoryRequestSchema = z.object({
   { message: 'host.createDirectory requires a single non-blank path segment name' },
 )
 
+/**
+ * Where an in-app browse with no path starts, per caller. A deployment that admits non-owner callers
+ * to `directoryPicker/list` may provide one (harness-control#2270: an organization admin starts at its
+ * first workspace root instead of the Host account's home, which it may not list).
+ */
+export interface DirectoryPickerStart {
+  /**
+   * @param invocation - the Remote call being served.
+   * @returns the absolute directory to start at, or `undefined` for the default (the home directory).
+   */
+  start(invocation: RemoteInvocation | undefined): string | undefined
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
+    /** Optional per-caller start directory for a browse with no path. */
+    directoryPickerStart: DirectoryPickerStart
     /** Host directory-picking Remote namespace owner. */
     directoryPickerController: DirectoryPickerController
   }
@@ -63,16 +78,20 @@ export class DirectoryPickerController extends TypertRemoteService {
 
   /**
    * List one directory level for a Remote caller's in-app browser.
-   * @param path - absolute directory to list; absent lists the home directory.
+   * @param path - absolute directory to list; absent lists the caller's start directory
+   *   (`ctx.directoryPickerStart`), else the home directory.
    * @param signal - caller lifetime; abort stops the backend's scan instead of
    *   letting it outlive a disconnected caller.
-   * @returns the level's listing with its ancestry.
+   * @returns the level's listing with its ancestry; a substituted start is also its `home`, so the
+   *   browser's breadcrumbs root there.
    */
   @Remote('list')
   async list(path: string | undefined, signal: AbortSignal): Promise<DirectoryListing> {
     const capability = this.requireCapability('browse', 'list')
+    const start = path === undefined ? this.ctx.get('directoryPickerStart')?.start(this.ctx.invocation) : undefined
     try {
-      return await capability.list(path, signal)
+      const listing = await capability.list(path ?? start, signal)
+      return start === undefined ? listing : { ...listing, home: start }
     } catch (error: unknown) {
       throw cancellableFailure(error, signal, 'directory listing was aborted')
     }
