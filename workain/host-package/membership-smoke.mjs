@@ -163,7 +163,8 @@ async function adminChecks(workspaceId, sessionId, root, home) {
   const keep = groups.find(group => group.id === current?.provider && group.models.some(model => model.id === current?.model))
   const pick = keep !== undefined ? { provider: current.provider, model: current.model } : groups[0] === undefined ? undefined : { provider: groups[0].id, model: groups[0].models[0].id }
   for (const role of ['member', 'admin']) {
-    if (pick === undefined) {
+    // The admin's pick becomes the Host default: on a live Host only the current default is re-selected.
+    if (pick === undefined || (role === 'admin' && keep === undefined && process.env.ADMIN_WRITES !== '1')) {
       const picked = await expectAdmitted(role, 'session/selectModel', { request: { sessionId, provider: 'smoke-none', model: 'smoke-none' } })
       if (picked?.error?.code !== 'session/model-unavailable') fail(`session/selectModel as ${role} on an empty catalog: ${JSON.stringify(picked).slice(0, 300)}`)
     } else {
