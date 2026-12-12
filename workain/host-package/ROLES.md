@@ -24,6 +24,14 @@ A Host that harness-control launches for one organization admits each request by
 
 **org-admin and the UI kit are releases too (harness-control#2443 S6b).** Both left this tree (`plugins.json` `tree` is empty) and this overlay. Each mounts itself with its own bundle patch (rows `workain-org-admin` and `ui-kit`). The org-admin client requires `@workain/ui-kit` from the Host's shared module table (`dsh.client.external`), which holds only what the profile loads, so **pin the two together**. Their order in the profile does not matter: both are bundle layers, composed at boot. Measured on a workain.41 copy without the tree copies: org-admin's release without the kit's leaves Organization access unrendered and logs no error; with both, the page renders and the kit module loads from the Host. A tree copy must not come back: dsh resolves a bundle from its installation before the profile, so it would shadow the release (harness-control refuses a release the launched tree holds). Until S6b the launcher linked the kit from the tree ahead of org-admin; it still links an overlay package's client externals from `@deepseek-ai/` or `@workain/`, but no overlay package declares one now.
 
+**Order on a box: pin before repoint.** A build from this tree carries none of the released plugins (S6: session-outcome, instructions, prompt-dryrun, the analyst preset; S6b: org-admin, the UI kit), and a Host launched on it without their releases pinned runs without them: no Organization connections or access pages, no instruction layers, no outcome control, no dry-run route, no «AI-аналитик» preset. So, on every box, strictly in this order:
+
+1. harness-control with #2460's release/overlay split is deployed (without it, a pin on an older build mounts a released row twice).
+2. Every release is installed with `deploy/install-dsh-plugin-release.sh --check-launcher <live build>` and pinned in `DSH_HOST_PLUGIN_RELEASES`, org-admin **together with** the UI kit (and prompt-dryrun with instructions). On a build that still carries a plugin (in its tree or this overlay), harness-control refuses that release, logs why, and the build's copy keeps running.
+3. Only then repoint to a build cut from this tree. Each Host switches to the releases at its next natural launch; check one with `scripts/dsh_host_plugins.py --expect <name>@<version>` (`"source": "release"`).
+
+A repoint back to an older build reverses it by itself: harness-control takes a refused release out of the profile and links the build's copy again.
+
 **The overlay's packages must be in the profile.** Plugin names resolve from `DSH_HOME/profiles/web/`, and nothing on that path declares these four packages. `dsh-web-app` may not, because `verify-packed-install` keeps experimental packages out of the default product. So before each launch with the overlay, the launcher links them in from the tree it launches:
 
 ```sh
