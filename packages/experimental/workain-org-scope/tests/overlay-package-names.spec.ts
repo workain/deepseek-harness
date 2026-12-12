@@ -81,9 +81,12 @@ describe('roles overlay against harness-control\'s launcher scan', () => {
     expect(names.filter(name => !tree.has(name))).toEqual([])
   })
 
-  it('keeps the analyst preset\'s display name', () => {
-    const preset = rows(load(text, { schema: entryListSchema })).find(row => row.id === 'workain-ai-analyst')
-    expect(preset?.name).toBe('AI-аналитик')
+  it('mounts none of the packages released on their own (harness-control#2443 S6)', () => {
+    // Their own bundle patches mount them, under these ids; an overlay row too would mount them twice.
+    const released = ['workain-session-outcome', 'workain-instructions', 'workain-prompt-dryrun', 'preset-workain-ai-analyst']
+    const ids = rows(load(text, { schema: entryListSchema })).map(row => row.id)
+    expect(ids.filter(id => released.includes(id))).toEqual([])
+    expect(names.filter(name => /dsh-workain-(session-outcome|instructions|prompt-dryrun)$/.test(name))).toEqual([])
   })
 
   it('the scan copy refuses what harness-control refuses', () => {

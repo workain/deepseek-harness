@@ -1,16 +1,18 @@
 /**
- * harness-control#2270 M7: the «AI-аналитик» preset that `workain/host-package/roles.patch.yml`
- * ships must compose a session with NO tools, even on a Host whose MCP fleet has a server
- * connected and whose plugins register tools globally.
+ * harness-control#2270 M7: the «AI-аналитик» preset must compose a session with NO tools, even on a
+ * Host whose MCP fleet has a server connected and whose plugins register tools globally.
  *
- * The preset row is read from the shipped overlay itself (not a copy), mounted through the real
+ * Since harness-control#2443 S6 the preset ships as the plugin release `@workain/dsh-ai-analyst-preset`
+ * (workain/dsh-workain-plugins), not in `roles.patch.yml`. Its behaviour rests on this tree's core
+ * (`excludeGlobalTools`, the complete persona), so this spec stays here and reads the byte-identical copy of
+ * the release's bundle patch in `workain/host-package/fixtures/` (see the README there), mounted through the real
  * registry, persona row, tools runtime and MCP manager; the MCP server is a real stdio process
  * (the mcp-client fixture server). "Tool list" is what the model is offered: the assembled prompt's
  * `tools`, i.e. the executor's description of the visible definitions (a PTC executor adds `run_code`
  * there with no definitions at all). Every case has a control on the same Host that DOES see what the
  * analyst must not, so an empty result cannot pass by accident.
  */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,12 +28,11 @@ import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
-import * as WorkainInstructions from '@deepseek-ai/dsh-workain-instructions'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import type { PresetDefinition } from '../src/index.ts'
 import { agentOn, declare, harness } from './harness.ts'
 
-const ROLES_PATCH = new URL('../../../../workain/host-package/roles.patch.yml', import.meta.url)
+const PRESET_PATCH = new URL('../../../../workain/host-package/fixtures/ai-analyst-preset.cordis.patch.yml', import.meta.url)
 const FIXTURE_SERVER = fileURLToPath(new URL('../../../mcp/mcp-client/tests/fixture-server.ts', import.meta.url))
 const PERSONA = 'Ты — AI-аналитик инстанса Workain. Ты получаешь только агрегированные метрики использования '
   + '(токены, стоимость-оценка, скорость, доля решённых задач, ошибки) по организациям, воркспейсам, папкам, '
@@ -43,12 +44,12 @@ const PERSONA = 'Ты — AI-аналитик инстанса Workain. Ты п�
 
 interface Row { readonly id: string; readonly name: string; readonly config: PresetDefinition }
 
-/** The analyst row exactly as the overlay declares it. */
+/** The analyst row exactly as the released preset's bundle patch declares it. */
 async function shippedRow(): Promise<Row> {
-  const patch = load(await readFile(ROLES_PATCH, 'utf8'), { schema: entryListSchema }) as { insert?: Row[] }[]
+  const patch = load(await readFile(PRESET_PATCH, 'utf8'), { schema: entryListSchema }) as { insert?: Row[] }[]
   const rows = patch.flatMap(layer => layer.insert ?? [])
   const row = rows.find(entry => entry.config?.id === 'workain-ai-analyst')
-  if (row === undefined) throw new Error('roles.patch.yml declares no workain-ai-analyst preset')
+  if (row === undefined) throw new Error('the preset fixture declares no workain-ai-analyst preset')
   return row
 }
 
@@ -75,16 +76,24 @@ async function ptcRoot(ctx: Context): Promise<void> {
 
 const INSTRUCTIONS = { instance: 'INSTANCE-LAYER', organization: 'ORG-LAYER', workspace: 'WORKSPACE-LAYER' }
 
-/** The workain instruction layers (hc#2270 M4) with all three filled, every test session in workspace w1. */
+/**
+ * The workain instruction layers (hc#2270 M4) with all three filled. `@deepseek-ai/dsh-workain-instructions` left
+ * this tree in harness-control#2443 S6 (it is released from workain/dsh-workain-plugins), so this stands in for it:
+ * the same three sections, names and orders as that plugin registers, with literal text.
+ */
 async function instructionLayers(ctx: Context): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-analyst-instructions-'))
-  cleanups.push(() => rm(dir, { recursive: true, force: true }))
-  const file = join(dir, 'instructions.json')
-  await writeFile(file, JSON.stringify({
-    version: 1, instance: INSTRUCTIONS.instance, organization: INSTRUCTIONS.organization, workspaces: { w1: INSTRUCTIONS.workspace },
-  }))
-  ctx.provide('workspaceRegistry', { list: () => [{ id: 'w1', path: '/srv/w1', sessionIds: ['control-session', 'analyst-session'] }] } as never)
-  await ctx.plugin(WorkainInstructions, { file })
+  const layers = [
+    { name: 'workain:instance', order: 100, text: INSTRUCTIONS.instance },
+    { name: 'workain:organization', order: 110, text: INSTRUCTIONS.organization },
+    { name: 'workain:workspace', order: 120, text: INSTRUCTIONS.workspace },
+  ]
+  await ctx.plugin({
+    name: 'workain-instructions-stand-in',
+    inject: ['systemPrompt'],
+    apply(child: Context) {
+      for (const layer of layers) child.systemPrompt.section({ name: layer.name, order: layer.order, interpolate: false, text: () => layer.text })
+    },
+  })
 }
 
 /**

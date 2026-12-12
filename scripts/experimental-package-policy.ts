@@ -30,9 +30,6 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/workain-identity': '@deepseek-ai/dsh-workain-identity',
   'packages/experimental/workain-org-scope': '@deepseek-ai/dsh-workain-org-scope',
   'packages/experimental/workain-usage-emitter': '@deepseek-ai/dsh-workain-usage-emitter',
-  'packages/experimental/workain-instructions': '@deepseek-ai/dsh-workain-instructions',
-  'packages/experimental/workain-prompt-dryrun': '@deepseek-ai/dsh-workain-prompt-dryrun',
-  'packages/experimental/workain-session-outcome': '@deepseek-ai/dsh-workain-session-outcome',
 } satisfies Record<`packages/experimental/${string}`, `@deepseek-ai/dsh-${string}`>
 
 /** Legacy npm namespace, allowed only in `LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES`. */

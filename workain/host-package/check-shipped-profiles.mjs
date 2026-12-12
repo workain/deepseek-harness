@@ -25,6 +25,8 @@ export const FORBIDDEN = [
   '@deepseek-ai/dsh-workain-identity',
   '@deepseek-ai/dsh-workain-org-scope',
   '@deepseek-ai/dsh-workain-usage-emitter',
+  // Released from workain/dsh-workain-plugins since harness-control#2443 S6 and no longer in this tree; still never
+  // to be named by a shipped profile.
   '@deepseek-ai/dsh-workain-session-outcome',
   '@deepseek-ai/dsh-workain-instructions',
   '@deepseek-ai/dsh-workain-prompt-dryrun',
