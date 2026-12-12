@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Verify the packages plugins.json lists under `tree`: packages installed into the Host tree itself (its
-// node_modules), not into a profile (harness-control#2270). Today those are the organization-admin plugin
-// (private repository workain/org_admin, packed by its own `npm run pack:host`) and the UI kit its client
-// requires (private repository workain/ui_kit, packed by pack-tree-package.mjs). This workflow's token cannot read another private
+// node_modules), not into a profile (harness-control#2270). There are none since harness-control#2443 S6b: the
+// organization-admin plugin (workain/org_admin) and the UI kit its client requires (workain/ui_kit), the two that
+// were here, ship as plugin releases into the profile, and a tree copy would shadow them. This workflow's token cannot read another private
 // repository and no long-lived secret is wanted, so its packed tarball is vendored here and pinned twice:
 //
 //   - `sha256` of the vendored file, and

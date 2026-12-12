@@ -77,30 +77,7 @@
       "why": "Workain brand (harness-control#2368): logo, wordmark, palette, preview notice skipped, DeepSeek account rows disabled by its bundle patch. Lives in this repository (workain/branding/), so it is packed from the build checkout; the build step only verifies that the committed generated client.js matches brand.json"
     }
   ],
-  "tree": [
-    {
-      "name": "@workain/ui-kit",
-      "version": "0.1.0",
-      "source": {
-        "repo": "workain/ui_kit",
-        "commit": "2113b9493bea72a124c25f44945f0418dbf932c7"
-      },
-      "tarball": "vendor/workain-ui-kit-0.1.0.tgz",
-      "sha256": "a9c72df9c9b08ad85529450f757cacce08e65c61ae061dc2a4d513cd8cfe65c4",
-      "why": "the UI kit org-admin's client requires from the Host's shared module table (dsh.client.external); harness-control links it from <tree>/node_modules ahead of org-admin, and its own dsh.bundle patch mounts row ui-kit. Source is private, so the tarball is vendored, packed with pack-tree-package.mjs (hc#2270)"
-    },
-    {
-      "name": "@deepseek-ai/dsh-workain-org-admin",
-      "version": "0.5.0",
-      "source": {
-        "repo": "workain/org_admin",
-        "commit": "c0221b318a156fe70ca247c7ef5b56e4f9a8aca4"
-      },
-      "tarball": "vendor/deepseek-ai-dsh-workain-org-admin-0.5.0.tgz",
-      "sha256": "5fc67540e4f44c8e1135d6f240f53acdc69005f5fac0c9b6115f3e4263b2ef7c",
-      "why": "mounted only by roles.patch.yml; harness-control links it from <tree>/node_modules (hc#2329). Source is private, so the packed tarball is vendored (hc#2270)"
-    }
-  ],
+  "tree": [],
   "pending": [],
   "external": [
     {

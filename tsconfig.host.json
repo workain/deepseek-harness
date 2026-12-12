@@ -296,8 +296,6 @@
     { "path": "./packages/experimental/workain-identity" },
     { "path": "./packages/experimental/workain-org-scope" },
     { "path": "./packages/experimental/workain-usage-emitter" },
-    { "path": "./packages/experimental/workain-instructions" },
-    { "path": "./packages/experimental/workain-prompt-dryrun" },
     { "path": "./packages/experimental/ralph-bundle" },
     { "path": "./packages/experimental/terminal-bundle" },
     { "path": "./packages/experimental/badge-skill-bundle" },

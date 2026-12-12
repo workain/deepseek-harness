@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Pack a `tree` package (plugins.json) from a checkout of its source repository, for a repository
-// that has no `pack:host` of its own (harness-control#2270). Today that is the UI kit
-// `@workain/ui-kit` (workain/ui_kit), whose `lib/` is committed, so packing needs no build step.
+// that has no `pack:host` of its own (harness-control#2270). Unused since harness-control#2443 S6b: the UI kit
+// `@workain/ui-kit` (workain/ui_kit), which it packed, ships as a plugin release packed by that repository's
+// own scripts/pack-release.mjs.
 //
 //   node workain/host-package/pack-tree-package.mjs --src <checkout> --repo <owner/name> [--commit <sha>] [--out <dir>]
 //
