@@ -79,9 +79,14 @@ describe('admin-only and refused', () => {
     }
   })
 
-  it('session/selectModel stays refused: it also rewrites the Host-wide default model', async () => {
+  it('session/selectModel: members and admins on an in-scope session; tenancy grants it on no global (hc#2270)', async () => {
     const ctx = await host()
-    for (const principal of [MEMBER, ADMIN]) expect(decide(ctx, principal, 'session/selectModel', [S])).toBe('deny:tenant-action-not-granted')
+    for (const principal of [MEMBER, ADMIN]) expect(decide(ctx, principal, 'session/selectModel', [S])).toBe('allow')
+    expect(decide(ctx, VIEWER, 'session/selectModel', [S])).toBe('deny:tenant-read-only')
+    expect(decide(ctx, MEMBER, 'session/selectModel', [OUT])).toBe('deny:tenant-object-not-in-scope')
+    expect(decide(ctx, OTHER, 'session/selectModel', [S])).not.toBe('allow')
+    // The global half is what saves the Host-wide default model (session-controller): not tenancy's to give.
+    for (const principal of [MEMBER, ADMIN]) expect(decide(ctx, principal, 'session/selectModel', [{ kind: 'global' }])).toBe('deny:tenant-action-not-granted')
   })
 
   it('Host-desktop and Host-default actions stay refused', async () => {

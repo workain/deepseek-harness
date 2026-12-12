@@ -10,6 +10,10 @@ import { fileURLToPath } from 'node:url'
 import { TENANT_ROLES } from '@deepseek-ai/dsh-experimental-tenancy'
 import { describe, expect, it } from 'vitest'
 import {
+  ORG_ADMIN_CONTAINED_PATH_ROLE,
+  ORG_ADMIN_FULL_GLOBAL_ROLE,
+  ORG_ADMIN_FULL_SESSION_ROLE,
+  ORG_ADMIN_FULL_WORKSPACE_ROLE,
   ORG_ADMIN_HOST_ROLE,
   ORG_ADMIN_PLUGIN_ROLE,
   ORG_ADMIN_SESSION_ROLE,
@@ -71,6 +75,10 @@ const ROLES = [
   ORG_ADMIN_HOST_ROLE,
   ORG_ADMIN_PLUGIN_ROLE,
   ORG_ADMIN_SESSION_ROLE,
+  ORG_ADMIN_FULL_GLOBAL_ROLE,
+  ORG_ADMIN_FULL_SESSION_ROLE,
+  ORG_ADMIN_FULL_WORKSPACE_ROLE,
+  ORG_ADMIN_CONTAINED_PATH_ROLE,
 ]
 const granted = new Set<string>(ROLES.flatMap(role => [...role.actions]))
 const refused = new Set<string>(Object.keys(ORG_TENANT_UI_REFUSED))

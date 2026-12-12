@@ -130,6 +130,9 @@ describe('WorkspaceFileSearch', () => {
     ])
     expect(await files.list('~/.dsh-file-autocomplete-missing/', signal)).toEqual([])
     expect(await files.list('../', signal)).toEqual([])
+    // harness-control#2270: absolute paths outside the workspace list nothing (tenant admins call this).
+    expect(await files.list('/etc/', signal)).toEqual([])
+    expect(await files.list(`${join(root, '..').replaceAll('\\', '/')}/`, signal)).toEqual([])
     expect(await files.list('README.md/', signal)).toEqual([])
   })
 

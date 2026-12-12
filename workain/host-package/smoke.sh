@@ -278,7 +278,7 @@ printf 'outside\n' > "$SCRATCH/escape.txt"
 ln -sfn "$DSH_HOME/.workain/identity.key" "$SCRATCH/member-ws/key-link"
 mkdir -p "$DSH_HOME/.workain/sub" && ln -sfn "$DSH_HOME/.workain/sub" "$SCRATCH/member-ws/out-link"
 mkdir -p "$SCRATCH/member-ws/a" && ln -sfn .. "$SCRATCH/member-ws/a/up"
-PORT="$PORT" KEYFILE="$DSH_HOME/.workain/identity.key" WS_DIR="$SCRATCH/member-ws" node "$MEMBERSHIP" core "$IDS" \
+ADMIN_WRITES=1 PORT="$PORT" KEYFILE="$DSH_HOME/.workain/identity.key" WS_DIR="$SCRATCH/member-ws" node "$MEMBERSHIP" core "$IDS" \
   || { tail -30 "$SCRATCH/host-roles.log" >&2; exit 1; }
 STORE_BEFORE="$(sha256sum "$STORE" | cut -d' ' -f1)"
 echo "   (b) after a relaunch"

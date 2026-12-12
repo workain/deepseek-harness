@@ -49,6 +49,7 @@ import * as Persona from '@deepseek-ai/dsh-persona'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { LlmAdapter, type LlmModelInfo, type LlmProviderInfo } from '@deepseek-ai/dsh-llm'
 
 const ORGANIZATION = 7
 const GENERATION = 3
@@ -109,6 +110,22 @@ class TitlesStandIn extends TypertRemoteService {
   }
 }
 
+/** A provider with two models and no streaming, so `session/selectModel` has something to select. */
+class TwoModelAdapter extends LlmAdapter {
+  override providerInfo(provider: string): LlmProviderInfo {
+    return { id: provider, name: 'Fixture' }
+  }
+
+  override listModels(): Promise<readonly LlmModelInfo[]> {
+    return Promise.resolve([
+      { provider: 'fixture', id: 'small', name: 'Small' },
+      { provider: 'fixture', id: 'large', name: 'Large' },
+    ])
+  }
+
+  override async *stream(): AsyncIterable<never> {}
+}
+
 /** Exact routes registered at granted paths; the admission decides by path, method and session. */
 const GRANTED_FIXTURE_ROUTES = [
   ['/api/session/uploadFileBinary', 'POST'],
@@ -126,6 +143,8 @@ interface Host {
   readonly key: Buffer
   readonly root: string
   readonly plugins: PluginManagerStandIn
+  /** Every Host-wide default model save, in order (`agentDefaultModel.saveSelection`). */
+  readonly defaultSaves: { readonly provider: string; readonly model: string }[]
 }
 
 const hosts: Host[] = []
@@ -180,8 +199,14 @@ async function boot(options: { readonly analyst?: boolean } = {}): Promise<Host>
 
     // Production Session, Workspace and settings controllers on the same root.
     await mountAgentLoopTestDependencies(ctx)
+    ctx.effect(() => ctx.llm.registerAdapter(['fixture'], new TwoModelAdapter()))
     const loop = await mountAgentLoopTestHarness(ctx)
-    await createSessionTestController(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: root })
+    const defaultSaves: { provider: string; model: string }[] = []
+    await createSessionTestController(ctx, {
+      defaultModelSelection: () => ({ provider: 'p', model: 'm' }),
+      cwd: root,
+      saveDefaultModelSelection: (selection) => { defaultSaves.push({ provider: selection.provider, model: selection.model }) },
+    })
     // Created before the Workspace stand-in for session persistence below, which only lists.
     await loop.create(SESSION, {}, { cwd: root })
     await ctx.plugin(Storage)
@@ -217,7 +242,7 @@ async function boot(options: { readonly analyst?: boolean } = {}): Promise<Host>
       },
     }))
     expect(ctx.webServer.port).toBeGreaterThan(0)
-    const host = { ctx, origin: `http://127.0.0.1:${ctx.webServer.port}`, key, root, plugins }
+    const host = { ctx, origin: `http://127.0.0.1:${ctx.webServer.port}`, key, root, plugins, defaultSaves }
     hosts.push(host)
     return host
   } catch (error) {
@@ -524,10 +549,33 @@ describe('hc#2270 M7 the AI-analyst preset over HTTP', () => {
     for (const header of [member, admin]) {
       expect((await rpc(host, header, 'session/create', { request: { cwd: host.root, agentPreset: ANALYST } })).code).toBe('remote-access/denied')
     }
-    // session/selectModel is in no tenant role (it would also rewrite the Host default model): refused.
-    for (const header of [member, admin]) {
-      const select = await rpc(host, header, 'session/selectModel', { request: { sessionId: value.sessionId, provider: 'p', model: 'm' } })
-      expect(select.code).toBe('remote-access/denied')
-    }
+  })
+})
+
+describe('hc#2270 a member chooses the model of its own session over HTTP', () => {
+  it('admits session/selectModel for member and admin; only the admin pick becomes the Host default', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const member = assertion(host, 'member')
+    const admin = assertion(host, 'admin')
+    const agent = host.ctx.agents.get(SESSION)
+    if (agent === undefined) throw new Error('fixture session has no live agent')
+
+    const picked = await rpc(host, member, 'session/selectModel', { request: { sessionId: SESSION, provider: 'fixture', model: 'large' } })
+    expect(picked.code, JSON.stringify(picked.body)).toBeUndefined()
+    expect(picked.ok).toBe(true)
+    expect(agent.model.current()).toMatchObject({ provider: 'fixture', model: 'large' })
+    // A member holds the action on the session only: the Host-wide default is untouched.
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(host.defaultSaves).toEqual([])
+
+    expect((await rpc(host, admin, 'session/selectModel', { request: { sessionId: SESSION, provider: 'fixture', model: 'small' } })).ok).toBe(true)
+    expect(agent.model.current()).toMatchObject({ provider: 'fixture', model: 'small' })
+    await vi.waitFor(() => { expect(host.defaultSaves).toEqual([{ provider: 'fixture', model: 'small' }]) })
+
+    // Still scoped: a session outside the organization is refused, and no assertion is no access.
+    expect((await rpc(host, member, 'session/selectModel', { request: { sessionId: 'not-in-this-org', provider: 'fixture', model: 'large' } })).code)
+      .toBe('remote-access/denied')
+    expect((await rpc(host, undefined, 'session/selectModel', { request: { sessionId: SESSION, provider: 'fixture', model: 'large' } })).ok).toBe(false)
   })
 })

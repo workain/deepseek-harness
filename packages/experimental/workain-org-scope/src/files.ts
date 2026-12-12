@@ -134,6 +134,33 @@ export function containedIn(root: string, path: unknown, realpath: Realpath = na
   return within(realRoot, hostTarget(root, path, realpath))
 }
 
+/**
+ * Whether an absolute Host path may be used to browse, create a folder or register a workspace
+ * (harness-control#2270): it must resolve inside one of `roots`, and neither inside nor above any of
+ * `forbidden` (the Host's `DSH_HOME`: a workspace there, or around it, would expose its key file to the
+ * organization's file reads).
+ * @param path - the requested path; only an absolute plain spelling is accepted.
+ * @param roots - the organization's workspace roots.
+ * @param forbidden - directories no such path may contain or be contained in.
+ * @param realpath - physical symlink resolution.
+ * @returns true to allow.
+ */
+export function pathAdmitted(
+  path: unknown,
+  roots: readonly string[],
+  forbidden: readonly string[],
+  realpath: Realpath = nativeRealpath,
+): boolean {
+  if (!plainSpelling(path) || !posix.isAbsolute(path)) return false
+  if (!roots.some(root => containedIn(root, path, realpath))) return false
+  const target = hostTarget('/', path, realpath)
+  if (target === undefined) return false
+  return forbidden.every((directory) => {
+    const real = realRootOf(directory, realpath) ?? (posix.isAbsolute(directory) ? posix.resolve(directory) : undefined)
+    return real !== undefined && !within(real, target) && !within(target, real)
+  })
+}
+
 /** Read one own property of an object argument, `undefined` for anything else. */
 function field(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? Reflect.get(value, key) : undefined

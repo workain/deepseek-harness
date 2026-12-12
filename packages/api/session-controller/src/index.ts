@@ -309,13 +309,17 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
-   * Select one Session-local model after explicitly resuming the Session; save the default in the background.
+   * Select one Session-local model after explicitly resuming the Session; save the Host-wide default
+   * in the background only for a caller allowed this action on `global` (the owner always is).
+   * A caller granted it on the Session alone changes that Session's model and nothing Host-wide
+   * (harness-control#2270): the decision is read here, from the call-derived Context, because the
+   * command controller holds the Host Context, on which `allows()` answers true for everyone.
    * @param request - Session identity and requested model selection.
    * @returns the normalized selection installed for the Session, without waiting for default persistence.
    */
   @Remote('selectModel')
   selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
-    return this.commands.selectModel(request)
+    return this.commands.selectModel(request, this.ctx.remoteAccess.allows({ kind: 'global' }))
   }
 
   /**

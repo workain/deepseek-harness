@@ -43,7 +43,9 @@ function remoteEndpoints(source: string): string[] {
     }
     index++
     while (/^\s*@/.test(lines[index]!)) index++
-    const renamed = /^\s*\(\s*'([^']+)'/.exec(argument)
+    // `name:` renames too (`@Remote({ name: 'watch', ... })`): without it the census listed the member
+    // `account/watchState` and never saw the real endpoint `account/watch` (harness-control#2270).
+    const renamed = /^\s*\(\s*'([^']+)'/.exec(argument) ?? /\bname:\s*'([^']+)'/.exec(argument)
     const member = /^\s*(?:public\s+)?(?:async\s+)?\*?\s*([A-Za-z_$][\w$]*)\s*[<(]/.exec(lines[index]!)
     if (renamed === null && member === null) throw new Error(`cannot read the member after @Remote: ${lines[index]}`)
     endpoints.push(renamed?.[1] ?? member![1]!)

@@ -12111,6 +12111,9 @@ importers:
       '@deepseek-ai/dsh-experimental-tenancy':
         specifier: workspace:*
         version: link:../tenancy
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:*
+        version: link:../../util/home-paths
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../core/session
