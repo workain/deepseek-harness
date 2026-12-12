@@ -47,7 +47,6 @@ import {
   ORG_MEMBER_SESSION_ROLE,
 } from './roles.ts'
 import { fileCallContained, pathAdmitted, type Realpath } from './files.ts'
-import { dirname } from 'node:path'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
 export {
@@ -177,14 +176,15 @@ export function containedPathCall(
 }
 
 /**
- * Directories no organization path may be in or around: this Host's `DSH_HOME` and its parent, which
- * on a harness-control box is the gateway's root of EVERY organization's `DSH_HOME`
- * (`.../dsh-homes/workspace-<id>`), derived from this Host's own home rather than configured.
+ * Directories no organization path may be in or around: this Host's `DSH_HOME`. Every OTHER Host's home
+ * is refused by its identity-key marker (`pathAdmitted`), not by refusing the homes' shared parent: that
+ * parent's other children (the Host's own cwd on harness-control, the workspace of a smoke whose scratch
+ * dir also holds `DSH_HOME`) are legitimate roots (build 40, hc#2270).
  * @param dshHome - this Host's `DSH_HOME`.
  * @returns the forbidden directories.
  */
 export function forbiddenRootsOf(dshHome: string): string[] {
-  return [dshHome, dirname(dshHome)]
+  return [dshHome]
 }
 
 /**
