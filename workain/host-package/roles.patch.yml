@@ -13,6 +13,10 @@
 # releases (harness-control deploy/dsh-plugin-delivery.md §8), and each mounts itself with its own bundle patch,
 # under the same row id it had here. Never add one of their rows back: a Host holding the release would mount it
 # twice (harness-control refuses such a release while the launched overlay mounts its row).
+#
+# harness-control#2443 S6b: the same for the organization-admin plugin (row workain-org-admin, workain/org_admin) and
+# the UI kit its client requires (row ui-kit, workain/ui_kit). Both are releases now, pinned together, and neither is
+# in this build's tree.
 - insert:
     - id: tenancy
       name: '@deepseek-ai/dsh-experimental-tenancy'
@@ -26,8 +30,6 @@
       name: '@deepseek-ai/dsh-workain-org-scope'
       config:
         refreshMs: 10000
-    - id: workain-org-admin
-      name: '@deepseek-ai/dsh-workain-org-admin'
     # harness-control#2270 M5: one usage record per turn, posted to hc and signed with the same launch
     # key. Inert when the gateway did not set WORKAIN_HC_URL. The spool stays under DSH_HOME.
     - id: workain-usage-emitter

@@ -167,39 +167,12 @@ process.stdout.write(`v1.${seg}.${c.createHmac("sha256", Buffer.from(process.env
 CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/" || true)"
 echo "   GET / with a member assertion -> $CODE"
 [ "$CODE" = 200 ] || { tail -40 "$SCRATCH/host-roles.log" >&2; echo "FAIL: expected 200 with a valid assertion" >&2; exit 1; }
-# The organization-admin plugin (vendored from workain/org_admin, hc#2270) is in the page's boot graph,
-# and /plugins serves its bundle: the tree's own lib/client.js, byte for byte, minus its debug trailers.
-ORG_ADMIN='@deepseek-ai/dsh-workain-org-admin'
-curl -s -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/" >"$SCRATCH/roles-index.html"
-ORG_ADMIN_URL="$(node -e '
-const html = require("fs").readFileSync(process.argv[1], "utf8")
-const m = /globalThis\["__DSH_BOOT__"\] = (\{.*?\})<\/script>/s.exec(html)
-if (!m) { console.error("FAIL: the page carries no __DSH_BOOT__ graph"); process.exit(1) }
-const entry = JSON.parse(m[1]).entries.find(e => e.id === process.argv[2])
-if (!entry) { console.error("FAIL: the boot graph does not name", process.argv[2]); process.exit(1) }
-process.stdout.write(entry.url)' "$SCRATCH/roles-index.html" "$ORG_ADMIN")" || exit 1
-echo "   boot graph names $ORG_ADMIN -> /$ORG_ADMIN_URL"
-# hc#2270: every client external the org-admin client requires is in the boot graph, ahead of it.
-node -e '
-const html = require("fs").readFileSync(process.argv[1], "utf8")
-const ids = JSON.parse(/globalThis\["__DSH_BOOT__"\] = (\{.*?\})<\/script>/s.exec(html)[1]).entries.map(e => e.id)
-const at = ids.indexOf(process.argv[2])
-for (const ext of JSON.parse(process.argv[3])) {
-  const i = ids.indexOf(ext)
-  if (i < 0 || i > at) { console.error(`FAIL: the boot graph has ${ext} at ${i}, org-admin at ${at}`); process.exit(1) }
-  console.log(`   boot graph has ${ext} (#${i}) before ${process.argv[2]} (#${at})`)
-}' "$SCRATCH/roles-index.html" "$ORG_ADMIN" "$EXTERNALS_JSON"
-CODE="$(curl -s -o "$SCRATCH/org-admin.js" -w '%{http_code}' -H "X-Workain-Assertion: $ASSERTION" "http://127.0.0.1:$PORT/$ORG_ADMIN_URL" || true)"
-echo "   GET /$ORG_ADMIN_URL with a member assertion -> $CODE"
-[ "$CODE" = 200 ] || { echo "FAIL: expected 200 for the org-admin bundle" >&2; exit 1; }
-node -e '
-const fs = require("fs")
-const built = fs.readFileSync(process.argv[1], "utf8")
-  .replace(/(?:\r?\n)?\/\/# sourceURL=[^\r\n]+(?:\r?\n)?$/, "").replace(/(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*(?:\r?\n)?$/, "")
-const served = fs.readFileSync(process.argv[2], "utf8")
-if (!served.includes(built)) { console.error("FAIL: the served bundle does not contain", process.argv[1]); process.exit(1) }
-console.log(`   served bundle contains the tree copy of lib/client.js (${built.length} chars)`)
-' "$TREE/node_modules/$ORG_ADMIN/lib/client.js" "$SCRATCH/org-admin.js"
+# harness-control#2443 S6b: the organization-admin plugin and the UI kit are no longer in this tree or this
+# overlay; they ship as plugin releases (workain/org_admin, workain/ui_kit), whose own scripts/host-smoke.sh checks
+# them on an assembled tree. Here: the overlay pulls neither in.
+for GONE in @deepseek-ai/dsh-workain-org-admin @workain/ui-kit; do
+  [ ! -e "$TREE/node_modules/$GONE" ] || { echo "FAIL: $GONE is in the tree; it would shadow its release" >&2; exit 1; }
+done
 if grep -iE 'failed to (load|import)|workain-identity: cannot use' "$SCRATCH/host-roles.log"; then
   echo "FAIL: the roles boot logged a plugin failure (above)" >&2; exit 1
 fi
