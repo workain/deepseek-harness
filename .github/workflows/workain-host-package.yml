@@ -25,9 +25,9 @@
 # fine-grained token with Contents: read-only on those repositories. An unset secret sends no
 # credentials, and a fetch it cannot make fails the plugin step with that hint.
 #
-# The organization-admin plugin's source repository (workain/org_admin) is private and this job's
-# token cannot read it, so its packed tarball is vendored under workain/host-package/vendor/ and pinned by
-# sha256 and source commit in plugins.json `tree` (tree-packages.mjs; harness-control#2270). The forge
+# plugins.json `tree` (vendored tarballs installed into the tree itself, tree-packages.mjs; harness-control#2270)
+# is empty since harness-control#2443 S6b: the organization-admin plugin and its UI kit ship as plugin releases
+# from their own repositories (workain/org_admin, workain/ui_kit), never inside this build. The forge
 # plugin (workain/forge, also private) is bundled the same way: a `bundled` row with source kind
 # `vendored`, checked by pack-plugins.mjs against the same two pins (harness-control#2272).
 #

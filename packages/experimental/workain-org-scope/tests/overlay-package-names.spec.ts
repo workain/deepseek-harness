@@ -83,10 +83,17 @@ describe('roles overlay against harness-control\'s launcher scan', () => {
 
   it('mounts none of the packages released on their own (harness-control#2443 S6)', () => {
     // Their own bundle patches mount them, under these ids; an overlay row too would mount them twice.
-    const released = ['workain-session-outcome', 'workain-instructions', 'workain-prompt-dryrun', 'preset-workain-ai-analyst']
+    // S6b: the organization-admin plugin and the UI kit its client requires.
+    const released = ['workain-session-outcome', 'workain-instructions', 'workain-prompt-dryrun', 'preset-workain-ai-analyst', 'workain-org-admin', 'ui-kit']
     const ids = rows(load(text, { schema: entryListSchema })).map(row => row.id)
     expect(ids.filter(id => released.includes(id))).toEqual([])
-    expect(names.filter(name => /dsh-workain-(session-outcome|instructions|prompt-dryrun)$/.test(name))).toEqual([])
+    expect(names.filter(name => /dsh-workain-(session-outcome|instructions|prompt-dryrun|org-admin)$|^@workain\/ui-kit$/.test(name))).toEqual([])
+  })
+
+  it('carries none of them in the build tree either (harness-control#2443 S6b)', () => {
+    // dsh resolves a bundle from its installation before the profile, so a tree copy would shadow the release.
+    const pinned = JSON.parse(readFileSync(PLUGINS_JSON, 'utf8')) as { tree?: { name: string }[] }
+    expect((pinned.tree ?? []).map(entry => entry.name)).toEqual([])
   })
 
   it('the scan copy refuses what harness-control refuses', () => {
