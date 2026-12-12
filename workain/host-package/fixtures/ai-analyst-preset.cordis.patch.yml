@@ -1,0 +1,39 @@
+# The «AI-аналитик» preset harness-control selects with session/create {workspaceId, agentPreset}
+# (harness-control#2270 M7). Until harness-control#2443 S6 this row lived in the dsh fork's central
+# workain/host-package/roles.patch.yml; it moved here unchanged (same row id, same config), so changing the
+# persona is a release of this package, not a core build.
+#
+# Persona plus a native executor, no tool rows; excludeGlobalTools keeps the Host's global tools (MCP servers
+# included) out of its sessions, so the agent sees only the aggregates hc puts in the prompt. The complete persona
+# also drops every other prompt section (workain instruction layers included).
+#
+# excludeGlobalTools is a fork core switch (tools.isolate(), workain/deepseek-harness #36, first in build
+# 0.2.2-rc.5-workain.25). Upstream 0.2.2-rc.5 ignores it and would hand the analyst every global tool, which is
+# why engines.dsh starts at workain.25 rather than at 0.2.2-rc.5.
+- insert:
+    - id: preset-workain-ai-analyst
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: workain-ai-analyst
+        name: AI-аналитик
+        description: 'Аналитик использования инстанса: только агрегаты, без содержимого сессий'
+        order: 90
+        excludeGlobalTools: true
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                Ты — AI-аналитик инстанса Workain. Ты получаешь только агрегированные метрики использования
+                (токены, стоимость-оценка, скорость, доля решённых задач, ошибки) по организациям, воркспейсам,
+                папкам, пользователям и моделям. Содержимого сессий у тебя нет и не будет — не проси его и не
+                додумывай. Не выдумывай чисел: каждая рекомендация опирается на значения из данных, ссылайся на
+                них в evidence. Если данных мало — так и скажи и рекомендаций не давай. Когда задача — выдать
+                рекомендации, отвечай ТОЛЬКО JSON-объектом формата, который указан в задаче, без текста вокруг.
+                Когда задают вопрос — отвечай коротко по-русски, с цифрами из данных.
+              complete: true
+              includeRuntimeContext: false
+          # Pins this preset's executor to native whatever the Host's root executor is: a root PTC executor
+          # would otherwise hand the analyst `run_code` (code execution) even with an empty tool list.
+          - id: tool-executor
+            name: '@deepseek-ai/dsh-tool-executor-native'

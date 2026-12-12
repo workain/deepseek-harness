@@ -253,13 +253,15 @@ async function boot(options: { readonly analyst?: boolean } = {}): Promise<Host>
 }
 
 const ANALYST = 'workain-ai-analyst'
-const ROLES_PATCH = new URL('../../../../workain/host-package/roles.patch.yml', import.meta.url)
+// harness-control#2443 S6: the preset ships as the release @workain/dsh-ai-analyst-preset; this is the byte-identical
+// copy of its bundle patch (workain/host-package/fixtures/README.md).
+const PRESET_PATCH = new URL('../../../../workain/host-package/fixtures/ai-analyst-preset.cordis.patch.yml', import.meta.url)
 const MCP_FIXTURE_SERVER = fileURLToPath(new URL('../../../mcp/mcp-client/tests/fixture-server.ts', import.meta.url))
 
 /**
  * The Host composition the analyst preset meets in production: the preset registry, a plain
  * default preset, a tool some Host plugin registers globally, the MCP fleet with one real stdio
- * server connected, and the overlay's own `preset-workain-ai-analyst` row mounted by the Loader
+ * server connected, and the released preset's own `preset-workain-ai-analyst` row mounted by the Loader
  * through the real `@deepseek-ai/dsh-agent-preset` schema.
  */
 async function mountAnalystPreset(ctx: Context, root: string): Promise<void> {
@@ -284,12 +286,12 @@ async function mountAnalystPreset(ctx: Context, root: string): Promise<void> {
   await vi.waitFor(() => {
     expect(ctx.mcpManager.list().find(entry => entry.name === 'fixture')?.status.state).toBe('connected')
   }, { timeout: 30_000 })
-  const patch = load(await readFile(ROLES_PATCH, 'utf8'), { schema: entryListSchema }) as { insert?: { id: string; name: string; config: { id?: string; plugins: { name: string }[] } }[] }[]
+  const patch = load(await readFile(PRESET_PATCH, 'utf8'), { schema: entryListSchema }) as { insert?: { id: string; name: string; config: { id?: string; plugins: { name: string }[] } }[] }[]
   const row = patch.flatMap(layer => layer.insert ?? []).find(entry => entry.config?.id === ANALYST)
-  if (row === undefined) throw new Error(`roles.patch.yml declares no ${ANALYST} preset`)
+  if (row === undefined) throw new Error(`the preset fixture declares no ${ANALYST} preset`)
   // Shipped names resolve through the Loader's builtins here, from the profile's node_modules on a Host.
   const config = { ...row.config, plugins: row.config.plugins.map(child => ({ ...child, name: `cordis:${child.name}` })) }
-  // Mounted the way the overlay's `insert` is: an entry list read by the Loader, which keeps each
+  // Mounted the way a bundle patch's `insert` is: an entry list read by the Loader, which keeps each
   // row's own id (`Loader.create` assigns ids itself). JSON is valid YAML.
   const file = join(root, 'workain-analyst.cordis.yml')
   await writeFile(file, JSON.stringify([{ id: row.id, name: `cordis:${row.name}`, config }]))
