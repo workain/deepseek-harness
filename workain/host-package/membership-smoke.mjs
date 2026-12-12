@@ -163,26 +163,29 @@ function followBaseline(role) {
 /**
  * harness-control#2270: a member may choose the model of its own session (session-only), and the
  * organization admin has full rights on its own Host, up to the organization's boundary. Assertions only:
- * no owner token. Safe on a live organization Host: the admin re-selects the Host's CURRENT default
- * model (so the Host default is unchanged), and pin/unpin plus creating a folder and a workspace run only with
- * ADMIN_WRITES=1 (the build smoke sets it; elsewhere it is reported SKIPPED).
+ * no owner token. Safe on a live organization Host: without ADMIN_WRITES=1 the admin writes nothing
+ * (its selectModel is an absent-model admission probe; pin/unpin, folder and workspace creation are
+ * reported SKIPPED). The member re-selects the full current default selection on the smoke session only.
  */
 async function adminChecks(workspaceId, sessionId, root, home) {
+  const writes = process.env.ADMIN_WRITES === '1'
   const catalog = await callArgs('admin', 'session/modelCatalog', {})
   const groups = (catalog.groups ?? []).filter(candidate => candidate.models.length > 0)
-  const current = catalog.default
-  const keep = groups.find(group => group.id === current?.provider && group.models.some(model => model.id === current?.model))
-  const pick = keep !== undefined ? { provider: current.provider, model: current.model } : groups[0] === undefined ? undefined : { provider: groups[0].id, model: groups[0].models[0].id }
+  // The FULL current selection, reasoningEffort included: a re-select with less would reset it.
+  const current = catalog.default === undefined ? undefined : { ...catalog.default }
+  const routable = current !== undefined && groups.some(group => group.id === current.provider && group.models.some(model => model.id === current.model))
   for (const role of ['member', 'admin']) {
-    // The admin's pick becomes the Host default: on a live Host only the current default is re-selected.
-    if (pick === undefined || (role === 'admin' && keep === undefined && process.env.ADMIN_WRITES !== '1')) {
+    // An admin's successful pick is saved as the Host default -- a write even with the same value. On a
+    // live Host (no ADMIN_WRITES=1) the admin only proves admission with an absent model, which the Host
+    // refuses before selecting or saving anything. A member's pick changes this session alone.
+    if (!routable || (role === 'admin' && !writes)) {
       const picked = await expectAdmitted(role, 'session/selectModel', { request: { sessionId, provider: 'smoke-none', model: 'smoke-none' } })
       if (picked?.error?.code !== 'session/model-unavailable') fail(`session/selectModel as ${role} with an absent model: ${JSON.stringify(picked).slice(0, 300)}`)
-      const why = pick === undefined ? 'empty catalog' : 'the Host default is not routable; a real pick would move it'
+      const why = !routable ? 'the Host default is not routable' : 'no admin writes without ADMIN_WRITES=1'
       console.log(`   ${role}: session/selectModel ADMITTED, checked with an absent model (refused model-unavailable; ${why})`)
     } else {
-      await call(role, 'session/selectModel', { sessionId, ...pick })
-      console.log(`   ${role}: session/selectModel SELECTED ${pick.provider}/${pick.model}${keep === undefined ? ' (not the Host default)' : ' (the Host default)'}`)
+      await call(role, 'session/selectModel', { sessionId, ...current })
+      console.log(`   ${role}: session/selectModel SELECTED the current default ${JSON.stringify(current)}`)
     }
   }
   await expectDenied('member', 'workspace/pinSession', { request: { sessionId } }, 'tenant-action-not-granted')
@@ -208,6 +211,8 @@ async function adminChecks(workspaceId, sessionId, root, home) {
 }
 
 const [command, argument] = process.argv.slice(2)
+// Every subcommand that signs assertions needs both ids; fail before the first call, not midway.
+if (command !== 'workspace') for (const role of ['admin', 'member']) uidOf(role)
 if (command === 'workspace') {
   const created = await call('owner', 'workspace/create', { path: argument })
   const workspaceId = created.workspace?.workspaceId
