@@ -3,12 +3,9 @@ import { TenantScopeStore, type TenantPrincipal } from '@deepseek-ai/dsh-experim
 import { describe, expect, it } from 'vitest'
 import { orgBindings } from '../src/index.ts'
 import { ORG_ADMIN_HOST_ROLE, ORG_ADMIN_PLUGIN_ROLE, ORG_MEMBER_PLUGIN_ROLE } from '../src/roles.ts'
-import {
-  CODEX_SUBSCRIPTION_ADMIN_ENDPOINTS,
-  CODEX_SUBSCRIPTION_MEMBER_ENDPOINTS,
-  createFetchAdmission,
-  FETCH_ROUTE_GRANTS,
-} from '../src/routes.ts'
+import { collectRouteGrants } from '../src/route-grants.ts'
+import { CORE_ROUTE_GRANTS, createFetchAdmission } from '../src/routes.ts'
+import { CODEX_SUBSCRIPTION_ADMIN_ENDPOINTS, CODEX_SUBSCRIPTION_MEMBER_ENDPOINTS, VETTED_ROUTE_OVERLAY } from '../src/vetted-routes.ts'
 
 const NOW = 5_000_000
 const ORG = '7'
@@ -22,12 +19,17 @@ function facts(fetchedAtMs = NOW): TenantScopeStore {
   return store
 }
 
+/** The plugins a harness-control Host mounts, as `route-grants.spec.ts` reads them. */
+const PLUGIN_GRANTS = collectRouteGrants([
+  ...['@deepseek-ai/dsh-workain-prompt-dryrun', 'dsh-codex-subscription', 'dsh-board', '@workain/dsh-forge', '@workain/dsh-better-workspace'].map(name => ({ name, manifest: { name } })),
+], VETTED_ROUTE_OVERLAY).grants
+
 function request(principal: Principal, path: string, method = 'GET', query = '') {
   return { path, method, url: new URL(`http://host${path}${query}`), peer: { principal } as PeerScope }
 }
 
 describe('createFetchAdmission', () => {
-  const admit = createFetchAdmission(facts(), ORG, () => NOW)
+  const admit = createFetchAdmission(facts(), ORG, () => NOW, () => PLUGIN_GRANTS)
 
   it('admits members and admins to member routes', () => {
     expect(admit(request(MEMBER, '/api/dsh-board'))).toBe(true)
@@ -57,7 +59,7 @@ describe('createFetchAdmission', () => {
   })
 
   it('refuses everything once the projection is stale', () => {
-    const stale = createFetchAdmission(facts(NOW - 60_000), ORG, () => NOW)
+    const stale = createFetchAdmission(facts(NOW - 60_000), ORG, () => NOW, () => PLUGIN_GRANTS)
     expect(stale(request(ADMIN, '/api/dsh-board'))).toBe(false)
   })
 
@@ -88,7 +90,7 @@ describe('createFetchAdmission', () => {
   })
 
   it('grants only GET-family methods, POST, or both, never anything else', () => {
-    for (const grant of Object.values(FETCH_ROUTE_GRANTS)) {
+    for (const grant of [...Object.values(CORE_ROUTE_GRANTS), ...Object.values(PLUGIN_GRANTS)]) {
       for (const method of grant.methods) expect(['GET', 'HEAD', 'POST']).toContain(method)
     }
   })

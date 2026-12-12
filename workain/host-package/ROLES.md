@@ -97,7 +97,7 @@ A member keeps every feature they use day to day. Admin-only applies to configur
 
 A registered resolver makes nobody the owner. Two route classes bypass the Gateway's access decision and are owner-only by upstream design:
 
-- exact Fetch routes (`connection.fetch.register`): a person reaches one only when `workain-org-scope`'s exact-route admission grants it (`FETCH_ROUTE_GRANTS` in `src/routes.ts`). The admission requires a fresh organization scope, the granted method and role, and, when the request names a `sessionId`, a session in scope. `connection.fetch.registerAdmission()` is the generic hook this uses; without an admission, exact routes stay owner-only, as upstream;
+- exact Fetch routes (`connection.fetch.register`): a person reaches one only when `workain-org-scope`'s exact-route admission grants it: core routes from `CORE_ROUTE_GRANTS` in `src/routes.ts`, plugin routes from the plugin's own declaration (see "Route grants declared by plugins" below). The admission requires a fresh organization scope, the granted method and role, and, when the request names a `sessionId`, a session in scope. `connection.fetch.registerAdmission()` is the generic hook this uses; without an admission, exact routes stay owner-only, as upstream;
 - raw routes gated by `connection.requestRejection()` without `nonOwner: 'allow'`: refused (403) for every person.
 
 | Site | Class | Decision |
@@ -116,6 +116,51 @@ A registered resolver makes nobody the owner. Two route classes bypass the Gatew
 
 `workain-identity/tests/owner-paths.spec.ts` pins this inventory against the sources. `workain-org-scope/tests/http.host.spec.ts` shows the refusals and the grants over HTTP.
 
+## Route grants declared by plugins (harness-control#2443 S7)
+
+A plugin's exact Fetch routes are granted by the plugin that owns them, not by an org-scope table. Adding or changing a plugin route is then a release of that plugin; it no longer needs an org-scope change and a core build (design `Tasks/20261212_dsh_plugin_store/design.md` §1.2 cause 4, §3.4 step 4).
+
+**Format.** The plugin's own `package.json`:
+
+```json
+"dsh": {
+  "workainRoutes": {
+    "version": 1,
+    "namespace": "better-workspace",
+    "routes": [
+      { "path": "/api/better-workspace/presets/list", "methods": ["POST"], "audience": "member" },
+      { "path": "/api/better-workspace/presets/set", "methods": ["POST"], "audience": "admin" }
+    ]
+  }
+}
+```
+
+`audience: member` admits members and admins; `admin` admits admins only. There is nothing wider: no "everyone", no owner.
+
+**Why in `package.json` and not a separate grants file.** It is the manifest the Host already reads for every mounted package (the boot `pluginPackages` service, the same file the Loader resolved the package from), it travels inside the release tarball the plugin store hashes, and it needs no second file lookup with its own path-containment rules. `dsh` is the manifest's author namespace; `workainRoutes` is ignored by everything except org-scope.
+
+**What org-scope does with it** (`workain-org-scope/src/route-grants.ts`, `mounted.ts`):
+
+- It reads every **mounted** package: a Loader entry that is not a group, not disabled and active (the rule `plugin-package-inventory-deepseek` already uses). A package that is not mounted grants nothing. The set is re-read per request and recollected when it changes, so enabling or disabling a plugin takes effect without a restart.
+- **Default deny stays.** A route nobody grants is refused for every person, including a route a plugin registers but does not declare.
+- **Own namespace only.** A declaration names one namespace (lowercase segments, e.g. `dsh-board`, `workain/system-prompt`). Every path must be `/api/<namespace>` or continue it with `/` or `.` (`/api/dsh-board.mutate` is under `dsh-board`; `/api/dsh-boardx` is not). Exact paths only: no wildcard, query, `%`, `..`, `//`, trailing `/` or `.`, and no segment starting with `.`. Methods are among `GET`, `HEAD`, `POST` (what an exact route can own).
+- **Namespaces cannot overlap.** Not a core namespace (`RESERVED_NAMESPACES`: `session`, `file`, `present`, `changes`, `plugin-manager`, `plugin-market`, `liveshare`, `deepseek-chat-import`, `experimental-inspector`; a census test scans every core package that registers an exact route), and not another mounted package's. When two packages overlap, both are refused: org-scope cannot tell which one owns the routes.
+- **A declaration that fails any check is refused whole and grants nothing**, logged as an error naming the package and the reason (once per distinct refusal). A package whose `package.json` cannot be read grants nothing either, and a `dsh` field that is not an object is malformed (it does not fall back to an interim overlay entry).
+- **Core grants are fixed.** `CORE_ROUTE_GRANTS` ships with the build; a plugin grant is consulted only for a path the core does not grant, so even a declaration that slipped past validation cannot change a core route's audience.
+
+**Packages that cannot declare their own routes: the vetted overlay** (`workain-org-scope/src/vetted-routes.ts`). Same format, same validation, applied only while that package is mounted.
+
+| Package | Mode | Why |
+|---|---|---|
+| `dsh-codex-subscription` | `authoritative` | Third-party npm package (hc#1945); we cannot edit its `package.json`, and we do not take its word: a declaration it ships is ignored, the overlay decides. Changing what members may reach there stays an org-scope change, reviewed here. |
+| `dsh-board`, `@workain/dsh-forge`, `@workain/dsh-better-workspace`, `@deepseek-ai/dsh-workain-prompt-dryrun` | `interim` | Ours, in their own repositories (prompt-dryrun in `workain/dsh-workain-plugins` since S6; `prompt-dryrun@0.3.1` declares nothing). Used only while the mounted package declares nothing. Once a release carries `dsh.workainRoutes`, that declaration wins (a malformed one grants nothing; it does not fall back), and the overlay entry is dead: delete it with the next org-scope change. |
+
+`workain-org-scope/tests/route-grants.spec.ts` proves the map computed from these sources, with the manifests Hosts actually mount (the released `prompt-dryrun@0.3.1` manifest is frozen in `tests/fixtures/`), equals the `FETCH_ROUTE_GRANTS` table it replaced (frozen in `tests/fixtures/legacy-route-grants.ts`), entry by entry.
+
+**To add a route to a plugin:** declare it in the plugin's `package.json` under its namespace, decide `member` or `admin` by the rule above, record the decision in the F5 table below, and release the plugin. Nothing in org-scope changes.
+
+**Honest limit.** The namespace check stops a plugin from granting routes it does not own by mistake or by overreach into core or another plugin's routes. It is not a boundary against a hostile plugin: a mounted plugin already runs in-process as the Host and could register any route itself. What decides whether a plugin may be installed at all is the plugin store's review and the admin's plugin rights. Two consequences, both fail-closed (ROAST R1 N1, N2): a namespace is claimed, not proven, so a plugin may claim a free namespace whose routes another package registers without declaring them (every route granted today has a declaring owner, so none is free); and a plugin claiming a namespace that overlaps another's refuses both, removing the other's grants until one of them is unmounted.
+
 ## Bundled plugins' HTTP routes and Remote methods (F5, AC1.5)
 
 Census of the plugins in `plugins.json` at their pinned SHAs, plus upstream `schedule`, which extended-schedules replaces.
@@ -132,7 +177,7 @@ Census of the plugins in `plugins.json` at their pinned SHAs, plus upstream `sch
 | upstream `schedule` / extended-schedules clock | `schedule/{deliveryLimits,list,catalog,view,history,create,edit,run}` | Remote | yes | yes | Normal use. Tasks carry no owner the policy can read, so `edit` and `run` are not limited to the caller's own tasks. |
 | same | `schedule/deleteInactive` | Remote | no | yes | Deletes every inactive task, other people's included. |
 | `@local/dsh-extended-schedules` | `extendedSchedules/invoke` | Remote | yes | yes | Granted whole: one method carries every operation. **The plugin itself still refuses any non-owner caller** (`extended-schedules/owner-required`), so the extended-schedules UI stays unavailable to people until `workain/dsh-automation-plugins` accepts tenant principals. |
-| `dsh-codex-subscription` (installed by harness-control's `DSH_HOST_PLUGINS`, hc#1945, not `plugins.json`) | `POST /api/codex-subscription/{status, usage, usage/history, preferences/status, preferences/models, default-model/status, predictions/*, runtime/status, storage/status, reset-credit/inspect, voice/{start,stop,status,playback,preview,catalog}, image/original/chunk, sketch/*}` | Fetch | yes | yes | Using the organization's Codex subscription: the Settings → Codex panel, the model list, quota, chat images and sketches. Session-bound endpoints name the session in the JSON body, which the admission cannot check; every session on the Host is the organization's. |
+| `dsh-codex-subscription` (installed by harness-control's `DSH_HOST_PLUGINS`, hc#1945, not `plugins.json`; granted by the vetted overlay) | `POST /api/codex-subscription/{status, usage, usage/history, preferences/status, preferences/models, default-model/status, predictions/*, runtime/status, storage/status, reset-credit/inspect, voice/{start,stop,status,playback,preview,catalog}, image/original/chunk, sketch/*}` | Fetch | yes | yes | Using the organization's Codex subscription: the Settings → Codex panel, the model list, quota, chat images and sketches. Session-bound endpoints name the session in the JSON body, which the admission cannot check; every session on the Host is the organization's. |
 | same | `POST /api/codex-subscription/{login/*, logout, account/{select,remove}, usage/{accounts,profile}, diagnostics, preferences/update, default-model/{select,reset}, runtime/{install,remove,cancel}, storage/clear-forecast, reset-credit/{prepare,consume}}` | Fetch | no | yes | One sign-in serves the whole organization: signing in or out, account choice and emails, Host-wide defaults, component installs and spending reset credits are configuration. |
 | same | `POST /api/codex-subscription/{voice/native/*, remote/*}` | Fetch | no | no | `voice/native/*` needs the Host machine's desktop (the plugin refuses a remote origin itself); `remote/*` pairs a phone that then drives the Host outside these roles. |
 | `@local/dsh-session-messenger` | none (agent tools only) | — | — | — | Nothing to decide for HTTP. |

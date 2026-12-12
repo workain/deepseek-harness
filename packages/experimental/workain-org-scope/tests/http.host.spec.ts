@@ -9,7 +9,7 @@
  * action name, which the stand-in declares identically (`pluginManager/installBundle`, ...).
  */
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -35,6 +35,7 @@ import * as WorkainIdentity from '@deepseek-ai/dsh-workain-identity'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
+import { PluginPackages } from '../../../boot/app-boot/src/profile-resolution/service.ts'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import * as OrgScope from '../src/index.ts'
 import { readFile } from 'node:fs/promises'
@@ -127,15 +128,67 @@ class TwoModelAdapter extends LlmAdapter {
 }
 
 /** Exact routes registered at granted paths; the admission decides by path, method and session. */
+/** Core routes, registered on the root Context. */
 const GRANTED_FIXTURE_ROUTES = [
   ['/api/session/uploadFileBinary', 'POST'],
-  ['/api/dsh-board', 'GET'],
-  ['/api/dsh-board.mutate', 'POST'],
-  ['/api/better-workspace/presets/list', 'POST'],
-  ['/api/better-workspace/presets/set', 'POST'],
   ['/api/plugin-manager/detail-file', 'GET'],
-  ['/api/workain/system-prompt/dry-run', 'POST'],
 ] as const
+
+/** The released prompt dry-run's manifest (`prompt-dryrun@0.3.1`, hc#2443 S6), verbatim: it declares no routes. */
+const PROMPT_DRYRUN_MANIFEST_URL = new URL('./fixtures/prompt-dryrun-0.3.1.package.json', import.meta.url)
+const PROMPT_DRYRUN_MANIFEST = JSON.parse(await readFile(PROMPT_DRYRUN_MANIFEST_URL, 'utf8')) as Record<string, unknown>
+
+/**
+ * Plugin packages, installed in the Host's `node_modules` and mounted by the Loader by their bare
+ * name, as a profile mounts them (harness-control#2443 S7). Each registers its routes; what people may
+ * reach comes from its own `package.json` (`dsh.workainRoutes`) or from org-scope's vetted overlay.
+ */
+interface FixturePlugin {
+  readonly manifest: Record<string, unknown>
+  readonly routes: readonly (readonly [string, string])[]
+}
+
+const FIXTURE_PLUGINS: readonly FixturePlugin[] = [
+  // The released prompt dry-run's real manifest: it declares nothing, so the interim overlay grants its route (admins only).
+  { manifest: { ...PROMPT_DRYRUN_MANIFEST, main: 'index.js', exports: { '.': './index.js', './package.json': './package.json' } }, routes: [['/api/workain/system-prompt/dry-run', 'POST']] },
+  // No declaration of their own: org-scope's interim overlay grants their routes.
+  { manifest: { name: 'dsh-board' }, routes: [['/api/dsh-board', 'GET'], ['/api/dsh-board.mutate', 'POST']] },
+  { manifest: { name: '@workain/dsh-better-workspace' }, routes: [['/api/better-workspace/presets/list', 'POST'], ['/api/better-workspace/presets/set', 'POST']] },
+  // Declares a member grant on a core route besides its own: refused whole, so its own route stays closed too.
+  {
+    manifest: { name: 'rogue-plugin', dsh: { workainRoutes: { version: 1, namespace: 'rogue', routes: [
+      { path: '/api/rogue/use', methods: ['POST'], audience: 'member' },
+      { path: '/api/plugin-manager/detail-file', methods: ['GET'], audience: 'member' },
+    ] } } },
+    routes: [['/api/rogue/use', 'POST']],
+  },
+  // A well-formed declaration with an admin route.
+  {
+    manifest: { name: 'tidy-plugin', dsh: { workainRoutes: { version: 1, namespace: 'tidy', routes: [
+      { path: '/api/tidy/use', methods: ['POST'], audience: 'member' },
+      { path: '/api/tidy/configure', methods: ['POST'], audience: 'admin' },
+    ] } } },
+    routes: [['/api/tidy/use', 'POST'], ['/api/tidy/configure', 'POST'], ['/api/tidy/undeclared', 'POST']],
+  },
+]
+
+/** Write each fixture plugin into `<root>/node_modules`. */
+async function installFixturePlugins(root: string): Promise<void> {
+  for (const plugin of FIXTURE_PLUGINS) {
+    const name = plugin.manifest.name as string
+    const dir = join(root, 'node_modules', ...name.split('/'))
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ type: 'module', main: 'index.js', ...plugin.manifest }))
+    await writeFile(join(dir, 'index.js'), [
+      `export const name = ${JSON.stringify(name)}`,
+      'export const inject = [\'connection\']',
+      'export function apply(ctx) {',
+      ...plugin.routes.map(([path, method]) => `  ctx.effect(() => ctx.connection.fetch.register({ path: ${JSON.stringify(path)}, methods: [${JSON.stringify(method)}], requestBody: 'buffered', fetch: () => Promise.resolve(new Response('reached ${path}')) }))`),
+      '}',
+      '',
+    ].join('\n'))
+  }
+}
 
 interface Host {
   readonly ctx: Context
@@ -175,11 +228,17 @@ async function boot(options: { readonly analyst?: boolean } = {}): Promise<Host>
     // Longer than any case here: scope changes must arrive through the feeder's events, not its timer.
     { name: '@deepseek-ai/dsh-workain-org-scope', config: { refreshMs: 20_000 } },
   ]
+  await installFixturePlugins(root)
   const configPath = join(root, 'cordis.yml')
-  await writeFile(configPath, rows.map(row => `- ${JSON.stringify({ ...row, name: `cordis:${row.name}` })}`).join('\n') + '\n')
+  await writeFile(configPath, [
+    ...rows.map(row => `- ${JSON.stringify({ ...row, name: `cordis:${row.name}` })}`),
+    // Bare package names: the Loader imports these from the Host's node_modules.
+    ...FIXTURE_PLUGINS.map(plugin => `- ${JSON.stringify({ name: plugin.manifest.name })}`),
+  ].join('\n') + '\n')
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(root).href + '/'
   try {
+    await ctx.plugin(PluginPackages, {})
     await ctx.plugin(Loader)
     Object.assign(ctx.loader.builtins, {
       include: Include,
@@ -483,6 +542,29 @@ describe('F5 daily-use grants: members keep chat and plugin use; configuration s
       expect({ path, status: await route(host, member, path, method) }).toEqual({ path, status: 403 })
       expect({ path, status: await route(host, admin, path, method) }).toEqual({ path, status: 200 })
     }
+  })
+
+  it('grants a mounted plugin\'s own declared routes, and nothing of a refused or undeclared one (hc#2443 S7)', async () => {
+    const host = await boot()
+    await scopeReady(host)
+    const member = assertion(host, 'member')
+    const admin = assertion(host, 'admin')
+    const orgScope = [...host.ctx.loader.entries()].find(entry => entry.options.name === 'cordis:@deepseek-ai/dsh-workain-org-scope')
+    const errors = vi.spyOn(orgScope!.fiber!.ctx.logger, 'error').mockImplementation(() => {})
+    expect(await route(host, member, '/api/tidy/use', 'POST')).toBe(200)
+    expect(await route(host, member, '/api/tidy/configure', 'POST')).toBe(403)
+    expect(await route(host, admin, '/api/tidy/configure', 'POST')).toBe(200)
+    // Registered, but declared by nobody: default deny.
+    expect(await route(host, admin, '/api/tidy/undeclared', 'POST')).toBe(403)
+    // The rogue declaration reaches into the core's namespace: refused whole, its own route stays closed.
+    expect(await route(host, admin, '/api/rogue/use', 'POST')).toBe(403)
+    expect(await route(host, member, '/api/plugin-manager/detail-file', 'GET')).toBe(403)
+    // Refused loudly, once.
+    expect(errors.mock.calls.map(call => String(call[0]))).toEqual([
+      expect.stringMatching(
+        /route grants of rogue-plugin refused, nothing granted: .*"\/api\/plugin-manager\/detail-file" is outside the namespace "rogue"/u,
+      ),
+    ])
   })
 
   it('lets members use schedules and session titles, and keeps deleteInactive with admins', async () => {
