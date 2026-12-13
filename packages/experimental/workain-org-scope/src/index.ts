@@ -9,7 +9,9 @@
  *   `scopeMaxAgeMs` so the projection never ages into a refusal;
  * - contributes the organization roles through `ctx.tenantBindings`: daily-use plugin actions for
  *   members and admins, and {@link ORG_ADMIN_HOST_ROLE} with the admin plugin actions for admins;
- * - registers the exact-route admission (`routes.ts`), which opens the Fetch routes people use.
+ * - registers the exact-route admission (`routes.ts`), which opens the Fetch routes people use: the
+ *   core's own, and those each mounted plugin declares in its `package.json` (`route-grants.ts`) or the
+ *   vetted overlay declares for it (`vetted-routes.ts`).
  *
  * Every source it reads is Host-local; no control-plane call is made. When a refresh fails, the last
  * projection is kept and expires on tenancy's own clock, so a broken feeder refuses rather than
@@ -32,6 +34,8 @@ import { hasRole, tenantOf, type TenantPrincipal } from '@deepseek-ai/dsh-experi
 import type {} from '@deepseek-ai/dsh-workain-identity'
 import z from '@deepseek-ai/schemastery'
 import { createFetchAdmission } from './routes.ts'
+import { mountedPackages, pluginGrantSource, type LoaderEntryLike, type PluginPackagesLike } from './mounted.ts'
+import { VETTED_ROUTE_OVERLAY } from './vetted-routes.ts'
 import {
   containedPathArgument,
   ORG_ADMIN_CONTAINED_PATH_ROLE,
@@ -68,7 +72,13 @@ export {
   ORG_TENANT_UI_REFUSED,
 } from './roles.ts'
 export { containedIn, fileCallContained, hostTarget, pathAdmitted, type Realpath } from './files.ts'
-export { FETCH_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience } from './routes.ts'
+export { CORE_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience, type RouteGrantMap } from './routes.ts'
+export {
+  collectRouteGrants, MANIFEST_FIELD, parseRouteDeclaration, RESERVED_NAMESPACES,
+  type MountedPackage, type OverlayEntry, type RouteDeclaration, type RouteGrantRefusal,
+} from './route-grants.ts'
+export { mountedPackages, packageNameOf, pluginGrantSource } from './mounted.ts'
+export { VETTED_ROUTE_OVERLAY } from './vetted-routes.ts'
 
 /** Deployment configuration. */
 export interface Config {
@@ -253,9 +263,24 @@ export function apply(ctx: Context, config: Config): void {
     return
   }
 
+  // harness-control#2443 S7: plugin route grants come from the mounted packages, read per request
+  // and recollected when the mounted set changes. Without a Loader nothing is mounted: core grants only.
+  const pluginGrants = pluginGrantSource(
+    () => {
+      const loader = ctx.get('loader') as { entries(): Iterable<LoaderEntryLike> } | undefined
+      if (loader === undefined) return []
+      const packages = ctx.get('pluginPackages') as PluginPackagesLike | undefined
+      return mountedPackages(loader.entries(), packages, ctx.baseUrl)
+    },
+    VETTED_ROUTE_OVERLAY,
+    {
+      refused: (pkg, reason) => { ctx.logger.error(`workain-org-scope: route grants of ${pkg} refused, nothing granted: ${reason}`) },
+      granted: (sources) => { ctx.logger.info(`workain-org-scope: plugin route grants from ${JSON.stringify(sources)}`) },
+    },
+  )
   ctx.inject(['connection'], (scope) => {
     scope.effect(() => scope.connection.fetch.registerAdmission(
-      createFetchAdmission(store, tenantId, () => Date.now()),
+      createFetchAdmission(store, tenantId, () => Date.now(), pluginGrants),
     ), 'workain-org-scope: exact-route admission')
   })
 

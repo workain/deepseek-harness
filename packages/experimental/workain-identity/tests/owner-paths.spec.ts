@@ -17,7 +17,10 @@ import { describe, expect, it } from 'vitest'
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 
 type Decision =
-  /** Opened by `workain-org-scope`'s exact-route admission (`FETCH_ROUTE_GRANTS`) for the named audience. */
+  /**
+   * Opened by `workain-org-scope`'s exact-route admission (`CORE_ROUTE_GRANTS`, or a plugin's own
+   * `dsh.workainRoutes`) for the named audience.
+   */
   | 'granted'
   /** Some routes in the file granted, the rest refused. */
   | 'partly-granted'
