@@ -129,6 +129,11 @@ export type PeerAdmission =
  * admitted as the local owner. That fallback is safe on a single-user Host and is exactly the wrong
  * default on a shared one.
  *
+ * A launch that carries the tenant-admission marker (`WORKAIN_TENANT_ADMISSION`, harness-control#2443
+ * N1) is multi-tenant before any resolver registers: while none is registered, every admission path
+ * refuses 401 and `/connect` mints nothing, so an identity plugin that is installed but not running
+ * closes the Host instead of opening it to the owner cookie.
+ *
  * Scoped deliberately: this closes ADMISSION, not Peer *creation*. `authorizeConnect()` on
  * `/connect` still mints an owner Peer, which is unreachable through `admit()` while a resolver is
  * registered but is not removed by registering one.

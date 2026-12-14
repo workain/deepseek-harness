@@ -84,6 +84,13 @@ export class HostConnectionService extends Service implements HostConnectionHand
   private principalResolver: PeerPrincipalResolver | undefined
   /** One Peer per resolved caller key, so a caller's streams and interactions stay one Peer. */
   private readonly tenantPeers = new Map<string, Peer>()
+  /**
+   * This launch is a multi-tenant Host (harness-control#2443 N1): a principal resolver is required,
+   * and no request is ever admitted as the owner. Without one registered -- the identity plugin is
+   * installed but crashed, failed to activate, or has not mounted yet -- every admission path
+   * refuses 401 instead of falling back to the owner cookie. See {@link TENANT_ADMISSION_ENV}.
+   */
+  private readonly requirePrincipalResolver: boolean
 
   readonly allowsRemoteAuthorities: boolean
 
@@ -97,9 +104,11 @@ export class HostConnectionService extends Service implements HostConnectionHand
     ctx: Context,
     private readonly trustedHosts: readonly string[],
     private readonly browserAuth: BrowserAuth,
+    options: { readonly requirePrincipalResolver?: boolean } = {},
   ) {
     super(ctx, 'connection')
     this.owner = ctx
+    this.requirePrincipalResolver = options.requirePrincipalResolver === true
     this.browserPeer = new Peer(ctx, { principal: { kind: 'owner' } })
     ctx.effect(() => async () => {
       this.disposed = true
@@ -165,6 +174,9 @@ export class HostConnectionService extends Service implements HostConnectionHand
     // every object on the Host because `decide()` does not check the owner at all.
     const resolver = this.principalResolver
     if (resolver !== undefined) return this.admitResolved(resolver, request)
+    // harness-control#2443 N1: a multi-tenant launch whose resolver is absent is closed, not
+    // single-owner. The owner cookie a front door brokers must never admit anyone here.
+    if (this.requirePrincipalResolver) return { rejection: 401 }
     if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer }
     const id = this.browserAuth.authenticateApi(request, secure)
     const record = id === undefined ? undefined : this.peers.get(id)
@@ -258,6 +270,12 @@ export class HostConnectionService extends Service implements HostConnectionHand
       response.end(this.disposed ? 'unauthorized' : 'forbidden')
       return
     }
+    // harness-control#2443 N1: no owner API Peer is ever minted on a multi-tenant launch.
+    if (this.requirePrincipalResolver) {
+      response.writeHead(401, { 'cache-control': 'no-store' })
+      response.end('unauthorized')
+      return
+    }
     this.browserAuth.authorizeConnect(request, response,
       this.owner.get('webServer')?.protocol === 'https:', interactions => this.publishPeer(interactions))
   }
@@ -275,6 +293,14 @@ export class HostConnectionService extends Service implements HostConnectionHand
   }
 
   admitIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): PeerScope | undefined {
+    if (this.principalResolver === undefined && this.requirePrincipalResolver) {
+      // harness-control#2443 N1: neither the owner cookie nor the launch-token exchange that mints
+      // it is honoured while a multi-tenant launch has no resolver. `admit()` refuses 401 (or 403
+      // for an untrusted authority) on exactly this state.
+      const admission = this.admit(request)
+      writeIndexRefusal(response, 'rejection' in admission ? admission.rejection : 401)
+      return undefined
+    }
     if (this.principalResolver === undefined) {
       return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
         ? this.browserPeer

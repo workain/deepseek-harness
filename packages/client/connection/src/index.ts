@@ -58,6 +58,20 @@ export { HostConnectionService } from './rpc-host.ts'
 
 export { API_PATH } from './api-path.ts'
 
+/**
+ * The launch marker of a multi-tenant Host (harness-control#2443 N1). harness-control sets it on
+ * every Host it launches with organization roles. While it is set to any non-empty value, no request
+ * is admitted as the Host owner: admission needs a registered principal resolver (the identity
+ * plugin), and without one every request is refused 401. A configuration cannot turn this off.
+ */
+export const TENANT_ADMISSION_ENV = 'WORKAIN_TENANT_ADMISSION'
+
+/** Does this process's launch require a principal resolver? Fails closed on any non-empty value. */
+export function tenantAdmissionRequired(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const value = env[TENANT_ADMISSION_ENV]
+  return value !== undefined && value.trim() !== ''
+}
+
 /** Stable Cordis plugin name. */
 export const name = 'client-connection'
 
@@ -140,6 +154,7 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
     ctx,
     trustedHosts,
     await BrowserAuth.create(ctx.root, ctx.credentials, cookieMaxAgeDays),
+    { requirePrincipalResolver: tenantAdmissionRequired() },
   )
   ctx.inject(['webServer'], (webCtx) => {
     assertImageBodyCapacity(webCtx, maxRequestBodyBytes)
