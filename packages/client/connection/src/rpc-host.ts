@@ -88,7 +88,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * This launch is a multi-tenant Host (harness-control#2443 N1): a principal resolver is required,
    * and no request is ever admitted as the owner. Without one registered -- the identity plugin is
    * installed but crashed, failed to activate, or has not mounted yet -- every admission path
-   * refuses 401 instead of falling back to the owner cookie. See {@link TENANT_ADMISSION_ENV}.
+   * refuses 401 instead of falling back to the owner cookie. Set from the launch marker
+   * latched at boot (`tenant-admission.ts`).
    */
   private readonly requirePrincipalResolver: boolean
 

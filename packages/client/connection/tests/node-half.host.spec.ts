@@ -11,19 +11,17 @@ import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import type { IndexInjection, WebServer, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
   API_PATH,
-  CONNECT_PATH,
   RpcId,
-  TENANT_ADMISSION_ENV,
   apply,
   inject,
-  tenantAdmissionRequired,
+  launchRequiresTenantAdmission,
   type ClientRequest,
   type ConnectionConfig,
   type HostConnectionHandle,
   type PeerScope,
 } from '../src/index.ts'
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
-import { provideBrowserCredentials, RecordCredentials } from './browser-credentials.ts'
+import { provideBrowserCredentials } from './browser-credentials.ts'
 
 /** The Peer an index render speaks for; this listener reads no field of it. */
 const PAGE_PEER = { principal: { kind: 'owner' } } as Parameters<WebServer['renderIndex']>[1]
@@ -1075,107 +1073,15 @@ describe('multi-tenant principal resolver', () => {
   })
 })
 
-// harness-control#2443 N1. A Host launched for an organization carries the tenant-admission marker.
-// If its identity plugin is installed but not running (crashed, failed to activate, not mounted
-// yet), no principal resolver is registered. Before this fix `admit()` then fell back to owner
-// admission, so the owner cookie a front door brokers onto every routed request admitted every
-// member as the Host OWNER. Each arm below was red on that code.
-describe('tenant-admission marker without a principal resolver (hc#2443 N1)', () => {
-  const tenantResolver = (request: { readonly headers: unknown }) => {
-    const name = (request.headers as Record<string, string | undefined>)['x-tenant']
-    return name === undefined
-      ? { rejection: 401 as const }
-      : { principal: { kind: 'test-tenant', tenant: name }, peerKey: `tenant:${name}` }
-  }
-
-  /** A cookie minted by an earlier, single-owner activation over the same credential record. */
-  async function ownerCookieFrom(credentials: RecordCredentials): Promise<string> {
-    const { connection, dispose } = await mounted(undefined, 'http:', credentials as unknown as CredentialProvider)
-    try { return browserCookie(connection, 'localhost') } finally { await dispose() }
-  }
-
-  async function marked(credentials: RecordCredentials) {
-    vi.stubEnv(TENANT_ADMISSION_ENV, '1')
+// harness-control#2443 N1: this file's process was launched WITHOUT the tenant-admission marker, so
+// every Host here is single-owner. The marked behaviour is in tenant-admission.host.spec.ts, whose
+// process sets the marker before Connection's modules are evaluated (the marker is latched then).
+describe('unmarked launch (hc#2443 N1)', () => {
+  it('latches no tenant-admission marker, so the owner cookie still admits the browser Peer', async () => {
+    expect(launchRequiresTenantAdmission()).toBe(false)
+    const { connection, dispose } = await mounted()
     try {
-      return await mounted(undefined, 'http:', credentials as unknown as CredentialProvider)
-    } finally { vi.unstubAllEnvs() }
-  }
-
-  it('reads the marker fail-closed: any non-empty value requires a resolver', () => {
-    expect(tenantAdmissionRequired({})).toBe(false)
-    expect(tenantAdmissionRequired({ [TENANT_ADMISSION_ENV]: '' })).toBe(false)
-    expect(tenantAdmissionRequired({ [TENANT_ADMISSION_ENV]: '  ' })).toBe(false)
-    for (const value of ['1', 'true', '0', 'off', 'required', 'garbage']) {
-      expect(tenantAdmissionRequired({ [TENANT_ADMISSION_ENV]: value })).toBe(true)
-    }
-  })
-
-  it('refuses the brokered owner cookie on every admission path', async () => {
-    const credentials = new RecordCredentials()
-    const cookie = await ownerCookieFrom(credentials)
-    const { connection, routes, dispose } = await marked(credentials)
-    try {
-      const withCookie = (url?: string) => fakeRequest({ host: 'localhost', cookie }, url)
-      expect(connection.admit(withCookie())).toEqual({ rejection: 401 })
-      expect(connection.requestRejection(withCookie())).toBe(401)
-      expect(connection.requestRejection(withCookie(), { nonOwner: 'allow' })).toBe(401)
-      expect(connection.admitConnection(withCookie())).toEqual({ rejection: 401 })
-      const index = fakeResponse()
-      expect(connection.admitIndex(withCookie('/'), index.response)).toBeUndefined()
-      expect(index.state.status).toBe(401)
-      const ownerIndex = fakeResponse()
-      expect(connection.authorizeIndex(withCookie('/'), ownerIndex.response)).toBe(false)
-      expect(ownerIndex.state.status).toBe(401)
-      // The /api route the Host actually serves.
-      const api = routes.find(route => route.kind === 'prefix' && route.path === API_PATH)!
-      const answered = fakeResponse()
-      await api.handler(withCookie(), answered.response)
-      expect(answered.state.status).toBe(401)
-      // An untrusted authority is still the fence's 403, not a 401.
-      expect(connection.admit(fakeRequest({ host: 'evil.example', cookie }))).toEqual({ rejection: 403 })
-    } finally { await dispose() }
-  })
-
-  it('mints no owner credential: the launch-token exchange and /connect are refused', async () => {
-    const { connection, routes, dispose } = await marked(new RecordCredentials())
-    try {
-      const url = new URL(connection.authenticatedUrl('http://localhost'))
-      const exchanged = fakeResponse()
-      expect(connection.admitIndex(fakeRequest({ host: 'localhost' }, `${url.pathname}${url.search}`), exchanged.response)).toBeUndefined()
-      expect(exchanged.state.status).toBe(401)
-      expect(exchanged.state.headers?.['set-cookie']).toBeUndefined()
-      expect(() => browserCookie(connection, 'localhost')).toThrow(/did not set a cookie/)
-
-      const connect = routes.find(route => route.kind === 'exact' && route.path === CONNECT_PATH)!
-      const connected = fakeResponse()
-      await connect.handler(fakeRequest({ host: 'localhost' }, `${CONNECT_PATH}${url.search}`), connected.response)
-      expect(connected.state.status).toBe(401)
-      expect(connected.state.headers?.['set-cookie']).toBeUndefined()
-    } finally { await dispose() }
-  })
-
-  it('lets the resolver decide once registered, and closes again (never owner) when it goes away', async () => {
-    const credentials = new RecordCredentials()
-    const cookie = await ownerCookieFrom(credentials)
-    const { connection, dispose } = await marked(credentials)
-    try {
-      const remove = connection.registerPrincipalResolver(tenantResolver)
-      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ rejection: 401 })
-      const tenant = connection.admit(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }))
-      expect('peer' in tenant && tenant.peer.principal).toEqual({ kind: 'test-tenant', tenant: 'a' })
-      remove()
-      await Promise.resolve()
-      // Unmarked, removal restores owner admission (the test above this block). Marked, it must not.
-      expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ rejection: 401 })
-      expect(connection.admit(fakeRequest({ host: 'localhost', 'x-tenant': 'a' }))).toEqual({ rejection: 401 })
-    } finally { await dispose() }
-  })
-
-  it('leaves an unmarked (single-owner) Host exactly as before', async () => {
-    const credentials = new RecordCredentials()
-    const cookie = await ownerCookieFrom(credentials)
-    const { connection, dispose } = await mounted(undefined, 'http:', credentials as unknown as CredentialProvider)
-    try {
+      const cookie = browserCookie(connection, 'localhost')
       expect(connection.admit(fakeRequest({ host: 'localhost', cookie }))).toEqual({ peer: connection.browserPeer })
     } finally { await dispose() }
   })
