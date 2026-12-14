@@ -32,6 +32,7 @@ import {
   launchRequiresTenantAdmission,
   tenantAdmissionRequired,
   type HostConnectionHandle,
+  type PeerPrincipalResolver,
 } from '../src/index.ts'
 import { BrowserAuth } from '../src/browser-auth.ts'
 import { RecordCredentials } from './browser-credentials.ts'
@@ -107,10 +108,10 @@ function provider(credentials: RecordCredentials): CredentialProvider {
   return credentials as unknown as CredentialProvider
 }
 
-const tenantResolver = (request: { readonly headers: unknown }) => {
+const tenantResolver: PeerPrincipalResolver = (request) => {
   const name = (request.headers as Record<string, string | undefined>)['x-tenant']
   return name === undefined
-    ? { rejection: 401 as const }
+    ? { rejection: 401 }
     : { principal: { kind: 'test-tenant', tenant: name }, peerKey: `tenant:${name}` }
 }
 
