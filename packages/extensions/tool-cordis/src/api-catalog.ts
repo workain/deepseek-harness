@@ -782,7 +782,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'admit(request: ConnectionTrustRequest): PeerAdmission',
-        description: 'Admit an HTTP request against its signed browser or API credential and live Peer.',
+        description: 'Admit an HTTP request against its signed browser or API credential and live Peer. On a launch that carries the `WORKAIN_TENANT_ADMISSION` marker (latched at boot), no request is admitted as the owner: without a registered principal resolver every request is refused 401.',
         parameters: [{ name: 'request', description: 'request headers from the HTTP or upgrade request.' }],
         returns: 'the credential\'s Peer, or the rejection status.',
       },
@@ -812,7 +812,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'admitIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): PeerScope | undefined',
-        description: 'Admit one frontend index request and name the Peer the page speaks for. Without a principal resolver this is authorizeIndex answering with the owner\'s browser Peer. With one, the resolver alone decides, as on every other admission path, and the page is rendered for the Peer it admitted; a refusal writes 401 or 403. An admitted request that carries the launch-token query then runs the token exchange (303 with the cookie, or 401), so a front door can still mint the cookie it routes on; that cookie admits nobody while the resolver is registered. authorizeIndex stays owner-only, so an owner tool that serves its own index page is never widened by a resolver.',
+        description: 'Admit one frontend index request and name the Peer the page speaks for. Without a principal resolver this is authorizeIndex answering with the owner\'s browser Peer, except on a launch carrying the `WORKAIN_TENANT_ADMISSION` marker, where it refuses 401 and runs no launch-token exchange. With one, the resolver alone decides, as on every other admission path, and the page is rendered for the Peer it admitted; a refusal writes 401 or 403. An admitted request that carries the launch-token query then runs the token exchange (303 with the cookie, or 401), so a front door can still mint the cookie it routes on; that cookie admits nobody while the resolver is registered. authorizeIndex stays owner-only, so an owner tool that serves its own index page is never widened by a resolver.',
         parameters: [{ name: 'request', description: 'root or configured-index HTTP request.' }, { name: 'response', description: 'response owned when the result is undefined.' }],
         returns: 'the admitted Peer, or undefined after the refusal was written.',
       },
