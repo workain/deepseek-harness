@@ -69,25 +69,33 @@ export interface DelegationModelRequest {
 }
 
 /**
- * Whether a call explicitly selects any child LLM value.
- * @param request - Model-facing route fields from the tool call.
- * @returns Whether at least one route or effort field is present.
+ * Treat empty optional model-facing selectors as omission, preserving all nonempty ids.
+ * @param request - Model-facing route fields from delegation or discovery.
+ * @returns Selectors with empty-string values omitted.
  */
-export function hasDelegationModelRequest(request: DelegationModelRequest): boolean {
-  return request.provider !== undefined
-    || request.model !== undefined
-    || request.reasoning_effort !== undefined
-}
-
-/** Reject an empty model-facing route value at the tool JSON boundary. */
-function assertNonEmpty(value: string | undefined, field: keyof DelegationModelRequest): void {
-  if (value !== undefined && value.length === 0) {
-    throw new Error(`child LLM \`${field}\` must be non-empty`)
+export function normalizeDelegationModelRequest(request: DelegationModelRequest): DelegationModelRequest {
+  const { provider, model, reasoning_effort } = request
+  return {
+    ...provider !== undefined && provider !== '' ? { provider } : {},
+    ...model !== undefined && model !== '' ? { model } : {},
+    ...reasoning_effort !== undefined && reasoning_effort !== '' ? { reasoning_effort } : {},
   }
 }
 
 /**
- * Validate explicit selection against the Session policy and merge it over child defaults.
+ * Whether a call explicitly selects any nonempty child LLM value.
+ * @param request - Model-facing route fields from the tool call.
+ * @returns Whether at least one nonempty route or effort field is present.
+ */
+export function hasDelegationModelRequest(request: DelegationModelRequest): boolean {
+  const selection = normalizeDelegationModelRequest(request)
+  return selection.provider !== undefined
+    || selection.model !== undefined
+    || selection.reasoning_effort !== undefined
+}
+
+/**
+ * Normalize empty optional selectors, validate Session authorization, and merge over child defaults.
  * Explicit selection requires both provider and model; an omitted effort then
  * uses the selected model's default, even when the route is unchanged.
  * @param configured - Tool-instance child defaults.
@@ -104,13 +112,11 @@ export function requestedAgentOptions(
   policy: ModelSelectionPolicy | undefined,
   parentOptions: AgentOptions,
 ): AgentOptions | undefined {
+  request = normalizeDelegationModelRequest(request)
   if (!hasDelegationModelRequest(request)) return configured
   if (!enabled) {
     throw new Error('child model selection is disabled for this tool instance')
   }
-  assertNonEmpty(request.provider, 'provider')
-  assertNonEmpty(request.model, 'model')
-  assertNonEmpty(request.reasoning_effort, 'reasoning_effort')
   if (request.provider === undefined || request.model === undefined) {
     throw new Error(request.reasoning_effort === undefined
       ? 'child LLM `provider` and `model` must be supplied together'

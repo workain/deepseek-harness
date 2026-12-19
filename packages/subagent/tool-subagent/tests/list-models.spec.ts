@@ -378,7 +378,7 @@ describe('list_subagent_models', () => {
 
   it.each([
     { args: { model: 'fast' }, expected: '`model` requires `provider`' },
-    { args: { provider: '' }, expected: '`provider` must be non-empty' },
+    { args: { provider: '', model: 'fast' }, expected: '`model` requires `provider`' },
     { args: { provider: 'missing' }, expected: 'is not allowed for this Session' },
   ])('rejects incomplete or unavailable provider requests', async ({ args, expected }) => {
     const ctx = await setupListTool()
@@ -387,12 +387,22 @@ describe('list_subagent_models', () => {
     expect(text(result)).toContain(expected)
   })
 
-  it('rejects an empty exact model after resolving the provider', async () => {
+  it.each([{ provider: '', model: '' }, { provider: '' }, { model: '' }])('lists authorized providers for empty selectors: %j', async (args) => {
+    const ctx = await setupListTool()
+    ctx.llm.registerAdapter(['alpha', 'secret'], new CatalogAdapter())
+    const result = await call(ctx, args)
+    expect(result.isError, text(result)).toBe(false)
+    expect(text(result)).toBe('alpha — ALPHA API')
+  })
+
+  it('lists authorized provider models for an empty exact model', async () => {
     const ctx = await setupListTool()
     ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
     const result = await call(ctx, { provider: 'alpha', model: '' })
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain('`model` must be non-empty')
+    expect(result.isError, text(result)).toBe(false)
+    expect(text(result)).toContain('alpha/fast')
+    expect(text(result)).toContain('alpha/plain')
+    expect(text(result)).not.toContain('Reasoning efforts')
   })
 
   it('reports registered alternatives for an unavailable provider', async () => {

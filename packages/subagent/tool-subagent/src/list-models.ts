@@ -7,6 +7,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { parentAgentOptionsForDelegation } from '@deepseek-ai/dsh-subagent'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { normalizeDelegationModelRequest } from './model-selection.ts'
 import type { AllowedModelRoute, ModelSelectionPolicy } from './model-selection.ts'
 import { subagentModelSelectionPolicy } from './model-selection-state.ts'
 
@@ -43,6 +44,7 @@ async function listSubagentModels(
   request: ListSubagentModelsRequest,
   exec: ToolRunContext,
 ): Promise<string> {
+  request = normalizeDelegationModelRequest(request)
   if (exec.agent === undefined) throw new Error('list_subagent_models requires a calling agent')
   const routes = subagentModelSelectionPolicy(policyHandle, exec.agent.session)
   let policy = routes === undefined ? undefined : { routes }
@@ -69,7 +71,6 @@ async function listSubagentModels(
       ? '(no LLM providers)'
       : providers.map(provider => `${provider.id} — ${provider.name}`).join('\n')
   }
-  if (request.provider.length === 0) throw new Error('`provider` must be non-empty')
   const allowedRoutes = policy.routes.filter(route => route.provider === request.provider)
   const [firstRoute] = allowedRoutes
   if (firstRoute === undefined) {
@@ -85,7 +86,6 @@ async function listSubagentModels(
       ? `(no advertised models for ${provider.id})`
       : models.map(model => modelLine(provider.id, model)).join('\n')
   }
-  if (request.model.length === 0) throw new Error('`model` must be non-empty')
   if (!allowedRoutes.some(route => route.model === request.model)) {
     throw new Error(`child LLM route "${provider.id}/${request.model}" is not allowed for this Session`)
   }
