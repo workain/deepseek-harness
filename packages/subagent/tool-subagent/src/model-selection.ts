@@ -74,11 +74,11 @@ export interface DelegationModelRequest {
  * @returns Selectors with empty-string values omitted.
  */
 export function normalizeDelegationModelRequest(request: DelegationModelRequest): DelegationModelRequest {
-  const optional = (value: string | undefined): string | undefined => value === '' ? undefined : value
+  const { provider, model, reasoning_effort } = request
   return {
-    provider: optional(request.provider),
-    model: optional(request.model),
-    reasoning_effort: optional(request.reasoning_effort),
+    ...provider !== undefined && provider !== '' ? { provider } : {},
+    ...model !== undefined && model !== '' ? { model } : {},
+    ...reasoning_effort !== undefined && reasoning_effort !== '' ? { reasoning_effort } : {},
   }
 }
 
