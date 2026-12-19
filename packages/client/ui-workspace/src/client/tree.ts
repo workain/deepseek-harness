@@ -113,6 +113,30 @@ export interface TreeView {
   expandedGroups: readonly string[]
   /** Browser-local order for Sessions without a backing Workspace account. */
   ungroupedOrder?: readonly string[]
+  /**
+   * Whether the Workspace inventory is known (see {@link workspaceInventoryKnown}).
+   * `false` withholds the Ungrouped group; absent reads as known.
+   */
+  workspacesKnown?: boolean
+}
+
+/**
+ * Whether the Workspace inventory is known well enough to claim a Session is
+ * Ungrouped (harness-control#2749). Before the stream's first baseline
+ * (`phase` 'pending') the Workspace list is empty because nothing has arrived,
+ * not because no Workspace owns anything -- and the Session list is a separate
+ * stream that can lead it, so every Session used to render as Ungrouped, apart
+ * from the folder that owns it. A stream that failed before any baseline
+ * ('error') will not deliver one, so its Sessions are shown rather than hidden.
+ * @param phase - Workspace list phase.
+ * @param state - Workspace stream state.
+ * @returns false only while a baseline is still expected.
+ */
+export function workspaceInventoryKnown(
+  phase: 'pending' | 'ready',
+  state: 'idle' | 'loading' | 'error',
+): boolean {
+  return phase !== 'pending' || state === 'error'
 }
 
 interface Group {
@@ -328,6 +352,7 @@ function groupByWorkspace(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
   ungroupedOrder: readonly string[] | undefined,
+  workspacesKnown = true,
 ): Group[] {
   const current = mainSessionId(list)
   const groups: Group[] = []
@@ -349,6 +374,8 @@ function groupByWorkspace(
       Date.parse(workspace.createdAt), workspace.title, members,
     ))
   }
+  // harness-control#2749: no Ungrouped claim while the Workspace inventory is unknown.
+  if (!workspacesKnown) return groups
   const stray = list.ids
     .map(id => list.byId[id])
     .filter((s): s is SessionSummary =>
@@ -440,7 +467,9 @@ export function deriveGroups(
     ? undefined
     : owningGroupKey(workspaces, current)
   const groups: GroupNode[] = []
-  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
+  for (const g of groupByWorkspace(
+    list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder, view.workspacesKnown ?? true,
+  )) {
     const expanded = expandedGroups.has(g.key)
     groups.push({
       key: g.key,

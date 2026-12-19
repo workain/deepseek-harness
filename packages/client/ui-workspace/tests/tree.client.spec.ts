@@ -13,6 +13,7 @@ import {
   type ArchivedFilter,
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, visibleSessionIds, workspaceLabel, UNGROUPED_KEY,
+  workspaceInventoryKnown,
 } from '../src/client/tree.ts'
 import { createWorkspaceViewStore } from '../src/client/stores.ts'
 
@@ -961,4 +962,35 @@ it('leaves unnamed history titles empty for locale-owned row labels', () => {
   item.displayTitle = 'Default workspace'
   const sessions = list(item)
   expect(deriveFlat(sessions, [item.id], noRows, noAttention)[0]?.title).toBe('')
+})
+
+describe('harness-control#2749: no Ungrouped claim before the Workspace baseline', () => {
+  it('withholds Ungrouped while the Workspace inventory is unknown', () => {
+    // The Session stream led the Workspace stream: no Workspace has arrived yet.
+    const sessions = list(summary('owned', 1, '/projects/first'), summary('loose', 9, '/other'))
+    const groups = deriveGroups(
+      sessions, [], noRows, noAttention,
+      // A literal, not the helper: on unfixed code this fails the assertion, not the import.
+      { ...view([UNGROUPED_KEY]), workspacesKnown: false },
+    )
+    expect(groups.map(group => group.key)).toEqual([])
+  })
+
+  it('still lists real unaccounted Sessions once the baseline is known', () => {
+    const sessions = list(summary('owned', 1, '/projects/first'), summary('loose', 9, '/other'))
+    const groups = deriveGroups(
+      sessions, [workspace('first', ['owned'])], noRows, noAttention,
+      { ...view([UNGROUPED_KEY]), workspacesKnown: workspaceInventoryKnown('ready', 'loading') },
+    )
+    expect(groups.map(group => group.key)).toEqual(['first', UNGROUPED_KEY])
+    expect(groups[1]!.sessions.map(session => session.id)).toEqual([sid('loose')])
+  })
+
+  it('knows the inventory after a baseline or a pre-baseline failure, not before', () => {
+    expect(workspaceInventoryKnown('pending', 'loading')).toBe(false)
+    expect(workspaceInventoryKnown('pending', 'idle')).toBe(false)
+    expect(workspaceInventoryKnown('pending', 'error')).toBe(true)
+    expect(workspaceInventoryKnown('ready', 'loading')).toBe(true)
+    expect(workspaceInventoryKnown('ready', 'idle')).toBe(true)
+  })
 })
