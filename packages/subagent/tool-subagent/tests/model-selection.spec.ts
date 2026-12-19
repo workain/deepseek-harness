@@ -424,14 +424,49 @@ describe('dsh-tool-subagent model selection', () => {
   })
 
   it.each([
-    { provider: '', model: 'fast-model', expected: '`provider` must be non-empty' },
-    { provider: 'alpha', model: '', expected: '`model` must be non-empty' },
-    { reasoning_effort: '', expected: '`reasoning_effort` must be non-empty' },
-  ])('rejects empty model-facing values', async ({ expected, ...selection }) => {
-    const ctx = await setup({ provider: 'mock', withModelSelection: true })
-    const result = await callSubagent(ctx, { description: 'empty route', prompt: 'do it', ...selection })
+    { provider: '', model: '', reasoning_effort: '' },
+    { provider: '' },
+    { model: '' },
+    { reasoning_effort: '' },
+  ])('inherits defaults when optional route selectors are empty: %j', async (selection) => {
+    const requests: SubagentStartRequest[] = []
+    const ctx = await setup({ provider: 'mock', withModelSelection: true }, {
+      onStart: (request) => { requests.push(request) },
+    })
+    const preflight = vi.spyOn(ctx.llm, 'resolveCallConfig')
+    const result = await callSubagent(ctx, { description: 'default route', prompt: 'work', ...selection })
+    expect(result.isError, text(result)).toBe(false)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.agentOptions).toBeUndefined()
+    expect(preflight).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { provider: '', model: 'fast-model', expected: '`provider` and `model` must be supplied together' },
+    { provider: 'alpha', model: '', expected: '`provider` and `model` must be supplied together' },
+    { provider: '', model: '', reasoning_effort: 'low', expected: '`reasoning_effort` requires both' },
+    { provider: ' ', model: 'fast-model', expected: 'is not allowed for this Session' },
+  ])('rejects incomplete or unauthorized selectors after empty-string normalization: %j', async ({ expected, ...selection }) => {
+    const start = vi.fn()
+    const ctx = await setup({ provider: 'mock', withModelSelection: true }, { onStart: start })
+    const result = await callSubagent(ctx, { description: 'invalid route', prompt: 'work', ...selection })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain(expected)
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('uses the model default effort for an authorized explicit route with an empty effort', async () => {
+    const requests: SubagentStartRequest[] = []
+    const ctx = await setup({
+      provider: 'mock', withModelSelection: true,
+      agentOptions: { reasoningEffort: ReasoningEffortId('high') },
+    }, { onStart: (request) => { requests.push(request) } })
+    ctx.llm.registerAdapter(['alpha'], new MockAdapter([], REASONING))
+    const result = await callSubagent(ctx, {
+      description: 'explicit route', prompt: 'work', provider: 'alpha', model: 'fast-model', reasoning_effort: '',
+    })
+    expect(result.isError, text(result)).toBe(false)
+    expect(requests[0]?.agentOptions).toEqual({ provider: 'alpha', model: 'fast-model', reasoningEffort: undefined })
   })
 
   it('uses the LLM runtime for provider and reasoning-effort validation before child creation', async () => {
