@@ -18,7 +18,7 @@
       "source": {
         "kind": "git",
         "repo": "workain/dsh-better-workspace",
-        "sha": "f68b875ae992cf031b43be2c7a608ca8baffce69"
+        "sha": "6ce59ead9692b316da77d516b1221dc186ae65af"
       },
       "build": []
     },
