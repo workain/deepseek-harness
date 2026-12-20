@@ -1,7 +1,7 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage, ToolCallId, HarnessError, type ContentBlock  } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -919,7 +919,9 @@ describe('ToolRuntime', () => {
       expect(seen[0]).toMatchObject({
         agent, toolName: 'echo', callId: 'c1', reason: 'hook wants a human', displayReason: { en: 'Allow it?', zh: '允许吗？' },
       })
-      expect(seen[0]?.signal).toBe(controller.signal)
+      expect(seen[0]?.signal).not.toBe(controller.signal)
+      controller.abort('caller withdrew')
+      expect(seen[0]?.signal?.reason).toBe('caller withdrew')
     })
 
     it('denies with the user-rejection reason on rejected', async () => {
@@ -977,6 +979,31 @@ describe('ToolRuntime', () => {
         error: { info: { name: 'AbortError', code: TOOL_ABORTED_BEFORE_DISPATCH } },
       })
       expect(dispatched).toBe(0)
+    })
+
+    it('rejects a pending policy-switched approval without executing a late grant', async () => {
+      const ctx = await approvalSetup()
+      onTestFinished(() => ctx.fiber.dispose())
+      const entered = Promise.withResolvers<undefined>()
+      const release = Promise.withResolvers<ApprovalOutcome>()
+      const execute = vi.fn(async () => [])
+      ctx.tools.register({ ...echoTool, name: 'policy-probe', execute })
+      ctx.on('approval/request', () => { entered.resolve(undefined); return release.promise })
+      ctx.on('tools/pre-execute', async (_exec, _next): Promise<PreToolDecision> => ({ kind: 'ask' }))
+      const agent = { ...fakeAgent(), inject: vi.fn<Agent['inject']>() } as Agent
+      const pending = executeToolFixture(ctx, {
+        callId: ToolCallId('policy-rejected'), name: 'policy-probe', arguments: {}, agent, signal: testToolSignal,
+      })
+      await entered.promise
+      ctx.approval.setPolicy(agent, 'never')
+      await expect(pending).resolves.toMatchObject({
+        isError: true, error: { info: { name: 'ApprovalError', code: 'APPROVAL_REJECTED' } },
+      })
+      release.resolve('allowed-once')
+      await release.promise
+      expect(execute).not.toHaveBeenCalled()
+      expect(agent.session.snapshotEvents().filter(event => event.type === 'approval/decided'))
+        .toMatchObject([{ data: { outcome: 'rejected' } }])
     })
 
     it('denies with the no-channel reason when the seam is mounted but nobody answers', async () => {
