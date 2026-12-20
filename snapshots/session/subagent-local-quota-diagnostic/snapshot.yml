@@ -1,0 +1,7 @@
+version: 1
+scenario: subagent-local-quota-diagnostic
+profile: headless
+composition: default
+recording: authored
+header:
+  class: default

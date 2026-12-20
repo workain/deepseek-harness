@@ -87,7 +87,7 @@ describe('ApprovalService.request', () => {
     expect(Object.keys(appended[0]?.data ?? {}).sort()).toEqual(['id', 'toolName'])
   })
 
-  it('borrows the exact readonly request for scoped dispatch and audit', async () => {
+  it('preserves readonly request fields with an owned signal for scoped dispatch and audit', async () => {
     const ctx = await mounted()
     const { agent, appended } = fakeAgent(ctx)
     let scope!: Scope
@@ -109,7 +109,9 @@ describe('ApprovalService.request', () => {
 
     await expect(ctx.approval.request(request)).resolves.toBe('allowed-once')
     expect(carrier).toBe(agent)
-    expect(received).toBe(request)
+    expect(received).toMatchObject(request)
+    expect(received?.signal).toBeInstanceOf(AbortSignal)
+    expect(request.signal).toBeUndefined()
     expect(appended).toHaveLength(2)
     expect(appended[0]?.data).toMatchObject({
       toolName: 'scoped-tool',
@@ -348,6 +350,125 @@ describe('ApprovalService.request', () => {
 
     await fiber.dispose()
     await expect(ctx.approval.request(requestOf(agent))).resolves.toBe('unavailable')
+  })
+})
+
+describe('pending approval settlement', () => {
+  it('rejects concurrent session requests, cancels answerers, and ignores late grants without affecting another session', async () => {
+    const ctx = await mounted()
+    const first = fakeAgent(ctx)
+    const second = fakeAgent(ctx)
+    const agent = { ...first.agent, inject: vi.fn<Agent['inject']>() } as Agent
+    const other = { ...second.agent, inject: vi.fn<Agent['inject']>() } as Agent
+    const entered = Promise.withResolvers<undefined>()
+    const replies: Array<ReturnType<typeof Promise.withResolvers<ApprovalOutcome>>> = []
+    const signals: AbortSignal[] = []
+    ctx.on('approval/request', (req) => {
+      expect(req.signal).toBeDefined()
+      signals.push(req.signal!)
+      const reply = Promise.withResolvers<ApprovalOutcome>()
+      replies.push(reply)
+      if (replies.length === 3) entered.resolve(undefined)
+      return reply.promise
+    })
+    const caller = new AbortController()
+    const remove = vi.spyOn(caller.signal, 'removeEventListener')
+    const requests = [
+      ctx.approval.request(requestOf(agent, { signal: caller.signal })),
+      ctx.approval.request(requestOf(agent)),
+    ]
+    const foreign = ctx.approval.request(requestOf(other))
+    await entered.promise
+    const before = first.agent.session.snapshotEvents().length
+    ctx.approval.setPolicy(agent, 'ask')
+    expect(first.agent.session.snapshotEvents()).toHaveLength(before)
+    expect(signals.every(signal => !signal.aborted)).toBe(true)
+    ctx.approval.setPolicy(agent, 'never')
+    expect(signals.map(signal => signal.aborted)).toEqual([true, true, false])
+    expect(caller.signal.aborted).toBe(false)
+    await expect(Promise.all(requests)).resolves.toEqual(['rejected', 'rejected'])
+    expect(remove).toHaveBeenCalledWith('abort', expect.any(Function))
+    ctx.approval.setPolicy(agent, 'ask')
+    replies[0]!.resolve('allowed-once')
+    replies[1]!.reject(new Error('late answerer failure'))
+    replies[2]!.resolve('allowed-once')
+    await expect(foreign).resolves.toBe('allowed-once')
+    const asked = first.appended.filter(event => event.type === 'approval/asked')
+    const decided = first.appended.filter(event => event.type === 'approval/decided')
+    expect(decided.map(event => event.data)).toEqual(asked.map(event => ({ id: event.data['id'], outcome: 'rejected' })))
+    expect(second.appended.at(-1)?.data).toMatchObject({ outcome: 'allowed-once' })
+  })
+
+  it('rejects before deferred dispatch when policy switches immediately after request', async () => {
+    const ctx = await mounted()
+    const { agent: base, appended } = fakeAgent(ctx)
+    const agent = { ...base, inject: vi.fn<Agent['inject']>() } as Agent
+    const answerer = vi.fn(() => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    ctx.on('approval/request', answerer)
+    const pending = ctx.approval.request(requestOf(agent))
+    ctx.approval.setPolicy(agent, 'never')
+    await expect(pending).resolves.toBe('rejected')
+    expect(answerer).not.toHaveBeenCalled()
+    expect(appended.map(event => event.type)).toEqual(['approval/asked', 'approval/decided'])
+  })
+
+  it('keeps caller abort reason and cancellation when abort precedes a policy switch', async () => {
+    const ctx = await mounted()
+    const { agent: base, appended } = fakeAgent(ctx)
+    const agent = { ...base, inject: vi.fn<Agent['inject']>() } as Agent
+    const entered = Promise.withResolvers<AbortSignal>()
+    const reply = Promise.withResolvers<ApprovalOutcome>()
+    ctx.on('approval/request', (req) => { entered.resolve(req.signal!); return reply.promise })
+    const caller = new AbortController()
+    const pending = ctx.approval.request(requestOf(agent, { signal: caller.signal }))
+    const signal = await entered.promise
+    const reason = new Error('caller cancellation')
+    caller.abort(reason)
+    ctx.approval.setPolicy(agent, 'never')
+    reply.resolve('allowed-once')
+    await expect(pending).resolves.toBe('cancelled')
+    expect(signal.reason).toBe(reason)
+    expect(appended.at(-1)?.data).toMatchObject({ outcome: 'cancelled' })
+  })
+
+  it.each(['answer', 'policy'] as const)('rejects instead of returning an unlogged %s decision when audit append fails', async (settlement) => {
+    const ctx = await mounted()
+    const { agent: base } = fakeAgent(ctx)
+    const agent = { ...base, inject: vi.fn<Agent['inject']>() } as Agent
+    const entered = Promise.withResolvers<undefined>()
+    const reply = Promise.withResolvers<ApprovalOutcome>()
+    ctx.on('approval/request', () => { entered.resolve(undefined); return reply.promise })
+    const pending = ctx.approval.request(requestOf(agent))
+    const failure = new Error('decided append failed')
+    const rejected = expect(pending).rejects.toBe(failure)
+    await entered.promise
+    const append = agent.session.append.bind(agent.session)
+    vi.spyOn(agent.session, 'append').mockImplementation((...args: Parameters<Session['append']>) => {
+      if (args[0] === 'approval/policy') return append('approval/policy', { policy: 'never' })
+      throw failure
+    })
+    if (settlement === 'policy') ctx.approval.setPolicy(agent, 'never')
+    reply.resolve('allowed-once')
+    await rejected
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'approval/decided')).toHaveLength(0)
+  })
+
+  it('settles pending audit pairs and withdraws answerers on service teardown', async () => {
+    const ctx = await context()
+    const fiber = await ctx.plugin(ApprovalService)
+    const { agent, appended } = fakeAgent(ctx)
+    const entered = Promise.withResolvers<AbortSignal>()
+    const reply = Promise.withResolvers<ApprovalOutcome>()
+    ctx.on('approval/request', (req) => { entered.resolve(req.signal!); return reply.promise })
+    const pending = ctx.approval.request(requestOf(agent))
+    const signal = await entered.promise
+    await fiber.dispose()
+    expect(signal.aborted).toBe(true)
+    expect(appended.map(event => event.type)).toEqual(['approval/asked', 'approval/decided'])
+    await expect(pending).resolves.toBe('cancelled')
+    reply.resolve('allowed-once')
+    await reply.promise
+    expect(appended).toHaveLength(2)
   })
 })
 
