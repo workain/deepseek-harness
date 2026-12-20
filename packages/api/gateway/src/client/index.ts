@@ -159,6 +159,7 @@ class ClientRemoteService extends Service implements ClientRemote {
     this.streams = new RemoteStreamMuxClient(
       path => connection.openWebSocket(path),
       connection.interactions === 'answer',
+      () => connection.generation.getSnapshot(),
     )
     if (connection.interactions === 'answer') {
       this.events = new ClientRemoteEvents(
