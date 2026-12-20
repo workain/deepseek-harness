@@ -172,9 +172,19 @@ export class ApprovalService extends Service {
   })
 
   private approvalProjectionHandle!: ProjectionHandle<ApprovalState>
+  private readonly pending = new Set<{
+    session: Session
+    close: (outcome: 'rejected' | 'cancelled') => void
+    done: Promise<ApprovalOutcome>
+  }>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'approval')
+    ctx.effect(() => async () => {
+      const pending = [...this.pending]
+      for (const request of pending) request.close('cancelled')
+      await Promise.allSettled(pending.map(request => request.done))
+    }, 'approval: pending requests')
   }
 
   protected async [Service.init](): Promise<void> {
@@ -203,7 +213,8 @@ export class ApprovalService extends Service {
 
   /**
    * Switch one live agent's policy and queue the transition for its next model
-   * step. Session initialization uses {@link setApprovalPolicy} directly
+   * step. Switching to `never` rejects pending questions for that session and
+   * withdraws their answerer requests. Session initialization uses {@link setApprovalPolicy} directly
    * because there is no previously visible policy to change.
    * @param agent - the live agent whose policy is changing.
    * @param policy - the new effective policy.
@@ -212,6 +223,11 @@ export class ApprovalService extends Service {
     const previous = this.effectivePolicy(agent.session)
     if (previous === policy) return
     setApprovalPolicy(agent.session, policy)
+    if (policy === 'never') {
+      for (const request of this.pending) {
+        if (request.session === agent.session) request.close('rejected')
+      }
+    }
     agent.inject(createUserMessage({
       content: [{
         type: 'text',
@@ -223,11 +239,13 @@ export class ApprovalService extends Service {
 
   /**
    * Ask the composed answerers to decide one readonly same-process request.
-   * The service borrows the request, agent, session, and live signal directly.
+   * The service borrows the agent and session, and gives answerers a request
+   * copy with a signal combining caller cancellation and service withdrawal.
    * The request requires an open turn because the audit pair must be enclosed
    * by the durable log's commit/replay boundary; an idle ask rejects before
    * appending anything. The answerer phase always produces an outcome: an
-   * aborted signal yields `'cancelled'`, a missing or throwing answerer yields
+   * aborted signal or service unload yields `'cancelled'`, switching the session
+   * to `never` yields `'rejected'`, a missing or throwing answerer yields
    * `'unavailable'` (fail closed), and a rogue non-vocabulary return value is
    * normalized to `'unavailable'`. A failure that prevents either audit append
    * from committing still rejects because returning an unlogged decision would
@@ -255,9 +273,7 @@ export class ApprovalService extends Service {
       ...req.callId !== undefined ? { callId: req.callId } : {},
       ...req.reason !== undefined ? { reason: req.reason } : {},
     })
-    const outcome = await this.decide(req, session)
-    session.append('approval/decided', { id, outcome })
-    return outcome
+    return await this.decide(req, session, id)
   }
 
   /**
@@ -285,51 +301,65 @@ export class ApprovalService extends Service {
   }
 
   /**
-   * Dispatch the waterfall, contained and raced against the request signal.
+   * Dispatch the waterfall with owned cancellation and exactly one audit outcome.
    * @param req - the borrowed public request.
    * @param session - the request agent's session used for policy lookup.
+   * @param id - the committed question's audit identity.
    * @returns the normalized closed outcome.
    */
-  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
+  private async decide(req: ApprovalRequest, session: Session, id: ApprovalRequestId): Promise<ApprovalOutcome> {
+    const record = (outcome: ApprovalOutcome): ApprovalOutcome => {
+      session.append('approval/decided', { id, outcome })
+      return outcome
+    }
     const signal = req.signal
-    if (signal?.aborted) return 'cancelled'
+    if (signal?.aborted) return record('cancelled')
     // The 'never' policy is decided HERE, before any dispatch: a listener
     // registered with `prepend: true` after this service mounts would sit
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
     // documented promise that 'never' rejects deterministically regardless
     // of registration order — only the service's own request path can.
-    if (this.effectivePolicy(session) === 'never') return 'rejected'
-    // Enter the promise chain BEFORE dispatching: a listener that throws
-    // SYNCHRONOUSLY (before its first await) must land in the same rejection
-    // path as an async one — `Promise.resolve(call())` would let it escape
-    // the containment into the caller.
-    const answer: Promise<ApprovalOutcome> = Promise.resolve().then(
-      () => this.ctx.waterfall(
-        scopeTarget(req.agent, req.agent), 'approval/request', req,
-        () => Promise.resolve<ApprovalOutcome>('unavailable'),
-      ),
-    ).then(
-      // Normalize a rogue (non-vocabulary) answerer return to the fail-closed
-      // outcome instead of leaking it into callers' closed-union switches.
-      outcome => OUTCOMES.includes(outcome) ? outcome : 'unavailable',
-      // A throwing answerer must fail the QUESTION closed, not the caller's
-      // tool call open — the seam contains its callbacks.
-      () => 'unavailable',
-    )
-    if (signal === undefined) return answer
-    return await new Promise<ApprovalOutcome>((resolve) => {
-      const onAbort = () => {
-        signal.removeEventListener('abort', onAbort)
-        resolve('cancelled')
+    if (this.effectivePolicy(session) === 'never') return record('rejected')
+    const withdrawal = new AbortController()
+    const answererSignal = signal === undefined
+      ? withdrawal.signal
+      : AbortSignal.any([signal, withdrawal.signal])
+    const completion = Promise.withResolvers<ApprovalOutcome>()
+    const finish = (outcome: ApprovalOutcome) => {
+      if (!this.pending.delete(pending)) return
+      signal?.removeEventListener('abort', onAbort)
+      try {
+        completion.resolve(record(outcome))
+      } catch (error) {
+        completion.reject(error)
       }
-      signal.addEventListener('abort', onAbort, { once: true })
-      void answer.then((outcome) => {
-        signal.removeEventListener('abort', onAbort)
-        // After an abort won the race this resolve is a settled-promise no-op:
-        // the late answer is discarded by construction.
-        resolve(outcome)
-      })
-    })
+    }
+    const pending = {
+      session,
+      close: (outcome: 'rejected' | 'cancelled') => {
+        // Commit the closed outcome before abort callbacks can return a grant.
+        finish(outcome)
+        withdrawal.abort()
+      },
+      done: completion.promise,
+    }
+    const onAbort = () => { pending.close('cancelled') }
+    this.pending.add(pending)
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    // Contain synchronous throws and late rejections, even for answerers that
+    // ignore cancellation. A withdrawn request must not enter the waterfall.
+    void Promise.resolve().then(() => {
+      if (!this.pending.has(pending)) return 'cancelled' as const
+      return this.ctx.waterfall(
+        scopeTarget(req.agent, req.agent), 'approval/request', { ...req, signal: answererSignal },
+        () => Promise.resolve<ApprovalOutcome>('unavailable'),
+      )
+    }).then(
+      (outcome) => { finish(OUTCOMES.includes(outcome) ? outcome : 'unavailable') },
+      () => { finish('unavailable') },
+    )
+    return await completion.promise
   }
 }
 
