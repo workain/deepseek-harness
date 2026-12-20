@@ -443,8 +443,8 @@ describe('pending approval settlement', () => {
     const rejected = expect(pending).rejects.toBe(failure)
     await entered.promise
     const append = agent.session.append.bind(agent.session)
-    vi.spyOn(agent.session, 'append').mockImplementation((type) => {
-      if (type === 'approval/policy') return append('approval/policy', { policy: 'never' })
+    vi.spyOn(agent.session, 'append').mockImplementation((...args: Parameters<Session['append']>) => {
+      if (args[0] === 'approval/policy') return append('approval/policy', { policy: 'never' })
       throw failure
     })
     if (settlement === 'policy') ctx.approval.setPolicy(agent, 'never')
