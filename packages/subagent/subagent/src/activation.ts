@@ -2,9 +2,11 @@
  * @module @deepseek-ai/dsh-subagent/activation
  */
 
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { foldConsumedWork, type Agent, type AgentHandle } from '@deepseek-ai/dsh-agent'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { limitSubagentDiagnostic } from './diagnostic.ts'
 import { finalAssistantOutput } from './assistant-output.ts'
 import { epochStopReason } from './lifecycle.ts'
 import { SubagentError } from './error.ts'
@@ -73,7 +75,7 @@ export type ActivationResource =
     readonly outputStart: SessionLogOffset
     readonly structured: StructuredAttachment | undefined
     /** Latest live failure not superseded by a later committed turn ending. */
-    failureAt: SessionLogOffset | undefined
+    failure: { readonly at: SessionLogOffset; readonly diagnostic: string } | undefined
     /** Renewed when local settlement must recheck input. */
     poke: PromiseWithResolvers<void>
     /**
@@ -127,15 +129,20 @@ export function requireLocalActivation(activation: Activation): LocalActivation 
  */
 export function observeLocalFailure(activation: LocalActivation, wake: () => void): void {
   const child = activation.handle.agent
-  child.ctx.on('agent/error', ({ agent }) => {
+  child.ctx.on('agent/error', ({ agent, error }) => {
     if (agent !== child) return
-    activation.failureAt = child.session.seq
+    activation.failure = {
+      at: child.session.seq,
+      diagnostic: error instanceof Error
+        ? localFailureDiagnostic(error instanceof HarnessError ? error.code : 'UNKNOWN')
+        : 'Child execution failed [UNKNOWN]. Inspect the child session before retrying.',
+    }
     wake()
   })
   child.ctx.on('session/event', (session, event) => {
     if (session === child.session && event.type === 'turn/end'
-      && activation.failureAt !== undefined && event.seq >= activation.failureAt) {
-      activation.failureAt = undefined
+      && activation.failure !== undefined && event.seq >= activation.failure.at) {
+      activation.failure = undefined
     }
   })
 }
@@ -143,20 +150,47 @@ export function observeLocalFailure(activation: LocalActivation, wake: () => voi
 /**
  * Capture local output and retain failures without a later committed turn ending.
  * @param activation - the settled local execution and any structured result.
- * @returns final output, stop reason, and committed structured value.
+ * @returns final output, stop reason, committed structured value, and bounded failure summary.
  */
 export function captureLocalResult(activation: LocalActivation): SubagentResult {
   // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
   const events = activation.handle.agent.session.snapshotEvents(activation.outputStart)
   const output = finalAssistantOutput(events) ?? []
-  const stopReason = activation.failureAt === undefined ? epochStopReason(events) : 'error'
+  const stopReason = activation.failure === undefined ? epochStopReason(events) : 'error'
+  const reason = foldConsumedWork(events).end?.data.reason
+  const diagnostic = activation.failure?.diagnostic
+    ?? (reason?.kind === 'error' ? localFailureDiagnostic(reason.error.code) : undefined)
+  const result: SubagentResult = { output, stopReason, ...diagnostic === undefined ? {} : { diagnostic } }
   const structured = activation.structured
   if (structured !== undefined) {
     const captured = structured.captured()
-    if (captured !== undefined) return { output, stopReason, structured: captured.value }
-    if (stopReason === 'completed') return { output, stopReason: 'error' }
+    if (captured !== undefined) return { ...result, structured: captured.value }
+    if (stopReason === 'completed') return {
+      output, stopReason: 'error',
+      diagnostic: 'Child finished without a valid structured result. Request a result matching the output schema.',
+    }
   }
-  return { output, stopReason }
+  return result
+}
+
+/** Only the error summary is parent-visible; causes, stacks, and attached payloads stay local. */
+function localFailureDiagnostic(code: string): string {
+  const summaries: Readonly<Record<string, string>> = {
+    ACCOUNT_QUOTA: 'Account quota exhausted. Check the account balance before retrying.',
+    QUOTA: 'Provider quota exhausted. Check the account quota before retrying.',
+    RATE_LIMIT: 'Provider rate limit reached. Wait before retrying.',
+    SERVER: 'Provider unavailable or busy. Try again later.',
+    AUTH: 'Provider authentication failed. Check the configured credentials.',
+    ACCOUNT_SIGN_IN_REQUIRED: 'Provider sign-in required. Sign in before retrying.',
+    ACCOUNT_TOKEN_INVALID: 'Provider credentials rejected. Check the configured credentials.',
+    TRANSPORT: 'Provider connection failed. Check connectivity before retrying.',
+    TIMEOUT: 'Provider request timed out. Check availability before retrying.',
+    CONTEXT_WINDOW_EXCEEDED: 'Model context limit exceeded. Reduce the child context before retrying.',
+  }
+  const summary = Object.hasOwn(summaries, code) ? summaries[code] : undefined
+  return limitSubagentDiagnostic(summary === undefined
+    ? `Child execution failed [${/^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'UNKNOWN'}]. Inspect the child session before retrying.`
+    : `Child execution failed [${code}]: ${summary}`)
 }
 
 /** Serialize each durable child's delivery, release, and disposal. */

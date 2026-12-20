@@ -351,6 +351,7 @@ describe('in-process structured output', () => {
     const result = await run.result
     expect(result.stopReason).toBe('error')
     expect(result.structured).toBeUndefined()
+    expect(result.diagnostic).toBe('Child finished without a valid structured result. Request a result matching the output schema.')
     // Exactly one model request and one caller-supplied user message: no nudge turn exists.
     expect(adapter.requests.length).toBe(1)
     const child = run.localAgent
