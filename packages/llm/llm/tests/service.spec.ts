@@ -134,12 +134,22 @@ describe('LlmRuntime', () => {
 
   it('distinguishes exhausted account quota from transient rate limiting', () => {
     for (const detail of [
+      'subscription_rate_limited',
+      'workain-g2 API error (429): 429 {"detail":{"code":"subscription_rate_limited","message":"This subscription reached its usage limit. Retry later, or use a model from another group."}}',
       'insufficient_quota',
       'account balance depleted',
       'usage-limit-exceeded',
       'out of credits',
       'OpenAI API error (429): You exceeded your current quota, please check your plan and billing details.',
     ]) expect(isQuotaExceededError(detail)).toBe(true)
+    for (const code of [
+      'subscription_busy', 'subscription_rate_limited_pending', 'not_subscription_rate_limited',
+      'subscription_rate_limited-pending', 'not-subscription_rate_limited', 'subscription_rate_limited.v2',
+    ]) {
+      expect(isQuotaExceededError(`429 {"detail":{"code":"${code}","message":"This subscription reached its usage limit. Retry later, or use a model from another group."}}`)).toBe(false)
+    }
+    expect(isQuotaExceededError('HTTP 429: retry subscription_rate_limited requests later')).toBe(false)
+    expect(isQuotaExceededError('429 {"detail":{"code":"subscription_busy","message":"Unlike subscription_rate_limited, this is temporary."}}')).toBe(false)
     expect(isQuotaExceededError('HTTP 429: rate limit reached')).toBe(false)
     expect(isQuotaExceededError('quota resets in one minute')).toBe(false)
   })

@@ -474,6 +474,25 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.paths).toEqual(['/chat/completions'])
   })
 
+  it.each([
+    ['subscription_rate_limited', 'QUOTA'],
+    ['subscription_busy', 'RATE_LIMIT'],
+    ['subscription_rate_limited-pending', 'RATE_LIMIT'],
+    ['not-subscription_rate_limited', 'RATE_LIMIT'],
+    ['subscription_rate_limited.v2', 'RATE_LIMIT'],
+  ] as const)('maps subscription HTTP 429 code %s to %s without losing recovery advice', async (providerCode, code) => {
+    const message = 'This subscription reached its usage limit. Retry later, or use a model from another group.'
+    const body = JSON.stringify({ detail: { code: providerCode, message } })
+    const server = await mockServer([{ status: 429, body }])
+    const ctx = await harness(server.url)
+    onTestFinished(() => ctx.fiber.dispose())
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+
+    expect(result.finish).toEqual({ kind: 'error', failure: { code, message: `429 ${body}` } })
+    expect(server.paths).toEqual(['/chat/completions'])
+  })
+
   it('classifies a gateway 500 that relays an upstream 401 as SERVER with the rendered message', async () => {
     vi.stubEnv('PI_TEST_KEY', 'test-key')
     // The Anthropic SDK renders the whole JSON body after the gateway's own status.

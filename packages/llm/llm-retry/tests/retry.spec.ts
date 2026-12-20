@@ -2,7 +2,7 @@ import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
-import LlmRuntime, { createUserMessage, ToolCallId, EMPTY_RESPONSE_CODE, LlmAdapter, LlmError, expandAssistantStream, resolveRetryPolicy  } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, ToolCallId, EMPTY_RESPONSE_CODE, LlmAdapter, LlmError, expandAssistantStream, isQuotaExceededError, resolveRetryPolicy  } from '@deepseek-ai/dsh-llm'
 import type {
   AlwaysRetryPolicyConfig,
   BackoffConfig,
@@ -203,6 +203,39 @@ describe('retry projection', () => {
 })
 
 describe('provider-routed retry policy', () => {
+  it.each([
+    ['subscription_rate_limited', 'QUOTA', 1, 0],
+    ['subscription_busy', 'RATE_LIMIT', 6, 5],
+  ] as const)('handles %s with normal retry defaults', async (providerCode, code, requests, retries) => {
+    const message = `workain-g2 API error (429): 429 ${JSON.stringify({
+      detail: {
+        code: providerCode,
+        message: 'This subscription reached its usage limit. Retry later, or use a model from another group.',
+      },
+    })}`
+    const failure = { message, code: isQuotaExceededError(message) ? 'QUOTA' : 'RATE_LIMIT' }
+    const finish: StreamChunk[] = [{ type: 'finish', reason: { kind: 'error', failure } }]
+    const adapter = new ScriptedAdapter(Array.from({ length: 6 }, () => finish))
+    ;({ ctx: context } = await harness(adapter, {
+      mock: { mode: 'normal', backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } },
+    }))
+    const agent = await context.agentLoop.create(SessionId(`retry-${providerCode}`), { provider: 'mock', model: 'mock' })
+
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+
+    expect(adapter.requests).toHaveLength(requests)
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(retries)
+    expect(events.filter(event => event.type === 'llm/retry').map(event => event.data.failure))
+      .toEqual(Array.from({ length: retries }, () => ({ message, code })))
+    expect(events.at(-1)).toMatchObject({
+      type: 'turn/end',
+      data: { reason: { kind: 'error', error: { message, code } } },
+    })
+    expect(events.some(event => event.type === 'assistant/message')).toBe(false)
+  })
+
   it('records the scheduled delay before retrying the request', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter([
