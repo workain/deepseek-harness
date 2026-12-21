@@ -16,8 +16,8 @@ import {
 } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
-import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
-import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -61,6 +61,17 @@ interface CompactionTransactionOptions {
   readonly flush?: () => Promise<void>
   /** Manual command that initiated this transaction, when present. */
   readonly sourceCommandId?: CommandId
+  /**
+   * Summarization requests still allowed across every transaction of one
+   * context-overflow recovery (shared and decremented). Absent: each
+   * transaction alone allows one request plus MAX_OVERFLOW_BISECTIONS halves.
+   */
+  readonly summaryBudget?: SummaryBudget
+}
+
+/** Mutable request budget shared by the passes of one context-overflow recovery. */
+export interface SummaryBudget {
+  remaining: number
 }
 
 interface CompactionEntryState {
@@ -228,6 +239,7 @@ export async function compactSurfaceRegion(
       options.sourceCommandId,
       assertStable,
       signal,
+      options.summaryBudget ?? { remaining: MAX_OVERFLOW_BISECTIONS + 1 },
     )
     if (options.owner === null) signal?.throwIfAborted()
     assertStable(dependencies, session, summarized)
@@ -391,20 +403,49 @@ async function summarizeCompaction(
   compactionId: CompactionResult['compactionId'],
   sourceCommandId: CommandId | undefined,
   assertStable: StabilityCheck,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  budget: SummaryBudget,
 ): Promise<SummarizedCompaction> {
   let summaryResult: SummaryResult
+  // The span the transaction was opened for; bisection only narrows `prepared`.
+  const full = { start: prepared.start, end: prepared.end }
   for (;;) {
     signal?.throwIfAborted()
+    if (budget.remaining <= 0) {
+      // An earlier pass of this overflow recovery spent every request: prune without a model.
+      prepared = prepareCompaction(dependencies, agent.session,
+        validateSurfaceRegion(agent.session, full.start, full.end))
+      summaryResult = modelFreeSummary(prepared.input, agent,
+        'the summarization request budget of this context-overflow recovery is spent')
+      break
+    }
+    budget.remaining -= 1
     try {
       summaryResult = await dependencies.summarize(prepared.input, agent, signal)
       break
     } catch (error: unknown) {
       if (signal?.aborted === true) throw error
       assertStable(dependencies, agent.session, prepared)
-      if (!dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) throw error
+      if (dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) {
+        prepared = prepareCompaction(dependencies, agent.session,
+          validateSurfaceRegion(agent.session, prepared.start, prepared.end))
+        continue
+      }
+      if (!isContextOverflow(error)) throw error
+      // The summarization request itself overflowed (hc#2588: a gateway 413 on a
+      // history the overflow recovery then re-sent verbatim, every turn). Summarize
+      // the older half instead while the request budget lasts (one request plus
+      // MAX_OVERFLOW_BISECTIONS halves); then land a model-free checkpoint over the
+      // whole span so the session always shrinks.
+      const half = budget.remaining > 0 ? olderHalf(agent.session, prepared) : null
+      if (half !== null) {
+        prepared = prepareCompaction(dependencies, agent.session, half)
+        continue
+      }
       prepared = prepareCompaction(dependencies, agent.session,
-        validateSurfaceRegion(agent.session, prepared.start, prepared.end))
+        validateSurfaceRegion(agent.session, full.start, full.end))
+      summaryResult = modelFreeSummary(prepared.input, agent, error)
+      break
     }
   }
   const checkpointMessage = createUserMessage({
@@ -424,6 +465,101 @@ async function summarizeCompaction(
     ...prepared,
     ...summaryResult,
     checkpointMessage,
+  }
+}
+
+/**
+ * Summarization requests tried on one span before the model-free fallback:
+ * the whole span plus this many successively older halves (hc#2588 WS-D/D2).
+ */
+export const MAX_OVERFLOW_BISECTIONS = 3
+
+/** Model-free checkpoint budget: at most this many recent user messages, each and in total capped. */
+const MODEL_FREE_USER_MESSAGES = 8
+const MODEL_FREE_MESSAGE_CHARS = 600
+const MODEL_FREE_TOTAL_CHARS = 4000
+
+/** Whether a summarization failure is the provider refusing the request as too large for its context. */
+function isContextOverflow(error: unknown): boolean {
+  return typeof error === 'object' && error !== null
+    && (error as { code?: unknown }).code === CONTEXT_WINDOW_EXCEEDED_CODE
+}
+
+/**
+ * The older half of a prepared span, by route-priced tokens, ending on a
+ * balanced boundary strictly before the span's own end; `null` when the span
+ * cannot be split (a single node, or no balanced cut inside it).
+ */
+function olderHalf(session: Session, prepared: PreparedCompaction): SurfaceSelection | null {
+  const nodes = session.surface.nodes
+  const { startIdx, endIdx, selectedNodes } = prepared
+  if (endIdx <= startIdx) return null
+  const target = prepared.shadowedRouteTokenCount / 2
+  let accumulated = 0
+  let pivot = startIdx
+  for (let offset = 0; startIdx + offset < endIdx; offset += 1) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    accumulated += selectedNodes[offset]!.tokens
+    pivot = startIdx + offset
+    if (accumulated >= target) break
+  }
+  // Nearest balanced cut at or below the pivot first (the older side), then above it.
+  const candidates: number[] = []
+  for (let index = pivot; index >= startIdx; index -= 1) candidates.push(index)
+  for (let index = pivot + 1; index < endIdx; index += 1) candidates.push(index)
+  for (const index of candidates) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    if (toolPairingBalancedAfter(session, nodes[index]!)) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion
+      return validateSurfaceRegion(session, prepared.start, nodes[index]!)
+    }
+  }
+  return null
+}
+
+/** Plain text of a message's text blocks. */
+function messageText(message: Message): string {
+  return message.content
+    .map(block => (block.type === 'text' ? block.text : ''))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * A deterministic checkpoint for a span no summarization request could carry:
+ * no model call, so it cannot overflow. It keeps the most recent user requests
+ * of the span (prior checkpoints included), truncated, so intent survives.
+ */
+function modelFreeSummary(input: SummarizationInput, agent: Agent, cause: unknown): SummaryResult {
+  const removed = input.messages.filter(message => message.role !== 'system')
+  const users = removed.filter(message => message.role === 'user')
+  const excerpts: string[] = []
+  let total = 0
+  for (const message of users.slice(-MODEL_FREE_USER_MESSAGES)) {
+    const text = messageText(message)
+    if (text.length === 0) continue
+    const excerpt = text.length > MODEL_FREE_MESSAGE_CHARS ? `${text.slice(0, MODEL_FREE_MESSAGE_CHARS)}…` : text
+    if (total + excerpt.length > MODEL_FREE_TOTAL_CHARS) break
+    excerpts.push(`- ${excerpt}`)
+    total += excerpt.length
+  }
+  const reason = (cause instanceof Error ? cause.message : String(cause)).slice(0, 200)
+  const text = [
+    '## Model-free checkpoint',
+    `${removed.length} earlier messages were removed without a model summary because no summarization request for them could be made to fit (${reason}).`,
+    'Ask the user for any detail from that span that the remaining conversation does not restate.',
+    '',
+    '## Recent user requests in the removed span (oldest first, truncated)',
+    ...excerpts.length === 0 ? ['(none)'] : excerpts,
+  ].join('\n')
+  const target = agent.session.requestHeader()?.config
+  const summary: Array<Extract<ContentBlock, { type: 'text' }>> = [{ type: 'text', text }]
+  return {
+    summary,
+    // No call was made: the routed target is recorded only to name the model whose limit forced this.
+    provider: target?.provider ?? 'compaction-basic',
+    model: target?.model ?? 'model-free',
   }
 }
 
