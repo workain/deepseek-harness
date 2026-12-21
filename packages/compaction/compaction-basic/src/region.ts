@@ -11,6 +11,7 @@ import {
   CompactionId,
   ManualCompactionError,
   compactCheckpointSource,
+  isCompactCheckpointSource,
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
@@ -21,7 +22,7 @@ import type { ContentBlock, Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { frameSummary } from './summarizer.ts'
+import { frameSummary, SUMMARY_CLOSE_TAG, SUMMARY_OPEN_TAG } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
@@ -62,14 +63,15 @@ interface CompactionTransactionOptions {
   /** Manual command that initiated this transaction, when present. */
   readonly sourceCommandId?: CommandId
   /**
-   * Summarization requests still allowed across every transaction of one
-   * context-overflow recovery (shared and decremented). Absent: each
-   * transaction alone allows one request plus MAX_OVERFLOW_BISECTIONS halves.
+   * Summarization requests that may still be refused as too large across every
+   * transaction of one context-overflow recovery (shared and decremented). Absent:
+   * each transaction alone allows one refusal plus MAX_OVERFLOW_BISECTIONS more.
+   * Successful requests and recover-hook rounds never spend it.
    */
   readonly summaryBudget?: SummaryBudget
 }
 
-/** Mutable request budget shared by the passes of one context-overflow recovery. */
+/** Mutable overflow-refusal budget shared by the passes of one context-overflow recovery. */
 export interface SummaryBudget {
   remaining: number
 }
@@ -412,20 +414,21 @@ async function summarizeCompaction(
   for (;;) {
     signal?.throwIfAborted()
     if (budget.remaining <= 0) {
-      // An earlier pass of this overflow recovery spent every request: prune without a model.
+      // Earlier passes of this context-overflow recovery already had every allowed
+      // summarization request refused as too large: prune without a model.
       prepared = prepareCompaction(dependencies, agent.session,
         validateSurfaceRegion(agent.session, full.start, full.end))
       summaryResult = modelFreeSummary(prepared.input, agent,
-        'the summarization request budget of this context-overflow recovery is spent')
+        'earlier summarization requests of this context-overflow recovery were all refused as too large')
       break
     }
-    budget.remaining -= 1
     try {
       summaryResult = await dependencies.summarize(prepared.input, agent, signal)
       break
     } catch (error: unknown) {
       if (signal?.aborted === true) throw error
       assertStable(dependencies, agent.session, prepared)
+      // Recover-hook rounds (e.g. image offload) are unchanged and spend no budget.
       if (dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) {
         prepared = prepareCompaction(dependencies, agent.session,
           validateSurfaceRegion(agent.session, prepared.start, prepared.end))
@@ -433,10 +436,11 @@ async function summarizeCompaction(
       }
       if (!isContextOverflow(error)) throw error
       // The summarization request itself overflowed (hc#2588: a gateway 413 on a
-      // history the overflow recovery then re-sent verbatim, every turn). Summarize
-      // the older half instead while the request budget lasts (one request plus
-      // MAX_OVERFLOW_BISECTIONS halves); then land a model-free checkpoint over the
-      // whole span so the session always shrinks.
+      // history the overflow recovery then re-sent verbatim, every turn). Only such
+      // refusals spend the budget: summarize the older half instead while it lasts
+      // (one request plus MAX_OVERFLOW_BISECTIONS halves), then land a model-free
+      // checkpoint over the whole span so the session always shrinks.
+      budget.remaining -= 1
       const half = budget.remaining > 0 ? olderHalf(agent.session, prepared) : null
       if (half !== null) {
         prepared = prepareCompaction(dependencies, agent.session, half)
@@ -469,8 +473,8 @@ async function summarizeCompaction(
 }
 
 /**
- * Summarization requests tried on one span before the model-free fallback:
- * the whole span plus this many successively older halves (hc#2588 WS-D/D2).
+ * Summarization requests that may be refused as too large before the model-free
+ * fallback: the whole span plus this many successively older halves (hc#2588 WS-D/D2).
  */
 export const MAX_OVERFLOW_BISECTIONS = 3
 
@@ -526,14 +530,27 @@ function messageText(message: Message): string {
     .trim()
 }
 
+/** The condensed body of an earlier checkpoint: the text inside its summary tags, else all of it. */
+function checkpointText(message: Message): string {
+  const text = message.content.map(block => (block.type === 'text' ? block.text : '')).join('\n')
+  const open = text.indexOf(SUMMARY_OPEN_TAG)
+  const close = text.lastIndexOf(SUMMARY_CLOSE_TAG)
+  return (open !== -1 && close > open ? text.slice(open + SUMMARY_OPEN_TAG.length, close) : text).trim()
+}
+
 /**
  * A deterministic checkpoint for a span no summarization request could carry:
  * no model call, so it cannot overflow. It keeps the most recent user requests
  * of the span (prior checkpoints included), truncated, so intent survives.
  */
-function modelFreeSummary(input: SummarizationInput, agent: Agent, cause: unknown): SummaryResult {
+export function modelFreeSummary(input: SummarizationInput, agent: Agent, cause: unknown): SummaryResult {
   const removed = input.messages.filter(message => message.role !== 'system')
-  const users = removed.filter(message => message.role === 'user')
+  // Earlier checkpoints are already condensed: carried forward whole, never truncated.
+  const carried = removed
+    .filter(message => message.role === 'user' && isCompactCheckpointSource(message.source))
+    .map(checkpointText)
+    .filter(text => text.length > 0)
+  const users = removed.filter(message => message.role === 'user' && !isCompactCheckpointSource(message.source))
   const excerpts: string[] = []
   let total = 0
   for (const message of users.slice(-MODEL_FREE_USER_MESSAGES)) {
@@ -549,6 +566,8 @@ function modelFreeSummary(input: SummarizationInput, agent: Agent, cause: unknow
     '## Model-free checkpoint',
     `${removed.length} earlier messages were removed without a model summary because no summarization request for them could be made to fit (${reason}).`,
     'Ask the user for any detail from that span that the remaining conversation does not restate.',
+    '',
+    ...carried.length === 0 ? [] : ['', '## Earlier checkpoints in the removed span (carried forward unchanged)', ...carried],
     '',
     '## Recent user requests in the removed span (oldest first, truncated)',
     ...excerpts.length === 0 ? ['(none)'] : excerpts,

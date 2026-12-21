@@ -19,8 +19,8 @@ interface SummaryConfig {
 }
 
 /** Tags wrapping the structured summary inside the landed checkpoint node. */
-const SUMMARY_OPEN_TAG = '<compacted-summary>'
-const SUMMARY_CLOSE_TAG = '</compacted-summary>'
+export const SUMMARY_OPEN_TAG = '<compacted-summary>'
+export const SUMMARY_CLOSE_TAG = '</compacted-summary>'
 
 /**
  * The summarization directive, delivered as the FINAL user message after the
