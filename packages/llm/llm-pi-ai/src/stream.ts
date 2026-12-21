@@ -9,8 +9,8 @@
  */
 
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExceededError, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
-import type { BuiltinLlmFailureCode, FinishReason, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExceededError, isQuotaExceededError, LlmError, ProviderRequestId, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
+import type { BuiltinLlmFailureCode, FinishReason, LlmFailure, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
 import { toPiReplayState } from './replay.ts'
@@ -75,6 +75,63 @@ function classifyPiAiError(message: string): BuiltinLlmFailureCode {
   return 'PI_AI_ERROR'
 }
 
+// The Workain gateway's error marker (harness-control#2588 envelope v1, contract from
+// WS-B, harness-control docs/inference-error-marker-v1.md @ 282ad48065), the last thing in
+// the gateway's error `message`, preceded by one space (or the whole message), exactly once:
+//   ... [workain ref=<16 lowercase hex> retry=yes|no( after=<1..86400>s)?]
+// pi-ai hands that `message` over either bare (SSE error) or inside the rendered HTTP
+// body (`503 {"error":{"message":"... [workain ...]",...}}`), so the marker must end
+// the text or the JSON string value. Anything else, or a second `[workain `, is
+// ignored: an unparseable marker must never be read as permission to retry.
+const WORKAIN_MARKER = /(?:^| |(?<=")(?=\[))\[workain ref=([0-9a-f]{16}) retry=(yes|no)(?: after=([1-9][0-9]{0,4})s)?\](?=$|")/
+const WORKAIN_MARKER_START = /\[workain /g
+/** Longest `after=` the contract allows, in seconds. */
+const WORKAIN_MAX_AFTER_SECONDS = 86_400
+// Codes the default retry policy already retries, kept as they are.
+const RETRYABLE_AS_IS: ReadonlySet<string> = new Set([EMPTY_RESPONSE_CODE, 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'])
+// Refusals a marker never overrides: credentials, exhausted quota, and a context
+// overflow (whose recovery, compaction, beats a same-size resend).
+const NEVER_LIFTED: ReadonlySet<string> = new Set(['AUTH', QUOTA_EXCEEDED_CODE, CONTEXT_WINDOW_EXCEEDED_CODE])
+
+/** The parsed gateway marker of an error message, or undefined without exactly one valid one. */
+export function parseWorkainMarker(message: string): { requestId: string; retry: boolean; afterSeconds?: number } | undefined {
+  if ([...message.matchAll(WORKAIN_MARKER_START)].length !== 1) return undefined
+  const match = WORKAIN_MARKER.exec(message)
+  if (match === null) return undefined
+  const [, ref, retry, after] = match
+  const afterSeconds = after === undefined ? undefined : Number(after)
+  if (afterSeconds !== undefined && afterSeconds > WORKAIN_MAX_AFTER_SECONDS) return undefined
+  return {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- group 1 always participates.
+    requestId: ref!,
+    retry: retry === 'yes',
+    ...afterSeconds === undefined ? {} : { afterSeconds },
+  }
+}
+
+/**
+ * Apply the gateway marker to a mapped failure: its ref becomes `requestId`, its
+ * `after` becomes `providerRetryAfterMs` (llm-retry waits that long, or
+ * fails fast when it exceeds the policy's maxDelay), and `retry=yes` makes a
+ * non-retryable classification retryable as SERVER (never AUTH, QUOTA or
+ * CONTEXT_WINDOW_EXCEEDED, which stay as classified). `retry=no` changes no code:
+ * the gateway's non-retryable refusals already classify as non-retryable
+ * (AUTH, QUOTA_EXCEEDED, CONTEXT_WINDOW_EXCEEDED, INVALID_REQUEST).
+ */
+function withWorkainMarker(failure: LlmFailure): LlmFailure {
+  const marker = parseWorkainMarker(failure.message)
+  if (marker === undefined) return failure
+  const code = marker.retry && !RETRYABLE_AS_IS.has(failure.code) && !NEVER_LIFTED.has(failure.code)
+    ? 'SERVER' satisfies BuiltinLlmFailureCode
+    : failure.code
+  return {
+    ...failure,
+    code,
+    requestId: ProviderRequestId(marker.requestId),
+    ...marker.afterSeconds === undefined ? {} : { providerRetryAfterMs: marker.afterSeconds * 1000 },
+  }
+}
+
 /**
  * Map a terminal pi-ai event to the harness finish reason.
  * @param message - the assistant message carried by the `done` or `error` event.
@@ -86,6 +143,11 @@ function classifyPiAiError(message: string): BuiltinLlmFailureCode {
  *   to non-retryable `PI_AI_ERROR` failures.
  */
 export function mapStopReason(message: AssistantMessage, contextWindow?: number): FinishReason {
+  const reason = mapStopReasonUnmarked(message, contextWindow)
+  return reason.kind === 'error' ? { ...reason, failure: withWorkainMarker(reason.failure) } : reason
+}
+
+function mapStopReasonUnmarked(message: AssistantMessage, contextWindow?: number): FinishReason {
   const piAiOverflow = isContextOverflow(message, contextWindow)
   const harnessOverflow = message.stopReason === 'error'
     && message.errorMessage !== undefined
