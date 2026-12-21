@@ -108,6 +108,13 @@ function checkBundledNames(bundled) {
   }
 }
 
+function verifySourceManifest(entry, manifest, source) {
+  if (manifest.name !== entry.name) throw new Error(`${source} is ${manifest.name}, plugins.json expects ${entry.name}`)
+  if (entry.version !== undefined && manifest.version !== entry.version) {
+    throw new Error(`${source} contains ${entry.name}@${manifest.version}, plugins.json expects ${entry.name}@${entry.version}`)
+  }
+}
+
 /** Pack every `bundled` row of `listFile` into `out` and write plugins.lock.json. */
 function pack(listFile, out) {
   mkdirSync(out, { recursive: true })
@@ -122,7 +129,7 @@ function pack(listFile, out) {
     }
     const { dir, sha, repo, path } = sourceDir(entry)
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-    if (manifest.name !== entry.name) throw new Error(`${repo}@${sha} is ${manifest.name}, plugins.json expects ${entry.name}`)
+    verifySourceManifest(entry, manifest, `${repo}@${sha}`)
     for (const [cmd, ...args] of entry.build) run(cmd, args, dir)
     const before = new Set(readdirSync(out))
     run('npm', ['pack', '--workspaces=false', '--ignore-scripts', '--pack-destination', out], dir)
@@ -150,6 +157,14 @@ function main() {
 
 /** Prove a vendored row is copied with its engines.dsh, and that each refusal fires. Offline. */
 function selfTest() {
+  const pin = { name: '@local/dsh-session-messenger', version: '0.3.2' }
+  verifySourceManifest(pin, pin, 'fixture')
+  let mismatch
+  try { verifySourceManifest(pin, { ...pin, version: '0.3.1' }, 'fixture') } catch (error) { mismatch = error }
+  if (!mismatch?.message.includes('plugins.json expects @local/dsh-session-messenger@0.3.2')) {
+    throw new Error('self-test: source older than the declared version was not refused', { cause: mismatch })
+  }
+  console.log('  ok: the declared source version is required')
   const dir = mkdtempSync(join(tmpdir(), 'pack-plugins-'))
   try {
     const commit = 'a'.repeat(40)
