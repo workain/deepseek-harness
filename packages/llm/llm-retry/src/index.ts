@@ -21,25 +21,56 @@ export { RetryId } from './brand.ts'
 export const name = 'llm-retry'
 export const inject = ['agents', 'sessionProjections']
 
-/** This policy executor has no config; providers own `retryPolicy`. */
-export type Config = Readonly<Record<string, never>>
+/**
+ * Default wall-clock budget of one step's normal-mode recovery, in milliseconds: 10 minutes.
+ *
+ * Counted from the step's start, so it covers the time every failed attempt took as well as the
+ * waits between them. A gateway that queues a request for up to 5 minutes before refusing it
+ * (`workain_queue_timeout`, with a 1 s retry hint) otherwise costs five such attempts, about
+ * 25 minutes, before the turn fails. Ten minutes still admits one full queue wait and its retry, and
+ * leaves the usual fast recoveries (seconds of backoff between short attempts) untouched.
+ */
+export const DEFAULT_MAX_ELAPSED_MS = 600_000
+
+/** Executor config. Providers own `retryPolicy`; this executor owns only the elapsed-time budget. */
+export interface Config {
+  /**
+   * Wall-clock budget of one step's normal-mode recovery, counted from the step's start, in
+   * milliseconds. A retry whose wait would end past it is not scheduled; the failure goes to the
+   * next recovery handler, as when `maxRetries` is spent. `always` policies are unbounded by design
+   * and ignore it. Defaults to {@link DEFAULT_MAX_ELAPSED_MS}.
+   */
+  readonly maxElapsedMs?: number
+}
 
 /** Runtime schema for {@link Config}. */
-export const Config = z.object({}) as unknown as z<Config>
+export const Config = z.object({
+  maxElapsedMs: z.natural().min(1).default(DEFAULT_MAX_ELAPSED_MS)
+    .description('Wall-clock budget of one step\'s normal-mode retries, from the step start (ms).'),
+}) as unknown as z<Config>
 
 function validateConfig(config: Config): void {
-  const [key] = Object.keys(config)
-  if (key === undefined) return
-  if (key === 'retryPolicy') {
-    throw new Error('llm-retry: retryPolicy belongs under each provider configuration')
+  for (const key of Object.keys(config)) {
+    if (key === 'maxElapsedMs') {
+      const value = config.maxElapsedMs
+      if (value !== undefined && !(Number.isSafeInteger(value) && value > 0)) {
+        throw new Error('llm-retry: maxElapsedMs must be a positive integer number of milliseconds')
+      }
+      continue
+    }
+    if (key === 'retryPolicy') {
+      throw new Error('llm-retry: retryPolicy belongs under each provider configuration')
+    }
+    throw new Error(`llm-retry: unknown key "${key}"`)
   }
-  throw new Error(`llm-retry: unknown key "${key}"`)
 }
 
 /** Non-serializable hooks used to make timing policy deterministic in tests. */
 export interface RetryInternals {
   /** Random sample in the inclusive zero-to-one range used for jitter. */
   random?: () => number
+  /** Wall clock in epoch milliseconds, on the same scale as session event `time`. */
+  now?: () => number
 }
 
 type DownstreamOutcome =
@@ -100,13 +131,22 @@ interface RetryStateEntry {
   retryId: RetryId
 }
 
-type LlmRetryState = Record<string, RetryStateEntry>
+interface LlmRetryState {
+  /** `time` of the current step's `step/start`; null outside a step. The elapsed budget counts from it. */
+  stepStartedAt: number | null
+  retries: Record<string, RetryStateEntry>
+}
 
 // The cast bridges the branded retry id, which Zod cannot express directly.
-const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(), zod.object({
-  retry: zod.number().int().nonnegative(),
-  retryId: zod.string(),
-})) as unknown as zod.ZodType<LlmRetryState>
+const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.object({
+  stepStartedAt: zod.number().nullable(),
+  retries: zod.record(zod.string(), zod.object({
+    retry: zod.number().int().nonnegative(),
+    retryId: zod.string(),
+  })),
+}) as unknown as zod.ZodType<LlmRetryState>
+
+const EMPTY_RETRY_STATE: LlmRetryState = { stepStartedAt: null, retries: {} }
 
 /**
  * Install provider-routed normal or unbounded request recovery.
@@ -121,19 +161,23 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
   validateConfig(config)
   const projectionReady = ctx.sessionProjections.register({
     key: 'llmRetry',
-    stateVersion: 1,
+    // 2: the step start time for the elapsed budget (harness-control#2588 WS-D/D7).
+    stateVersion: 2,
     stateSchema: llmRetryStateSchema,
-    init: () => ({}),
+    init: () => EMPTY_RETRY_STATE,
     apply: (state, event) => {
-      if (event.type === 'step/start' || event.type === 'turn/end') return {}
+      if (event.type === 'step/start') return { stepStartedAt: event.time, retries: {} }
+      if (event.type === 'turn/end') return EMPTY_RETRY_STATE
       if (event.type !== 'llm/retry') return state
       const key = retryStateKey(event.data.provider, event.data.policyKey)
-      const entry = state[key]
+      const entry = state.retries[key]
       if (entry?.retry === event.data.retry && entry.retryId === event.data.retryId) return state
-      return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId } }
+      return { ...state, retries: { ...state.retries, [key]: { retry: event.data.retry, retryId: event.data.retryId } } }
     },
   })
   const random = internals.random ?? Math.random
+  const now = internals.now ?? (() => Date.now())
+  const maxElapsedMs = config.maxElapsedMs ?? DEFAULT_MAX_ELAPSED_MS
   const lifetime = new AbortController()
   const active = new Set<Promise<RequestErrorAction>>()
 
@@ -215,7 +259,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
 
     const policyKey = retryPolicyKey(policy)
     const retryState = llmRetryProjectionHandle.stateOf(agent.session)
-    const previous = retryState[retryStateKey(provider, policyKey)]
+    const previous = retryState.retries[retryStateKey(provider, policyKey)]
     const previousRetry = previous?.retry ?? 0
     if (policy.mode === 'normal' && previousRetry >= policy.maxRetries) return next()
     const retry = previousRetry + 1
@@ -232,6 +276,12 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       }
     } else {
       delayMs = localDelay(policy, retry, random)
+    }
+    // The elapsed budget: the step's attempts so far plus this wait must fit, or the failure goes
+    // to the next handler as if the retries were spent (harness-control#2588 WS-D/D7). A step with
+    // no recorded start (none folded yet) counts from now.
+    if (policy.mode === 'normal' && now() - (retryState.stepStartedAt ?? now()) + delayMs > maxElapsedMs) {
+      return next()
     }
 
     return backoff(agent, turn, step, failure, provider, policy, policyKey, retry, retryId, delayMs, signal)

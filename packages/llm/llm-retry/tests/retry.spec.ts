@@ -107,6 +107,7 @@ async function harness(
   policies: Readonly<Record<string, RetryPolicyConfig | undefined>> = { mock: normalConfig() },
   beforeRetry?: (ctx: Context) => void,
   internals: retryRetryInternals = {},
+  config: retryConfig = {},
 ): Promise<{ ctx: Context; retryFiber: Fiber; disposeAdapter: () => void }> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
@@ -119,7 +120,7 @@ async function harness(
   beforeRetry?.(ctx)
   adapter.configureRetryPolicies(policies)
   const retryFiber = await ctx.plugin(Object.assign(async (inner: Context) => {
-    await retry.apply(inner, {}, internals)
+    await retry.apply(inner, config, internals)
   }, { inject: retry.inject }))
   await ctx.plugin(AgentLoop, { agents: [] })
   const disposeAdapter = ctx.llm.registerAdapter(['mock', 'other'], adapter)
@@ -195,7 +196,7 @@ describe('retry projection', () => {
       type: 'llm/retry',
       data: { provider: 'mock', policyKey: 'policy', retry: 1, retryId: 'retry-1' },
     } as never
-    const state = definition.apply({}, event)
+    const state = definition.apply({ stepStartedAt: null, retries: {} }, event)
 
     expect(definition.apply(state, event)).toBe(state)
     await ctx.fiber.dispose()
@@ -1103,5 +1104,111 @@ describe('provider-routed retry policy', () => {
     await expect(async () => {
       await retry.apply(ctx, { retryPolciy: {} } as unknown as retryConfig)
     }).rejects.toThrow(/unknown key "retryPolciy"/)
+  })
+})
+
+/**
+ * harness-control#2588 WS-D/D7: the elapsed budget. The Workain gateway can hold a request in its
+ * queue for 5 minutes before refusing it with `retry=yes after=1s`; five retries of that cost about
+ * 25 minutes. The budget counts every attempt's own duration from the step start, not only the waits.
+ */
+describe('elapsed retry budget', () => {
+  const QUEUE_MS = 300_000
+
+  async function* queuedThenRefused(): AsyncGenerator<StreamChunk> {
+    await new Promise(resolve => setTimeout(resolve, QUEUE_MS))
+    throw new LlmError('queue timeout [workain ref=0123456789abcdef retry=yes after=1s]', 'RATE_LIMIT',
+      { providerRetryAfterMs: 1_000 })
+  }
+
+  async function run(adapter: ScriptedAdapter, config: retryConfig, id: string) {
+    ;({ ctx: context } = await harness(adapter, { mock: normalConfig({ maxRetries: 5 }) }, undefined, {}, config))
+    const agent = await context.agentLoop.create(SessionId(id), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(context, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await vi.runAllTimersAsync()
+    await idle
+    return agent
+  }
+
+  it('stops retrying slow attempts once the default 10 minute budget is spent', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter(Array.from({ length: 6 }, () => queuedThenRefused()))
+    const started = Date.now()
+    const agent = await run(adapter, {}, 'budget-default')
+
+    // Attempt 1 ends at 300 s; 300 s + 1 s fits in 600 s, so it is retried. Attempt 2 ends at
+    // 601 s; another wait would end past the budget, so the turn fails there -- not after 6 attempts.
+    expect(adapter.requests).toHaveLength(2)
+    expect(Date.now() - started).toBe(2 * QUEUE_MS + 1_000)
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'llm/retry').map(event => event.data.delayMs)).toEqual([1_000])
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'RATE_LIMIT' } } } })
+  })
+
+  it('without the budget the same failures run all five retries (control)', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter(Array.from({ length: 6 }, () => queuedThenRefused()))
+    await run(adapter, { maxElapsedMs: Number.MAX_SAFE_INTEGER }, 'budget-off')
+    expect(adapter.requests).toHaveLength(6)
+  })
+
+  it('leaves fast recoveries untouched: short attempts use every retry within the default', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([
+      ...Array.from({ length: 5 }, () => new LlmError('busy [workain ref=0123456789abcdef retry=yes]', 'SERVER')),
+      textResponse('done'),
+    ])
+    const agent = await run(adapter, {}, 'budget-fast')
+    expect(adapter.requests).toHaveLength(6)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(5)
+  })
+
+  it('counts a configured budget, including a wait that alone would overrun it', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([new LlmError('wait', 'RATE_LIMIT', { providerRetryAfterMs: 2_000 })])
+    const agent = await run(adapter, { maxElapsedMs: 1_500 }, 'budget-config')
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().some(event => event.type === 'llm/retry')).toBe(false)
+  })
+
+  it('starts each turn with a fresh budget', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([
+      queuedThenRefused(), textResponse('first'),
+      queuedThenRefused(), textResponse('second'),
+    ])
+    ;({ ctx: context } = await harness(adapter, { mock: normalConfig({ maxRetries: 5 }) }, undefined, {},
+      { maxElapsedMs: QUEUE_MS + 5_000 }))
+    const agent = await context.agentLoop.create(SessionId('budget-steps'), { provider: 'mock', model: 'mock' })
+    for (const text of ['one', 'two']) {
+      const idle = waitForIdle(context, agent)
+      agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+      await vi.runAllTimersAsync()
+      await idle
+    }
+    // Each turn's step spent 301 s of its own 305 s budget; the second is not charged for the first.
+    expect(adapter.requests).toHaveLength(4)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(2)
+  })
+
+  it('leaves always mode unbounded', async () => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([queuedThenRefused(), queuedThenRefused(), queuedThenRefused(), textResponse('done')])
+    ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig() }, undefined, {}, { maxElapsedMs: 1_000 }))
+    const agent = await context.agentLoop.create(SessionId('budget-always'), { provider: 'mock', model: 'mock' })
+    const idle = waitForIdle(context, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await vi.runAllTimersAsync()
+    await idle
+    expect(adapter.requests).toHaveLength(4)
+  })
+
+  it.each([0, -1, 1.5, Number.NaN])('rejects maxElapsedMs %s', async (value) => {
+    const ctx = new Context()
+    new SessionProjectionRegistry(ctx)
+    await expect(async () => {
+      await retry.apply(ctx, { maxElapsedMs: value })
+    }).rejects.toThrow(/maxElapsedMs must be a positive integer/)
   })
 })
