@@ -6,7 +6,7 @@
 #      dsh reports no incompatible plugin;
 #   3. the Host boots on loopback (`--profile web --no-open --host 127.0.0.1 --port P`),
 #      answers HTTP, the composed config names every bundled plugin, and the log
-#      has no plugin load failure;
+#      has no plugin load failure and no entry that did not activate (activation-gate.mjs);
 #   4. the Host is stopped by its own pid (never by command-line matching);
 #   5. the packages the organization-roles overlay (workain-roles.patch.yml, hc#2268 R1) mounts are
 #      linked into the `web` profile from this tree (`dsh plugin --profile web add link:<tree pkg>...`,
@@ -77,6 +77,10 @@ sleep 5
 if grep -iE 'failed to load|plugin.*(error|fail)|incompatible with dsh' "$SCRATCH/host.log"; then
   echo "FAIL: the Host log reports a plugin failure (above)" >&2; exit 1
 fi
+# harness-control#2588 WS-D/D3: dsh serves on with an optional plugin that did not activate, and its warning
+# matches none of the patterns above (workain.47/.48 shipped with every schedule dead that way).
+GATE="$(dirname "$0")/activation-gate.mjs"
+node "$GATE" "$SCRATCH/host.log" || { tail -40 "$SCRATCH/host.log" >&2; exit 1; }
 CONFIG="$(cd "$SCRATCH/project" && node "$BIN" --profile web --dump-config)"
 node -e '
 const cfg = process.argv[1]
@@ -176,6 +180,7 @@ done
 if grep -iE 'failed to (load|import)|workain-identity: cannot use' "$SCRATCH/host-roles.log"; then
   echo "FAIL: the roles boot logged a plugin failure (above)" >&2; exit 1
 fi
+node "$GATE" "$SCRATCH/host-roles.log" || exit 1
 
 echo "== 6. a new session keeps its workspace and group, as a member sees them, across a restart and a repoint"
 # hc#2270: on dev, members saw every session "fall out" of its workspace and group (fork #42: workspace/follow
@@ -269,5 +274,7 @@ grep -q "'$WS_ID': \[Smoke, Members\]" "$DSH_HOME/profiles/web/cordis.patch.yml"
 boot_roles 3; membership_check
 [ "$(sha256sum "$STORE" | cut -d' ' -f1)" = "$STORE_BEFORE" ] || echo "   note: storages/workspace.json changed across the relaunches (membership still checked above)"
 stop_host
+# Every later boot (owner, relaunch, repoint) appended to these logs: none may leave an entry inactive.
+node "$GATE" "$SCRATCH/host-owner.log" "$SCRATCH/host-roles.log" || exit 1
 
 echo "PASS: smoke $EXPECTED"

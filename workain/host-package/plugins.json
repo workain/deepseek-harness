@@ -46,7 +46,7 @@
       "source": {
         "kind": "git",
         "repo": "workain/dsh-automation-plugins",
-        "sha": "71fc71b26bd176f54aec52da2910190888f564f3",
+        "sha": "e1d53ca2b923552946a4b682657330d4f6937e8d",
         "path": "packages/dsh-extended-schedules"
       },
       "build": []
