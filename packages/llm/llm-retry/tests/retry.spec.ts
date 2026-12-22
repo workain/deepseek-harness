@@ -1192,6 +1192,37 @@ describe('elapsed retry budget', () => {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'llm/retry')).toHaveLength(2)
   })
 
+  it('starts each step of one turn with a fresh budget', async () => {
+    // ROAST N1 on #81: a per-turn budget would refuse step 2's retry (601 s into the turn).
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([
+      queuedThenRefused(),
+      [
+        { type: 'block-start', index: 0, blockType: 'tool-call' },
+        { type: 'block-end', index: 0, block: { type: 'tool-call', id: ToolCallId('noop'), name: 'noop', arguments: '{}' } },
+        { type: 'finish', reason: { kind: 'tool-calls' } },
+      ],
+      queuedThenRefused(),
+      textResponse('done'),
+    ])
+    ;({ ctx: context } = await harness(adapter, { mock: normalConfig({ maxRetries: 5 }) }, undefined, {},
+      { maxElapsedMs: QUEUE_MS + 5_000 }))
+    const agent = await context.agentLoop.create(SessionId('budget-one-turn-two-steps'), { provider: 'mock', model: 'mock' })
+    context.tools.register(defineContentToolFixture({
+      name: 'noop', description: '', parameters: {},
+      execute: async () => [{ type: 'text', text: 'ok' }],
+    }))
+    const idle = waitForIdle(context, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await vi.runAllTimersAsync()
+    await idle
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'turn/end')).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(4)
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(2)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  })
+
   it('leaves always mode unbounded', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter([queuedThenRefused(), queuedThenRefused(), queuedThenRefused(), textResponse('done')])

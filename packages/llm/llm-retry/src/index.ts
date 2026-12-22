@@ -43,11 +43,12 @@ export interface Config {
   readonly maxElapsedMs?: number
 }
 
+type ResolvedConfig = Config & { readonly maxElapsedMs: number }
+
 /** Runtime schema for {@link Config}. */
-export const Config = z.object({
-  maxElapsedMs: z.natural().min(1).default(DEFAULT_MAX_ELAPSED_MS)
-    .description('Wall-clock budget of one step\'s normal-mode retries, from the step start (ms).'),
-}) as unknown as z<Config>
+export const Config: z<Config, ResolvedConfig> = z.object({
+  maxElapsedMs: z.natural().min(1).default(DEFAULT_MAX_ELAPSED_MS),
+})
 
 function validateConfig(config: Config): void {
   for (const key of Object.keys(config)) {
@@ -131,22 +132,26 @@ interface RetryStateEntry {
   retryId: RetryId
 }
 
-interface LlmRetryState {
-  /** `time` of the current step's `step/start`; null outside a step. The elapsed budget counts from it. */
-  stepStartedAt: number | null
-  retries: Record<string, RetryStateEntry>
-}
+type LlmRetryState = Record<string, RetryStateEntry>
 
 // The cast bridges the branded retry id, which Zod cannot express directly.
-const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.object({
-  stepStartedAt: zod.number().nullable(),
-  retries: zod.record(zod.string(), zod.object({
-    retry: zod.number().int().nonnegative(),
-    retryId: zod.string(),
-  })),
-}) as unknown as zod.ZodType<LlmRetryState>
+const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(), zod.object({
+  retry: zod.number().int().nonnegative(),
+  retryId: zod.string(),
+})) as unknown as zod.ZodType<LlmRetryState>
 
-const EMPTY_RETRY_STATE: LlmRetryState = { stepStartedAt: null, retries: {} }
+interface LlmRetryProjectionState {
+  /** `time` of the current step's `step/start`; null outside a step. The elapsed budget counts from it. */
+  stepStartedAt: number | null
+  retries: LlmRetryState
+}
+
+const llmRetryProjectionStateSchema: zod.ZodType<LlmRetryProjectionState> = zod.object({
+  stepStartedAt: zod.number().nullable(),
+  retries: llmRetryStateSchema,
+})
+
+const EMPTY_RETRY_STATE: LlmRetryProjectionState = { stepStartedAt: null, retries: {} }
 
 /**
  * Install provider-routed normal or unbounded request recovery.
@@ -163,7 +168,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     key: 'llmRetry',
     // 2: the step start time for the elapsed budget (harness-control#2588 WS-D/D7).
     stateVersion: 2,
-    stateSchema: llmRetryStateSchema,
+    stateSchema: llmRetryProjectionStateSchema,
     init: () => EMPTY_RETRY_STATE,
     apply: (state, event) => {
       if (event.type === 'step/start') return { stepStartedAt: event.time, retries: {} }
