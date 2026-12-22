@@ -2487,11 +2487,19 @@ export interface ReplayModelConfig {
 ## `@deepseek-ai/dsh-llm-retry`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/llm/llm-retry/src/index.ts:25`](../packages/llm/llm-retry/src/index.ts)
+- `source`: [`packages/llm/llm-retry/src/index.ts:36`](../packages/llm/llm-retry/src/index.ts)
 
 ```ts config-catalog
-/** This policy executor has no config; providers own `retryPolicy`. */
-export type Config = Readonly<Record<string, never>>
+/** Executor config. Providers own `retryPolicy`; this executor owns only the elapsed-time budget. */
+export interface Config {
+  /**
+   * Wall-clock budget of one step's normal-mode recovery, counted from the step's start, in
+   * milliseconds. A retry whose wait would end past it is not scheduled; the failure goes to the
+   * next recovery handler, as when `maxRetries` is spent. `always` policies are unbounded by design
+   * and ignore it. Defaults to {@link DEFAULT_MAX_ELAPSED_MS}.
+   */
+  readonly maxElapsedMs?: number
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-llm-retry -->
 
