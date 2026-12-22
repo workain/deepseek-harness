@@ -25,8 +25,10 @@ import {
 import {
   assertNoActiveCompaction,
   compactSurfaceRegion,
+  MAX_OVERFLOW_BISECTIONS,
   selectCompactableRange,
 } from './region.ts'
+import type { SummaryBudget } from './region.ts'
 import { summarizeWithLlm } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 import type {
@@ -301,10 +303,21 @@ export class BasicCompactionEngine extends CompactionEngine {
         return this.compactPressure(agent, header, signal, false)
       case 'context-overflow': {
         this.ctx.get('toolResultPruner')?.pruneSession(agent.session)
-        const measurement = this.ctx.tokenMeter.measure(agent.session)
-        const range = selectCompactableRange(agent.session, measurement, 0)
+        const range = selectCompactableRange(agent.session, this.ctx.tokenMeter.measure(agent.session), 0)
         if (range === null) return null
-        return this.compactRegion(range.start, range.end, agent, signal)
+        // hc#2588 WS-D/D2: one overflow recovery sends at most MAX_OVERFLOW_BISECTIONS + 1
+        // summarization requests in total. A bisected pass covers only the older part of
+        // the span; the next pass summarizes the rest (now headed by that checkpoint),
+        // and a spent budget prunes it without a model, so the retried request shrinks.
+        const budget: SummaryBudget = { remaining: MAX_OVERFLOW_BISECTIONS + 1 }
+        let result: CompactionResult | null = null
+        for (let pass = 0; pass <= MAX_OVERFLOW_BISECTIONS; pass += 1) {
+          const next = pass === 0 ? range : selectCompactableRange(agent.session, this.ctx.tokenMeter.measure(agent.session), 0)
+          if (next === null) break
+          result = await this.compactOverflowRegion(next.start, next.end, agent, signal, budget)
+          if (result.shadowedRange.end === range.end) break
+        }
+        return result
       }
       /* v8 ignore next -- closed-union exhaustiveness guard */
       default:
@@ -392,6 +405,25 @@ export class BasicCompactionEngine extends CompactionEngine {
       end,
       agent,
       { owner: 'current-turn', stability: 'whole-surface' },
+      signal,
+    )
+  }
+
+  /** `compactRegion` for context-overflow recovery, drawing on its shared request budget. */
+  private compactOverflowRegion(
+    start: SessionSeq,
+    end: SessionSeq,
+    agent: Agent,
+    signal: AbortSignal,
+    summaryBudget: SummaryBudget,
+  ): Promise<CompactionResult> {
+    return compactSurfaceRegion(
+      this.regionDependencies(),
+      agent.session,
+      start,
+      end,
+      agent,
+      { owner: 'current-turn', stability: 'whole-surface', summaryBudget },
       signal,
     )
   }
