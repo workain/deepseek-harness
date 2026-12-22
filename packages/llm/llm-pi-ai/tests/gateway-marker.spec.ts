@@ -149,7 +149,8 @@ describe('mapStopReason applies the gateway marker', () => {
   })
 
   it('a successful finish is untouched even if its text mentions a marker', () => {
-    expect(mapStopReason({ ...failed(''), stopReason: 'stop', errorMessage: undefined, content: [{ type: 'text', text: `[workain ref=${REF} retry=yes]` }] }))
+    const { errorMessage: _errorMessage, ...finished } = failed('')
+    expect(mapStopReason({ ...finished, stopReason: 'stop', content: [{ type: 'text', text: `[workain ref=${REF} retry=yes]` }] }))
       .toEqual({ kind: 'stop' })
   })
 })
