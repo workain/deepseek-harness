@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { conform, MAX_COUNT, TurnFolder, turnIdOf, userOfSource, type TurnContext, type UsageTurnRecord } from '../src/record.ts'
+import {
+  conform, invokedSkillOf, MAX_COUNT, skillNameOf, TurnFolder, turnIdOf, userOfSource, type TurnContext, type UsageTurnRecord,
+} from '../src/record.ts'
 
 const T0 = Date.UTC(2026, 11, 9, 10, 0, 0)
 
@@ -36,6 +38,8 @@ function context(overrides: Partial<TurnContext> = {}): TurnContext {
   return {
     workspaceOf: () => 'ws-1',
     currentRoute: () => undefined,
+    sessionTitle: () => null,
+    agentPreset: () => null,
     ...overrides,
   }
 }
@@ -89,6 +93,8 @@ describe('TurnFolder', () => {
       tool_calls: { bash: 1 },
       status: 'ok',
       error_code: null,
+      session_title: null,
+      agent_preset: null,
     })
   })
 
@@ -203,6 +209,144 @@ describe('TurnFolder', () => {
   })
 })
 
+/** {@link twoStepTurn} with `extra` events inserted after the step's first assistant message. */
+function turnWith(...extra: SessionEvent[]): SessionEvent[] {
+  const events = twoStepTurn()
+  events.splice(4, 0, ...extra)
+  return events
+}
+
+function skillCall(time: number, args: string, callId = `s${time}`): SessionEvent {
+  return event(time, 'tool/call', { turn: 1, step: 1, callId, name: 'skill', arguments: args })
+}
+
+function commandRun(time: number, name: unknown): SessionEvent {
+  return event(time, 'command/run', { commandId: `cmd-${time}`, name, args: '', source: { kind: 'user' } })
+}
+
+function skillInvocation(time: number, name: string): SessionEvent {
+  return userMessage(time, { kind: 'skill-invocation', name, form: 'instructions' })
+}
+
+describe('TurnFolder: skill and command names', () => {
+  it('counts a skill tool call by the skill it loads', () => {
+    const [record] = fold(turnWith(
+      skillCall(895, '{"name":"reserves"}'),
+      skillCall(896, '{"name":"regulation-check"}'),
+      skillCall(897, '{"name":"reserves"}'),
+    ))
+    expect(record?.tool_calls).toEqual({ 'bash': 1, 'skill:reserves': 2, 'skill:regulation-check': 1 })
+  })
+
+  it.each([
+    ['no name', '{}'],
+    ['a blank name', '{"name":"  "}'],
+    ['a non-string name', '{"name":7}'],
+    ['unreadable JSON', '{"name":'],
+    ['a non-object', '"reserves"'],
+    ['null', 'null'],
+  ])('counts a skill call with %s as plain skill', (_, args) => {
+    expect(fold(turnWith(skillCall(895, args)))[0]?.tool_calls).toEqual({ bash: 1, skill: 1 })
+  })
+
+  it('reads a skill name only from string arguments', () => {
+    expect(skillNameOf({ name: 'reserves' })).toBeUndefined()
+    expect(skillNameOf(' {"name":" regulation "} ')).toBe('regulation')
+  })
+
+  it('counts a slash command run inside a turn', () => {
+    const [record] = fold(turnWith(commandRun(895, 'regulation-request')))
+    expect(record?.tool_calls).toEqual({ 'bash': 1, 'cmd:regulation-request': 1 })
+  })
+
+  it('counts a slash command run between turns in the session\'s next turn', () => {
+    const folder = new TurnFolder(context())
+    expect(folder.observe('s', commandRun(-20, 'regulation-request'))).toBeUndefined()
+    expect(folder.observe('s', commandRun(-10, 'regulation-request'))).toBeUndefined()
+    folder.observe('other', commandRun(-5, 'compact'))
+    expect(folder.openTurns).toBe(0)
+    const records = twoStepTurn().map(e => folder.observe('s', e)).filter(r => r !== undefined)
+    expect(records[0]?.tool_calls).toEqual({ 'cmd:regulation-request': 2, 'bash': 1 })
+    // Counted once: the turn after has none of them.
+    const next = twoStepTurn()
+      .map(e => ({ ...e, data: { ...(e.data as object), turn: 2 } }) as SessionEvent)
+      .map(e => folder.observe('s', e))
+      .find(r => r !== undefined)
+    expect(next?.tool_calls).toEqual({ bash: 1 })
+  })
+
+  it('drops a pending command when its session is disposed', () => {
+    const folder = new TurnFolder(context())
+    folder.observe('s', commandRun(-10, 'regulation-request'))
+    folder.forget('s')
+    const record = twoStepTurn().map(e => folder.observe('s', e)).find(r => r !== undefined)
+    expect(record?.tool_calls).toEqual({ bash: 1 })
+  })
+
+  it.each([['a blank', '  '], ['a missing', undefined], ['a non-string', 3]])('ignores a command with %s name', (_, name) => {
+    const folder = new TurnFolder(context())
+    folder.observe('s', commandRun(-10, name))
+    const record = turnWith(commandRun(895, name)).map(e => folder.observe('s', e)).find(r => r !== undefined)
+    expect(record?.tool_calls).toEqual({ bash: 1 })
+    expect(folder.observe('s', event(1, 'command/run', undefined))).toBeUndefined()
+  })
+
+  it('counts a user-invoked skill as both its command and its skill', () => {
+    const [record] = fold(turnWith(skillInvocation(12, 'reserves')))
+    expect(record?.tool_calls).toEqual({ 'cmd:reserves': 1, 'skill:reserves': 1, 'bash': 1 })
+  })
+
+  it('does not count the model reloading a skill the user just invoked, but counts a later load', () => {
+    const [record] = fold(turnWith(
+      skillInvocation(12, 'regulation'),
+      skillCall(895, '{"name":"regulation"}'),
+      skillCall(896, '{"name":"regulation"}'),
+      skillCall(897, '{"name":"reserves"}'),
+    ))
+    expect(record?.tool_calls).toEqual({ 'cmd:regulation': 1, 'skill:regulation': 2, 'skill:reserves': 1, 'bash': 1 })
+  })
+
+  it('reads a skill invocation only from a skill-invocation source with a name', () => {
+    expect(invokedSkillOf({ kind: 'skill-invocation', name: ' reserves ' })).toBe('reserves')
+    expect(invokedSkillOf({ kind: 'skill-invocation', name: ' ' })).toBeUndefined()
+    expect(invokedSkillOf({ kind: 'skill-invocation' })).toBeUndefined()
+    expect(invokedSkillOf({ kind: 'user', name: 'reserves' })).toBeUndefined()
+    expect(invokedSkillOf(null)).toBeUndefined()
+    expect(invokedSkillOf('skill-invocation')).toBeUndefined()
+  })
+
+  it('cuts an over-long skill name to the bound', () => {
+    const [record] = fold(turnWith(skillCall(895, JSON.stringify({ name: 'x'.repeat(300) }))))
+    const key = Object.keys(record?.tool_calls ?? {}).find(name => name.startsWith('skill:'))
+    expect(key).toBe(`skill:${'x'.repeat(194)}`)
+  })
+})
+
+describe('TurnFolder: session title and agent preset', () => {
+  it('sends the session title and agent preset the Host reports when the turn ends', () => {
+    const asked: string[] = []
+    const [record] = fold(twoStepTurn(), context({
+      sessionTitle: (id) => { asked.push(id); return 'Нормативка: резервы 2026 — от anna' },
+      agentPreset: () => 'methodologist',
+    }), 'svc-1')
+    expect(record).toMatchObject({ session_title: 'Нормативка: резервы 2026 — от anna', agent_preset: 'methodologist' })
+    expect(asked).toEqual(['svc-1'])
+  })
+
+  it('sends a blank title or preset as null and cuts long ones', () => {
+    const [blank] = fold(twoStepTurn(), context({ sessionTitle: () => '  ', agentPreset: () => '' }))
+    expect(blank).toMatchObject({ session_title: null, agent_preset: null })
+    const [long] = fold(twoStepTurn(), context({ sessionTitle: () => `${'т'.repeat(199)}😀😀`, agentPreset: () => 'p'.repeat(300) }))
+    expect(long?.session_title).toBe(`${'т'.repeat(199)}😀`)
+    expect(long?.agent_preset).toHaveLength(200)
+  })
+
+  it('sends a non-string title or preset as null', () => {
+    const record = conform({ ...fold(twoStepTurn())[0]!, session_title: 5 as unknown as string, agent_preset: {} as unknown as string })
+    expect(record).toMatchObject({ session_title: null, agent_preset: null })
+  })
+})
+
 describe('turnIdOf', () => {
   it('keeps a contract-safe session id readable and hashes anything else', () => {
     expect(turnIdOf('session-abc', 4)).toBe('session-abc:4')
@@ -258,6 +402,8 @@ describe('conform: every record within hc\'s per-field bounds', () => {
     routes: [{ provider: text, model: text }, { provider: 'p', model: 'm' }],
     tool_calls: { [text]: 2, read: 1 },
     error_code: text,
+    session_title: text,
+    agent_preset: text,
   })
 
   it.each([
@@ -270,7 +416,10 @@ describe('conform: every record within hc\'s per-field bounds', () => {
     expect(lone(record)).toBe(false)
     expect(roundTrips(record)).toBe(true)
     expect(Object.keys(record.tool_calls).every(key => key.isWellFormed())).toBe(true)
-    const strings = [record.session_id, record.workspace_id, record.user.dsh_user_id, record.provider, record.model, record.error_code]
+    const strings = [
+      record.session_id, record.workspace_id, record.user.dsh_user_id, record.provider, record.model, record.error_code,
+      record.session_title, record.agent_preset,
+    ]
     for (const value of strings) {
       expect(value === null || value.isWellFormed()).toBe(true)
     }

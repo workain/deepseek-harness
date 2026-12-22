@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import * as emitter from '../src/index.ts'
 
 const KEY_FILE = '{"v":1,"ws":3,"hgen":2,"key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}'
@@ -76,9 +76,10 @@ async function mount(paths: { keyFile: string; spoolDir: string; hcUrl: string }
   return ctx
 }
 
-function runTurn(ctx: Context, id: string, turn: number, principal?: object): void {
+function runTurn(ctx: Context, id: string, turn: number, principal?: object, during?: (session: Session) => void): void {
   const session = ctx.sessions.get(SessionId(id)) ?? ctx.sessions.create(SessionId(id))
   session.append('turn/start', { turn })
+  during?.(session)
   session.append('step/start', { turn, step: 1 })
   session.append('user/message', createUserMessage({
     content: [{ type: 'text', text: 'hi' }],
@@ -86,6 +87,11 @@ function runTurn(ctx: Context, id: string, turn: number, principal?: object): vo
   }), { surfaceOp: 'append' })
   session.append('step/end', { turn, step: 1 })
   session.append('turn/end', { turn, reason: { kind: 'completed' } })
+}
+
+/** Append a log-only event whose type another package declares (dsh-commands, dsh-session-title). */
+function appendLogOnly(session: Session, type: string, data: unknown): void {
+  (session.append as unknown as (type: string, data: unknown) => unknown).call(session, type, data)
 }
 
 async function until(check: () => boolean, ms = 3000): Promise<void> {
@@ -139,6 +145,93 @@ describe('workain-usage-emitter plugin', () => {
     // Listeners registered after the emitter still saw every event (cordis emit is stop-on-throw).
     expect(after).toBe(5)
     expect(lookups).toBe(1)
+  })
+
+  it('names skills and slash commands, and sends the session title and creation preset', async () => {
+    const hc = await fakeHc(() => 200)
+    const ctx = await mount({ ...home(), hcUrl: hc.url })
+    const session = ctx.sessions.create(SessionId('w6'), { meta: { agentPreset: 'accountant' } })
+    // A slash command runs outside any turn; it is counted in the session's next turn.
+    appendLogOnly(session, 'command/run', { commandId: 'cmd-1', name: 'regulation-request', args: ' x', source: { kind: 'user' } })
+    runTurn(ctx, 'w6', 1, undefined, (live) => {
+      live.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'reserves body' }],
+        source: { kind: 'skill-invocation', name: 'reserves', form: 'instructions' } as never,
+      }), { surfaceOp: 'append' })
+      live.append('tool/call', { turn: 1, step: 1, callId: 'c1' as never, name: 'skill', arguments: '{"name":"regulation-check"}' })
+      appendLogOnly(live, 'session/title', { title: 'Нормативка: резервы', messageSeqs: [], source: { kind: 'user' } })
+    })
+    appendLogOnly(session, 'session/title', { messageSeqs: [], source: { kind: 'user' } })
+    runTurn(ctx, 'w6', 2)
+    await until(() => hc.received.flatMap(r => r.body.records).length === 2)
+    const [first, second] = hc.received.flatMap(r => r.body.records)
+    expect(first).toMatchObject({
+      tool_calls: { 'cmd:regulation-request': 1, 'cmd:reserves': 1, 'skill:reserves': 1, 'skill:regulation-check': 1 },
+      session_title: 'Нормативка: резервы',
+      agent_preset: 'accountant',
+    })
+    // A title event without a title clears it.
+    expect(second).toMatchObject({ tool_calls: {}, session_title: null, agent_preset: 'accountant' })
+  })
+
+  it('reads the title once from the title service and the preset from the preset registry', async () => {
+    const hc = await fakeHc(() => 200)
+    let reads = 0
+    const ctx = await mount({ ...home(), hcUrl: hc.url }, (root) => {
+      root.provide('sessionTitle', { get: () => { reads += 1; return { title: 'Нормативка: пени' } } } as never)
+      root.provide('agentPresets', { presetForSession: () => 'methodologist' } as never)
+    })
+    runTurn(ctx, 'w7', 1)
+    runTurn(ctx, 'w7', 2)
+    await until(() => hc.received.flatMap(r => r.body.records).length === 2)
+    for (const record of hc.received.flatMap(r => r.body.records)) {
+      expect(record).toMatchObject({ session_title: 'Нормативка: пени', agent_preset: 'methodologist' })
+    }
+    expect(reads).toBe(1)
+    // The disposal edge drops the cached title: a session seen again is read afresh.
+    ctx.emit('session/disposed' as never, ctx.sessions.get(SessionId('w7')) as never)
+    runTurn(ctx, 'w7', 3)
+    await until(() => hc.received.flatMap(r => r.body.records).length === 3)
+    expect(reads).toBe(2)
+  })
+
+  it('sends null when the title service or preset registry fails or has another shape', async () => {
+    const hc = await fakeHc(() => 200)
+    const ctx = await mount({ ...home(), hcUrl: hc.url }, (root) => {
+      root.provide('sessionTitle', { get: () => { throw new Error('title broken') } } as never)
+      root.provide('agentPresets', { presetForSession: () => { throw new Error('preset broken') } } as never)
+    })
+    runTurn(ctx, 'w8', 1)
+    await until(() => hc.received.flatMap(r => r.body.records).length === 1)
+    expect(hc.received.flatMap(r => r.body.records)[0]).toMatchObject({ session_title: null, agent_preset: null })
+
+    const odd = await mount({ ...home(), hcUrl: hc.url }, (root) => {
+      root.provide('sessionTitle', 'not a service' as never)
+      root.provide('agentPresets', { presetForSession: 'not a function' } as never)
+    })
+    odd.sessions.create(SessionId('w9'), { meta: { agentPreset: 'accountant' } })
+    runTurn(odd, 'w9', 1)
+    runTurn(odd, 'w10', 1)
+    await until(() => hc.received.flatMap(r => r.body.records).length === 3)
+    expect(hc.received.flatMap(r => r.body.records).slice(1).map(r => [r.session_id, r.session_title, r.agent_preset])).toEqual([
+      ['w9', null, 'accountant'],
+      ['w10', null, null],
+    ])
+  })
+
+  it('sends null title and preset for a session the store no longer lists', async () => {
+    const hc = await fakeHc(() => 200)
+    const ctx = await mount({ ...home(), hcUrl: hc.url })
+    const ghost = { id: 'ghost' }
+    const emit = (type: string, data: unknown, time: number): void => {
+      ctx.emit('session/event' as never, ghost as never, { seq: time, time: Date.now(), type, data } as never)
+    }
+    emit('turn/start', { turn: 1 }, 1)
+    emit('step/start', { turn: 1, step: 1 }, 2)
+    emit('step/end', { turn: 1, step: 1 }, 3)
+    emit('turn/end', { turn: 1, reason: { kind: 'completed' } }, 4)
+    await until(() => hc.received.flatMap(r => r.body.records).length === 1)
+    expect(hc.received.flatMap(r => r.body.records)[0]).toMatchObject({ session_id: 'ghost', session_title: null, agent_preset: null })
   })
 
   it.each(['http://127.0.0.1:8500/?x=1', 'http://127.0.0.1:8500/#f', 'http://127.0.0.1:8500/?', 'http://127.0.0.1:8500/#', 'http://u:p@127.0.0.1:8500', 'file:///tmp'])(

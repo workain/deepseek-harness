@@ -4,7 +4,7 @@
  *
  * Listens to the session firehose (`session/event`), folds each dsh turn into one record (tokens,
  * model, time to first token, duration, steps, model and tool time, tool calls, the person who
- * prompted it, workspace, status), spools records on disk under `DSH_HOME`, and posts them in batches
+ * prompted it, workspace, session title, agent preset, status), spools records on disk under `DSH_HOME`, and posts them in batches
  * to hc signed with the Host's existing launch key. hc being down, slow or refusing only grows the
  * bounded spool; nothing here runs on the turn path beyond an in-memory fold step, and nothing is
  * ever thrown into a session.
@@ -16,7 +16,7 @@
 
 import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { parseHostKey } from '@deepseek-ai/dsh-workain-identity'
 import z from '@deepseek-ai/schemastery'
@@ -24,7 +24,10 @@ import { TurnFolder, type UsageTurnRecord } from './record.ts'
 import { UsageSender } from './sender.ts'
 import { Spool } from './spool.ts'
 
-export { CONTRACT_VERSION, conform, MAX_COUNT, MAX_FIELD_LENGTH, TurnFolder, turnIdOf, userOfSource, type UsageTurnRecord, type TurnContext } from './record.ts'
+export {
+  COMMAND_PREFIX, CONTRACT_VERSION, conform, invokedSkillOf, MAX_COUNT, MAX_FIELD_LENGTH, SKILL_PREFIX, SKILL_TOOL, skillNameOf, TurnFolder,
+  turnIdOf, userOfSource, type UsageTurnRecord, type TurnContext,
+} from './record.ts'
 export { HOST_AUTH_HEADER, SIGNING_DOMAIN, signUsageRequest } from './signer.ts'
 export { INGEST_PATH, UsageSender, type SenderOptions } from './sender.ts'
 export { Spool, type SpoolLimits } from './spool.ts'
@@ -59,6 +62,52 @@ export const Config: z<Config> = z.object({
   batchRecords: z.natural().min(1).max(500).default(500),
   requestTimeoutMs: z.natural().min(100).default(10_000),
 })
+
+/** The slice of dsh-session-title's `sessionTitle` service this plugin reads. */
+interface TitleService {
+  get(session: Session): { readonly title: string } | undefined
+}
+
+/** The slice of dsh-agent-preset-registry's `agentPresets` service this plugin reads. */
+interface PresetService {
+  presetForSession(session: Session): string | null
+}
+
+/**
+ * An optional Host service this package does not depend on (its typings live in the providing package).
+ * @param ctx - owning Host plugin Context.
+ * @param name - the service name.
+ * @param method - a method the service must have to be used.
+ * @returns the service, or `undefined` when it is not mounted or has another shape.
+ */
+function optionalService(ctx: Context, name: string, method: string): object | undefined {
+  const service = (ctx as unknown as { get(name: string): unknown }).get(name)
+  if (typeof service !== 'object' || service === null) return undefined
+  return typeof (service as Record<string, unknown>)[method] === 'function' ? service : undefined
+}
+
+/**
+ * The title a `session/title` event carries.
+ * @param data - the event's payload.
+ * @returns the title, or `null` when the payload names none.
+ */
+function titleOfEvent(data: unknown): string | null {
+  const title = (data as { title?: unknown } | undefined)?.title
+  return typeof title === 'string' ? title : null
+}
+
+/**
+ * Read an optional descriptive fact.
+ * @param read - the lookup.
+ * @returns its value, or `null` when it has none or throws.
+ */
+function orNull(read: () => string | null | undefined): string | null {
+  try {
+    return read() ?? null
+  } catch {
+    return null
+  }
+}
 
 /**
  * Mount the emitter.
@@ -97,6 +146,10 @@ export function apply(ctx: Context, config: Config): void {
     return
   }
 
+  const sessionOf = (sessionId: string): Session | undefined =>
+    ctx.get('sessions')?.list().find(candidate => String(candidate.id) === sessionId)
+  // Titles follow `session/title` events; a session first seen mid-life is read once from the title service.
+  const titles = new Map<string, string | null>()
   const folder = new TurnFolder({
     workspaceOf: (sessionId) => {
       const registry = ctx.get('workspaceRegistry')
@@ -107,9 +160,25 @@ export function apply(ctx: Context, config: Config): void {
       return null
     },
     currentRoute: (sessionId) => {
-      const session = ctx.get('sessions')?.list().find(candidate => String(candidate.id) === sessionId)
-      const config = session?.requestHeader()?.config
+      const config = sessionOf(sessionId)?.requestHeader()?.config
       return config === undefined ? undefined : { provider: config.provider, model: config.model }
+    },
+    sessionTitle: (sessionId) => {
+      const known = titles.get(sessionId)
+      if (known !== undefined) return known
+      const session = sessionOf(sessionId)
+      if (session === undefined) return null
+      // A descriptive field: a failing lookup sends null rather than losing the turn's record.
+      const title = orNull(() => (optionalService(ctx, 'sessionTitle', 'get') as TitleService | undefined)?.get(session)?.title)
+      titles.set(sessionId, title)
+      return title
+    },
+    agentPreset: (sessionId) => {
+      const session = sessionOf(sessionId)
+      if (session === undefined) return null
+      // The registry's projection follows a preset chosen after creation; without it, the creation header.
+      const registry = optionalService(ctx, 'agentPresets', 'presetForSession') as PresetService | undefined
+      return registry === undefined ? session.header.agentPreset ?? null : orNull(() => registry.presetForSession(session))
     },
   })
 
@@ -118,6 +187,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('session/event', (session, event) => {
     // cordis emit is stop-on-throw: a failure here must never reach the session or other listeners.
     try {
+      // The event type is declared by dsh-session-title, which this package does not depend on.
+      if ((event.type as string) === 'session/title') titles.set(String(session.id), titleOfEvent(event.data))
       const record = folder.observe(String(session.id), event)
       if (record !== undefined) buffered.push(record)
     } catch (error) {
@@ -129,6 +200,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.on('session/disposed', (session) => {
     folder.forget(String(session.id))
+    titles.delete(String(session.id))
   })
 
   const spoolBuffered = (): void => {

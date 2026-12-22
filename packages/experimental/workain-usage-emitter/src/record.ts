@@ -7,6 +7,13 @@
  * `deriveTurnTokenUsage`, the same exact fold the chat UI uses, so a turn whose accounting cannot be
  * proven sends `null` tokens ("not measured"), never zero.
  *
+ * `tool_calls` counts tool calls by tool name, with two refinements so skill and command use is visible per name:
+ * a call of the `skill` tool counts as `skill:<name>` (the `name` argument; plain `skill` when it is missing or
+ * unreadable), and a user-invoked slash command counts as `cmd:<name>`. A registered command (`command/run`, which
+ * dsh-commands appends outside any turn) is counted in the turn it ran in, or else in that session's next turn. A
+ * user-invoked skill (`/name` in a user message, injected by dsh-tool-skill as a `skill-invocation` user message)
+ * counts as both `cmd:<name>` and `skill:<name>`.
+ *
  * Pure: no clock, no I/O. The emitter feeds events in order and ships whatever `observe` returns.
  *
  * @module @deepseek-ai/dsh-workain-usage-emitter/src/record
@@ -26,7 +33,7 @@ export const MAX_COUNTED_NAMES = 200
 /** Longest counted name the contract accepts. */
 export const MAX_NAME_LENGTH = 200
 
-/** Longest string field the contract accepts (session id, provider, model, error code, user id). */
+/** Longest string field the contract accepts (session id, provider, model, error code, user id, title, preset). */
 export const MAX_FIELD_LENGTH = 200
 
 /** Most `routes` entries the contract accepts. */
@@ -34,6 +41,15 @@ export const MAX_ROUTES = 50
 
 /** Largest integer the contract accepts; hc rejects the whole record above it. */
 export const MAX_COUNT = 10 ** 12
+
+/** The model-facing skill loader's tool name (dsh-tool-skill). */
+export const SKILL_TOOL = 'skill'
+
+/** Prefix of a counted skill use: `skill:<name>`. */
+export const SKILL_PREFIX = 'skill:'
+
+/** Prefix of a counted slash command: `cmd:<name>`. */
+export const COMMAND_PREFIX = 'cmd:'
 
 const TURN_ID = /^[A-Za-z0-9._:@/-]{1,128}$/
 
@@ -74,6 +90,10 @@ export interface UsageTurnRecord {
   readonly tool_calls: Readonly<Record<string, number>>
   readonly status: 'ok' | 'error' | 'aborted'
   readonly error_code: string | null
+  /** The session's title when the turn ended; `null` when it has none or the Host cannot say. */
+  readonly session_title: string | null
+  /** The agent preset the session runs; `null` when none was recorded or the Host cannot say. */
+  readonly agent_preset: string | null
 }
 
 /** Host-side facts the fold cannot read from events. */
@@ -82,6 +102,10 @@ export interface TurnContext {
   readonly workspaceOf: (sessionId: string) => string | null
   /** The session's current request route, used when no attempt named one. */
   readonly currentRoute: (sessionId: string) => { readonly provider: string; readonly model: string } | undefined
+  /** The session's current title, or `null` when it has none or the Host has no title service. */
+  readonly sessionTitle: (sessionId: string) => string | null
+  /** The agent preset the session runs, or `null` when none is recorded. */
+  readonly agentPreset: (sessionId: string) => string | null
 }
 
 /** Events token-meter's fold reads; everything else is left out of the buffered copy. */
@@ -103,6 +127,8 @@ interface OpenTurn {
   toolMs: number
   readonly pendingTools: Map<string, number>
   readonly toolCalls: Map<string, number>
+  /** Skills a user invoked in this turn and already counted; a `skill` call naming one is not counted again. */
+  readonly invokedSkills: Set<string>
   user: UsageUser | null
   lastRoute: { provider: string; model: string } | undefined
 }
@@ -139,6 +165,41 @@ export function userOfSource(source: unknown): UsageUser | undefined {
 }
 
 const NO_USER: UsageUser = { hc_user_id: null, dsh_user_id: null }
+
+/**
+ * The skill a `skill` tool call loads, read from its raw JSON arguments.
+ * @param args - the call's `arguments` as the model sent them.
+ * @returns the trimmed skill name, or `undefined` when the arguments are unreadable or name none.
+ */
+export function skillNameOf(args: unknown): string | undefined {
+  if (typeof args !== 'string') return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(args)
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  const name = (parsed as { name?: unknown }).name
+  return typeof name === 'string' && name.trim().length > 0 ? name.trim() : undefined
+}
+
+/**
+ * A user's explicit skill invocation: dsh-tool-skill injects the skill body as a user message whose source is
+ * `{ kind: 'skill-invocation', name }` when the user's prompt starts a line with `/<name>`.
+ * @param source - a user message's source.
+ * @returns the invoked skill name, or `undefined` for any other message.
+ */
+export function invokedSkillOf(source: unknown): string | undefined {
+  if (typeof source !== 'object' || source === null) return undefined
+  const { kind, name } = source as { kind?: unknown; name?: unknown }
+  return kind === 'skill-invocation' && typeof name === 'string' && name.trim().length > 0 ? name.trim() : undefined
+}
+
+/** An optional free-text field: `null` when absent or blank, cut to the bound. */
+function boundedText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? cut(value, MAX_FIELD_LENGTH) : null
+}
 
 function statusOf(reason: SessionEvent<'turn/end'>['data']['reason']): Pick<UsageTurnRecord, 'status' | 'error_code'> {
   switch (reason.kind) {
@@ -241,6 +302,8 @@ export function conform(input: UsageTurnRecord): UsageTurnRecord {
     error_code: record.error_code === null || String(record.error_code).trim().length === 0
       ? null
       : cut(String(record.error_code), MAX_FIELD_LENGTH),
+    session_title: boundedText(record.session_title),
+    agent_preset: boundedText(record.agent_preset),
   }
 }
 
@@ -264,6 +327,8 @@ function iso(ms: number): string {
 /** Per-session turn folding. One instance serves every session on the Host. */
 export class TurnFolder {
   private readonly open = new Map<string, OpenTurn>()
+  /** Commands run while no turn was open, per session, counted into that session's next turn. */
+  private readonly pendingCommands = new Map<string, Map<string, number>>()
 
   /** @param context - Host-side lookups for facts events do not carry. */
   constructor(private readonly context: TurnContext) {}
@@ -276,6 +341,7 @@ export class TurnFolder {
   /** Forget a session's open turn, e.g. when the session is disposed mid-turn. */
   forget(sessionId: string): void {
     this.open.delete(sessionId)
+    this.pendingCommands.delete(sessionId)
   }
 
   /**
@@ -287,6 +353,8 @@ export class TurnFolder {
   observe(sessionId: string, event: SessionEvent): UsageTurnRecord | undefined {
     if (event.type === 'turn/start') {
       const data = (event as SessionEvent<'turn/start'>).data
+      const toolCalls = this.pendingCommands.get(sessionId) ?? new Map<string, number>()
+      this.pendingCommands.delete(sessionId)
       this.open.set(sessionId, {
         turn: data.turn,
         startTime: event.time,
@@ -297,13 +365,20 @@ export class TurnFolder {
         llmMs: 0,
         toolMs: 0,
         pendingTools: new Map(),
-        toolCalls: new Map(),
+        toolCalls,
+        invokedSkills: new Set(),
         user: null,
         lastRoute: undefined,
       })
       return undefined
     }
     const turn = this.open.get(sessionId)
+    // A slash command is appended outside any turn (dsh-commands `execute`); count it where it can land.
+    // The event type is declared by dsh-commands, which this package does not depend on.
+    if ((event.type as string) === 'command/run') {
+      this.countCommand(sessionId, turn, event.data)
+      return undefined
+    }
     // A turn that started before this emitter mounted (or before a restart) has no start: skip it.
     if (turn === undefined) return undefined
     if (ACCOUNTING_EVENTS.has(event.type)) turn.accounting.push(event)
@@ -338,15 +413,29 @@ export class TurnFolder {
         turn.openStepStart = null
         return undefined
       case 'user/message': {
+        const { source } = (event as SessionEvent<'user/message'>).data
         if (turn.user === null) {
-          const user = userOfSource((event as SessionEvent<'user/message'>).data.source)
+          const user = userOfSource(source)
           if (user !== undefined) turn.user = user
+        }
+        const skill = invokedSkillOf(source)
+        if (skill !== undefined) {
+          count(turn.toolCalls, `${COMMAND_PREFIX}${skill}`)
+          count(turn.toolCalls, `${SKILL_PREFIX}${skill}`)
+          turn.invokedSkills.add(skill)
         }
         return undefined
       }
       case 'tool/call': {
-        const { name, callId } = (event as SessionEvent<'tool/call'>).data
-        count(turn.toolCalls, name)
+        const { name, callId, arguments: args } = (event as SessionEvent<'tool/call'>).data
+        if (name === SKILL_TOOL) {
+          const skill = skillNameOf(args)
+          // The model loading a skill the user already invoked in this turn is the same use, counted once.
+          if (skill === undefined) count(turn.toolCalls, name)
+          else if (!turn.invokedSkills.delete(skill)) count(turn.toolCalls, `${SKILL_PREFIX}${skill}`)
+        } else {
+          count(turn.toolCalls, name)
+        }
         turn.pendingTools.set(callId, event.time)
         return undefined
       }
@@ -368,6 +457,23 @@ export class TurnFolder {
       default:
         return undefined
     }
+  }
+
+  /** Count a slash command in the open turn, or hold it for the session's next turn. */
+  private countCommand(sessionId: string, turn: OpenTurn | undefined, data: unknown): void {
+    const name = (data as { name?: unknown } | undefined)?.name
+    if (typeof name !== 'string' || name.trim().length === 0) return
+    const key = `${COMMAND_PREFIX}${name.trim()}`
+    if (turn !== undefined) {
+      count(turn.toolCalls, key)
+      return
+    }
+    let pending = this.pendingCommands.get(sessionId)
+    if (pending === undefined) {
+      pending = new Map()
+      this.pendingCommands.set(sessionId, pending)
+    }
+    count(pending, key)
   }
 
   private finish(sessionId: string, turn: OpenTurn, end: SessionEvent<'turn/end'>): UsageTurnRecord {
@@ -406,6 +512,8 @@ export class TurnFolder {
       tool_ms: Math.round(turn.toolMs),
       tool_calls: Object.fromEntries(turn.toolCalls),
       ...statusOf(end.data.reason),
+      session_title: this.context.sessionTitle(sessionId),
+      agent_preset: this.context.agentPreset(sessionId),
     })
   }
 }
