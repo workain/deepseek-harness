@@ -47,7 +47,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 /** Maximum time to prepare each contribution before omitting its pending actions. */
 export interface Config { resolutionTimeoutMs?: number }
 /** Validated Client menu preparation budget. */
-export const Config: z<Config> = z.object({ resolutionTimeoutMs: z.natural().min(1).default(1000) })
+// Workain: 5000 rather than upstream's 1000. Browser plugins receive no row config (WebBootEntry), so the default is
+// the only setting that reaches them; native file menus wait on a Host round trip that harness-control's door often
+// puts near one second, and past the budget their entries are dropped with a failure toast.
+export const Config: z<Config> = z.object({ resolutionTimeoutMs: z.natural().min(1).default(5000) })
 
 /** Required overlay and localization services. */
 export const inject = ['slots', 'locale', 'shortcuts']
