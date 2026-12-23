@@ -98,8 +98,8 @@ const CONTEXT_KINDS: ReadonlySet<string> = new Set(['agent-instructions', 'compa
   'repeat-tool-reminder', 'runtime-context', 'session-reference', 'skill-catalog', 'skill-invocation', 'system-prompt',
   'time-context', 'tmux-context', 'tool-goal', 'tool-registry', 'user-approval', 'working-directory'])
 
-/** Tool whose result can be the answer that a person gave while the turn waited. */
-const QUESTION_TOOL = 'ask_user_question'
+/** Tools whose result can be what a person answered while the turn waited: a question, and the review of a plan. */
+const QUESTION_TOOLS: ReadonlySet<unknown> = new Set(['ask_user_question', 'exit_plan_mode'])
 
 /**
  * Events that name a tool before it runs: a direct call, and one from code mode, whose event type this package does not
@@ -182,9 +182,9 @@ function isForeign({ source }: UserMessage): boolean {
   return !CONTEXT_KINDS.has(source.kind) && reminderSetters(source) === undefined
 }
 
-/** Whether an event names the question tool. */
+/** Whether an event names a tool that asks a person. */
 function asks(event: SessionEvent): boolean {
-  return CALL_EVENTS.has(event.type) && (event.data as { name?: unknown }).name === QUESTION_TOOL
+  return CALL_EVENTS.has(event.type) && QUESTION_TOOLS.has((event.data as { name?: unknown }).name)
 }
 
 /**

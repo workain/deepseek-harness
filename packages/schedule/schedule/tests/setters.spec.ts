@@ -79,8 +79,8 @@ function remind(agent: Agent, turn: number, ...sources: UserMessage['source'][])
 }
 
 /** The event of a message that enters the queue, without a turn that reads it. */
-const queued = (item: UserMessage['source']) => ({ target: 'next-turn' as const, start: 0,
-  inserted: [createUserMessage({ content: [{ type: 'text', text: 'x' }], source: item })] })
+const queued = (...items: UserMessage['source'][]) => ({ target: 'next-turn' as const, start: 0,
+  inserted: items.map(item => createUserMessage({ content: [{ type: 'text', text: 'x' }], source: item })) })
 
 describe('a turn that reminders started', () => {
   const inC = (turn: number) => ({ sessionId: SessionId('c'), turn })
@@ -183,6 +183,7 @@ describe('a turn that reminders started', () => {
     ['a person rated a message', 'feedback/message-put', { note: 'text' }],
     ['the goal changed', 'goal/change', { operation: 'set' }],
     ['a message of a person was queued', 'agent/inbox/spliced', queued({ kind: 'user' })],
+    ['a reminder and a message of a person were queued together', 'agent/inbox/spliced', queued(source(by('alice')) as never, { kind: 'user' })],
     ['a reminder of an older build was queued', 'agent/inbox/spliced', queued({ kind: 'schedule' })],
   ])('is named again after %s without a turn', async (_name, type, data) => {
     for (const running of [false, true]) {
@@ -213,6 +214,23 @@ describe('a turn that reminders started', () => {
       await deliver()
     }
     expect(await next()).toEqual(source([...by('alice'), inC(1)]))
+  })
+
+  it('is named once by a task that it changes twice, with other text or many events in between', async () => {
+    for (const between of [
+      (c: Agent) => { c.session.append('goal/change' as 'command/run', { operation: 'set' } as never) },
+      (c: Agent) => { for (let count = 0; count < MAX_LOOK_BACK; count += 1) c.session.append('step/start', { turn: 1, step: count } as never) },
+    ]) {
+      const pool = new MemoryMediaPool()
+      const test = await setup({ pool })
+      const c = agentFor(test.ctx, 'c')
+      const id = await test.create()
+      remind(c, 1, source(by('alice')) as never)
+      await test.ctx.agents.withInitiator(c, () => rename(test.service, id, 'one'))
+      between(c)
+      await test.ctx.agents.withInitiator(c, () => rename(test.service, id, 'two'))
+      expect(records(pool).get(id)).toMatchObject({ setBy: [...by('alice'), inC(1)] })
+    }
   })
 
   it('still passes on the setters of a reminder that somebody else set', async () => {
@@ -273,10 +291,13 @@ describe('a turn that reminders started', () => {
     expect(await test.delivered(forB.id)).toEqual(source([inB, inC(2)]))
   })
 
-  it('is named again after a turn that asked a question', async () => {
+  it.each([
+    ['tool/call', 'ask_user_question'], ['tool/call', 'exit_plan_mode'],
+    ['tool/ptc-dispatch-start', 'ask_user_question'], ['tool/ptc-dispatch-start', 'exit_plan_mode'],
+  ])('is named again after a turn that asked a person (%s %s)', async (type, name) => {
     const { c, next, deliver } = await selfEditing(await setup())
     await deliver()
-    c.session.append('tool/call', { turn: 1, name: 'ask_user_question' } as never)
+    c.session.append(type as 'tool/call', { turn: 1, name } as never)
     for (let count = 0; count < 3; count += 1) await deliver()
     expect(await next()).toEqual(source([...by('alice'), inC(1), inC(2)]))
   })
@@ -402,7 +423,7 @@ describe('who counts', () => {
   })
 
   it.each([
-    ['a question', 'ask_user_question', 'turn'], ['another tool', 'read', 'reminder'],
+    ['a question', 'ask_user_question', 'turn'], ['the review of a plan', 'exit_plan_mode', 'turn'], ['another tool', 'read', 'reminder'],
   ])('a task set after %s in a turn that a reminder started', async (_name, tool, expected) => {
     for (const nested of [false, true]) {
       const test = await setup()
