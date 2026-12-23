@@ -38,7 +38,10 @@ kind: "package-reference"
 role `{ name, resource, actions }` 是普通值，表示限定一种资源种类（`global` 或在 `TypertResourceMap` 中声明的种类）的 action 集合。binding `{ role, resource, condition? }` 在该 role 种类的一个资源上授予该 role。policy 根据预先载入内存的状态同步回答 `bindings(principal)` 与可选的 `explain(request)`。只有在每个已解析资源上都有某个 binding 指向该资源、其 role 列出该 action、且没有 condition 或 condition 放行时，请求才被放行。资源之间相互独立：`global` 上的授权不蕴含任何其他资源上的授权，任何资源也不蕴含另一个资源。condition 收到 `{ action, resource, args? }`，只对资源与 role 都匹配的 binding 调用；事件、快照与列表过滤时没有 `args`。`bindings()` 在每次 `decide()`、每次 `allows()` 判定与每次快照计算中各调用一次，不跨判定缓存，因此依赖时间的状态对下一次调用即时生效。
 
 <a id="host-callers"></a>
-Host 插件可以调用 `decide()`，把某个 principal 的访问权限应用到自己执行的工作上，例如 agent 工具。该方法只给出答案，因此由插件落实 `deny`，并提供原本由 Gateway 提供的内容：取自 Host 所信任状态的 principal，绝不取自模型或工具输入；该 action 访问的每个资源（id 为非空字符串），不访问任何资源时只给 `global`；具体调用还需按参数名提供端点的已校验参数，使 condition 读到的内容与浏览器调用一致。`decide()` 不检查资源列表，对任何已有 policy 的 principal 种类，空列表都会放行。在 Remote 调用之外运行的插件应使用 `decide()` 而非 `allows()`，后者在此处恒返回 true。
+
+Host 插件可以调用 `decide()`，把某个 principal 的访问权限应用到自己执行的工作上，例如 agent 工具。该方法只给出答案，因此由插件落实 `deny`，并提供原本由 Gateway 提供的内容：取自 Host 所信任状态的 principal，绝不取自模型或工具输入；该 action 访问的每个资源（id 为非空字符串），不访问任何资源时只给 `global`；具体调用还需按参数名提供端点的已校验参数，使 condition 读到的内容与浏览器调用一致。省略参数可能把 `deny` 变成 `allow`，因为 condition 可能在没有参数时放行，例如计算快照时。`decide()` 不检查资源列表，对任何已有 policy 的 principal 种类，空列表都会放行。在 Remote 调用之外运行的插件应使用 `decide()` 而非 `allows()`，后者在此处恒返回 true。
+
+`decide()` 返回 `allow`，并不表示直接调用 Remote 方法等同于浏览器调用：Gateway 还提供 invocation，没有它时，方法内部的每次 `allows()` 判定都返回 true。对 `global` 上的列表 action（例如 `session/list`、`session/search` 或 `workspace/follow`），`allow` 只表示该 principal 可以列出，直接调用会返回该 principal 无权查看的行。插件必须对返回的每一行以及其中嵌套的每个资源（例如 Workspace 的 Session id）调用 `decide()`，使用相同的 action 与该资源，且不带 `args`（与 `allows()` 相同），并丢弃被拒绝的内容；否则不得直接调用该方法。如果方法不只用 `allows()` 过滤结果，则不得直接调用：`session/selectModel` 用它决定是否保存 Host 级默认值。
 
 Gateway 依次从 `@Remote` 与 `@RemoteScope` 的 `resources` 读取函数、lookup 与 Host Context adapter 的 `resource` 声明、`typert.resources` 中的默认字段或 resolver 声明解析资源，解析顺序由 [API Gateway](../gateway/README.zh.md) 负责；本包不读取任何参数字段。不指明任何资源的调用只访问 `global` 资源，因此只有 `global` 级 role 能放行；把某个 action 放进 `global` 级 role，等于允许该 principal 在调用未指明的任何资源上调用它。资源非法的调用由 Gateway 以 `resource-invalid` 拒绝，不询问 `decide()`。
 

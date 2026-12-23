@@ -227,6 +227,20 @@ describe('RemoteAccessService.decide', () => {
     expect(plugin?.remoteAccess.decide(ask(GUEST, 'notes/write'))).toEqual({ kind: 'allow' })
   })
 
+  it('leaves the rows of a directly called list method for the Host plugin to decide', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    policy.hold(GUEST, { role: READER, resource: GLOBAL }, { role: SHELF_READER, resource: ROOM })
+    access.registerPolicy('test-guest', policy)
+    await expect(call(ctx, GUEST, 'rooms')).resolves.toEqual(['r1'])
+    let direct: string[] = []
+    await ctx.plugin({ inject: ['notes'], apply: (pluginCtx: Context) => { direct = (pluginCtx.get('notes') as Notes).rooms() } })
+    expect(access.decide(ask(GUEST, 'notes/rooms', GLOBAL))).toEqual({ kind: 'allow' })
+    // Without the Gateway's invocation, allows() inside the method admits every row.
+    expect(direct).toEqual(['r1', 'r2'])
+    expect(direct.filter(id => access.decide(ask(GUEST, 'notes/rooms', { kind: 'test-shelf', id })).kind === 'allow')).toEqual(['r1'])
+  })
+
   it('allows only actions a bound role lists on the resource the binding names', async () => {
     const { ctx, access } = await setup()
     const policy = new GuestPolicy()

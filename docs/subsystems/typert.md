@@ -549,7 +549,20 @@ invalidate(principal?: Principal): void
  * - `args`, for a concrete call, the endpoint's arguments by parameter
  *   name, already validated against their types, with lookup parameters as
  *   wire identities, so that conditions read what they read for a browser
- *   call.
+ *   call. A condition may allow when they are absent, as in a snapshot,
+ *   so leaving them out can turn a `deny` into an `allow`.
+ *
+ * An `allow` does not make a direct call to a Remote method equal to a
+ * browser call: the Gateway also supplies the invocation, and without it
+ * every `allows()` check inside the method answers true. An `allow` for
+ * a list action on `global` (`session/list`, `session/search`,
+ * `workspace/follow`) says only that the principal may list, and a direct
+ * call returns rows the principal may not see. The caller must decide each
+ * returned row, and each resource nested in it, with the same action on
+ * that resource and no `args`, as `allows()` does, and drop what is denied;
+ * otherwise it must not call the method directly. A method that uses
+ * `allows()` for more than filtering its result, such as
+ * `session/selectModel`, must not be called directly.
  *
  * The owner is allowed, and so is `remoteAccess/follow`: every Peer reads
  * its own snapshot. Otherwise the action is allowed only when, on every
