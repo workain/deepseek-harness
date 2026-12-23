@@ -197,7 +197,9 @@ export function createTenantAccessPolicy(
       return 'tenant-action-not-granted'
     },
 
-    // A role or display name can change between two calls of one person.
-    sameCaller: (left, right) => tenantIdentityKey(left) === tenantIdentityKey(right),
+    // A role or display name can change between two calls of one person. A recorded principal comes from a Session log,
+    // so its ids are checked here: a missing or empty one is nobody and equals no other.
+    sameCaller: (left, right) => [left.tenantId, left.subjectId, right.tenantId, right.subjectId]
+      .every((id: unknown) => typeof id === 'string' && id !== '') && tenantIdentityKey(left) === tenantIdentityKey(right),
   }
 }

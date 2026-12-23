@@ -10,7 +10,7 @@ import {
 import type { ScheduleRecord } from '../src/types.ts'
 import type { ScheduleTask } from '../src/storage.ts'
 import type { ScheduleDeliveryReceipt } from '../src/types.ts'
-import { agentFor, boundTask, harness } from './harness.ts'
+import { agentFor, boundTask, harness, nobody } from './harness.ts'
 
 const tests: Awaited<ReturnType<typeof harness>>[] = []
 const runtimes: ScheduleRuntime[] = []
@@ -31,7 +31,7 @@ async function setup(tasks: ScheduleTask[], options: Parameters<typeof harness>[
     tasks[index] = task
   })
   const changed = vi.fn<() => void>()
-  const runtime = new ScheduleRuntime(test.ctx, () => tasks, work => work(), commit, changed, LIMITS, test.resolveAgent)
+  const runtime = new ScheduleRuntime(test.ctx, () => tasks, work => work(), commit, changed, LIMITS, test.resolveAgent, nobody)
   runtimes.push(runtime)
   return { ...test, agent, followup: agent.followup, runtime, commit, changed }
 }
@@ -119,7 +119,7 @@ describe('Host Schedule timer', () => {
     expect(test.resolve).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     expect(test.resolve).toHaveBeenCalledWith(ORIGINAL)
-    expect(test.followup).toHaveBeenCalledWith(expect.objectContaining({ source: { kind: 'schedule' } }))
+    expect(test.followup).toHaveBeenCalledWith(expect.objectContaining({ source: { kind: 'schedule', setBy: [] } }))
     expect(test.flush).toHaveBeenCalled()
     expect(test.commit).toHaveBeenCalledTimes(1)
     expect(test.changed).toHaveBeenCalledTimes(1)
@@ -385,7 +385,7 @@ describe('Schedule dispatch failures and concurrent changes', () => {
     expect(test.followup).toHaveBeenCalledTimes(1)
     expect(test.flush).toHaveBeenCalledTimes(1)
     const message = test.followup.mock.calls[0]![0]
-    expect(message.source).toEqual({ kind: 'schedule' })
+    expect(message.source).toEqual({ kind: 'schedule', setBy: [] })
     expect(JSON.stringify(message.content)).toContain('Daily check')
     expect(JSON.stringify(message.content)).toContain('Interval check')
     expect(records).toEqual([
@@ -658,7 +658,7 @@ describe('Schedule dispatch failures and concurrent changes', () => {
     const failed = Promise.withResolvers<never>()
     const serial = { transact: <T>(work: () => Promise<T>) => work() }
     const transaction = vi.spyOn(serial, 'transact').mockReturnValueOnce(failed.promise)
-    const runtime = new ScheduleRuntime(test.ctx, () => [], serial.transact, async () => {}, () => {}, LIMITS, test.resolveAgent)
+    const runtime = new ScheduleRuntime(test.ctx, () => [], serial.transact, async () => {}, () => {}, LIMITS, test.resolveAgent, nobody)
     runtimes.push(runtime)
     const warning = vi.spyOn(test.ctx.logger, 'warn').mockImplementationOnce(() => { runtime.requestDrive() })
     runtime.requestDrive()
@@ -683,7 +683,8 @@ describe('Schedule dispatch failures and concurrent changes', () => {
       },
     }
     const transaction = vi.spyOn(serial, 'transact')
-    const runtime = new ScheduleRuntime(test.ctx, () => records, serial.transact, async () => {}, () => {}, LIMITS, test.resolveAgent)
+    const runtime = new ScheduleRuntime(test.ctx, () => records, serial.transact, async () => {}, () => {}, LIMITS,
+      test.resolveAgent, nobody)
     runtimes.push(runtime)
     test.ctx.effect(() => () => runtime.dispose())
     const stop = vi.spyOn(runtime, 'dispose')
@@ -727,7 +728,8 @@ describe('Schedule dispatch failures and concurrent changes', () => {
   it('drains a rejected serialization promise during disposal', async () => {
     const test = await setup([])
     const transaction = Promise.withResolvers<never>()
-    const runtime = new ScheduleRuntime(test.ctx, () => [], () => transaction.promise, async () => {}, () => {}, LIMITS, test.resolveAgent)
+    const runtime = new ScheduleRuntime(test.ctx, () => [], () => transaction.promise, async () => {}, () => {}, LIMITS,
+      test.resolveAgent, nobody)
     runtimes.push(runtime)
     runtime.requestDrive()
     const stopped = runtime.dispose()

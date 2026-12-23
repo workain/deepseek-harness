@@ -10,9 +10,9 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { createUserMessage, HarnessError, type MessageId, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { principalOf, Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import z from '@deepseek-ai/schemastery'
@@ -149,6 +149,13 @@ export class UserQuestionService extends TypertRemoteService {
     }
   }
 
+  /** Turn whose Agent asked. A model provider can repeat a call id, so the latest call with it counts. */
+  private askingTurn(session: Session, callId: ToolCallId): { sessionId: SessionId; turn: number } | undefined {
+    // oxlint-disable-next-line typescript/no-deprecated -- One read per answer; no projection carries the turn of a call.
+    const call = session.snapshotEvents().findLast(event => event.type === 'tool/call' && event.data.callId === callId)
+    return call?.type === 'tool/call' ? { sessionId: session.id, turn: call.data.turn } : undefined
+  }
+
   private continued(agent: Agent): readonly PendingUserQuestion[] {
     return this.userQuestionProjectionHandle?.stateOf(agent.session).questions.active.filter(question => question.state === 'continued') ?? []
   }
@@ -188,8 +195,14 @@ export class UserQuestionService extends TypertRemoteService {
         `the answer batch for ${callId} must name each of its ${String(question.questions.length)} questions exactly once`,
         'BAD_ANSWER')
     }
+    const principal = principalOf(this.ctx.invocation)
+    const askedIn = this.askingTurn(agent.session, callId)
     const message = createUserMessage({
-      source: { kind: 'user-question-reply', callId, outcome: 'answered' },
+      source: {
+        kind: 'user-question-reply', callId, outcome: 'answered',
+        ...(principal === undefined ? {} : { principal }),
+        ...(askedIn === undefined ? {} : { askedIn }),
+      },
       content: [{
         type: 'text',
         text: JSON.stringify({

@@ -539,7 +539,9 @@ export class SessionCommandController {
   private editedSource(message: UserMessage, caller: Principal | undefined): MessageSource {
     const { source } = message
     if (caller === undefined) return source
-    if ((source.kind === 'user' || source.kind === 'retry') && 'principal' in source && source.principal !== undefined
+    if ((source.kind === 'user' || source.kind === 'retry') && 'principal' in source
+      // A log can hold any JSON value here.
+      && typeof source.principal === 'object' && (source.principal as Principal | null) !== null
       && Object.keys(source).every(key => PROMPT_SOURCE_FIELDS.has(key))
       && this.ctx.remoteAccess.sameCaller(caller, source.principal)) {
       // The caller's role may have changed since the message was sent; the new text gets the current one.

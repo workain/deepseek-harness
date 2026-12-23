@@ -13,6 +13,7 @@ import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { ScheduleRuntime, type ScheduleRuntimeLimits } from './runtime.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from './storage.ts'
+import { actingSetters, RECORDED_ID_PREFIX, ScheduleSetters, type ScheduleSetter } from './setters.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { createScheduleRecord, updateScheduleRecord } from './update.ts'
 import {
@@ -27,6 +28,7 @@ import type {
 export type * from './client.ts'
 export { scheduleDomain } from './storage.ts'
 export type { ScheduleTask } from './storage.ts'
+export type { ScheduleAttribution, ScheduleSetter, ScheduleSettersUnknown } from './setters.ts'
 export type { RecurringOccurrence } from './domain.ts'
 export { formatScheduleLocalTime } from './domain.ts'
 export {
@@ -230,9 +232,16 @@ export class ScheduleService extends TypertRemoteService {
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
   })
 
+  /**
+   * This build names on each reminder who set its tasks. Host plugins read it, because a build without this member
+   * sends every reminder without setters, including those of new tasks.
+   */
+  readonly recordsSetters = true
+
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
   private readonly limits: ScheduleRuntimeLimits
   private readonly ready: Promise<Domain<typeof scheduleDomain>>
+  private setters!: ScheduleSetters
   private readonly initialized: PromiseLike<unknown>
   private chain: Promise<unknown> = Promise.resolve()
   private notifications: Promise<void> = Promise.resolve()
@@ -285,6 +294,7 @@ export class ScheduleService extends TypertRemoteService {
     })
     this.initialized = ctx.effect(async () => {
       const domain = await this.ready
+      this.setters = await ScheduleSetters.open(ctx)
       let cleanup: () => Promise<void>
       try {
         cleanup = ctx.effect(() => async () => {
@@ -292,10 +302,12 @@ export class ScheduleService extends TypertRemoteService {
           await this.runtime?.dispose()
           await this.chain // The chain contains failures after returning them to their callers.
           await this.notifications // Each notice contains its own delivery failure.
+          await this.setters.close()
           await domain.close()
         })
       } catch (error) {
         this.stopping = true
+        await this.setters.close()
         await domain.close()
         throw error
       }
@@ -312,7 +324,8 @@ export class ScheduleService extends TypertRemoteService {
         (sessionId) => {
           if (this.resolveWebAgent === undefined) throw new Error('schedule: no Session activation provider')
           return this.resolveWebAgent(sessionId)
-        })
+        },
+        (tasks, runBy) => this.setters.attribution(tasks, runBy))
       this.runtime.requestDrive()
       return cleanup
     })
@@ -383,7 +396,8 @@ export class ScheduleService extends TypertRemoteService {
     actorSessionId?: SessionId,
     signal?: AbortSignal,
   ): Promise<ScheduleCatalogEntry> {
-    const id = ScheduleId(`schedule-${randomUUID()}`)
+    const setters = this.acting()
+    const id = ScheduleId(`${RECORDED_ID_PREFIX}${randomUUID()}`)
     const now = Date.now()
     const record = createScheduleRecord(id, request.title, request.prompt, request.timing, now)
     const target = await this.resolveTarget(request.target ?? { kind: 'new_once' }, signal)
@@ -398,6 +412,7 @@ export class ScheduleService extends TypertRemoteService {
         createdAt, updatedAt: createdAt,
         deliveryHistory: { records: [], earlierRecordsUnavailable: false, earlierRecordsPruned: false },
       })
+      await this.setters.create(task, setters)
       await domain.table('tasks').put(id, task)
       this.emitChanged()
       this.runtime?.requestDrive()
@@ -493,10 +508,11 @@ export class ScheduleService extends TypertRemoteService {
    */
   @Remote('run')
   async run(request: ScheduleRunRequest, signal?: AbortSignal): Promise<ScheduleRunResult> {
+    const runBy = this.acting()
     await this.getDomain()
     /* v8 ignore next -- initialization installs the runtime before the domain becomes readable. */
     if (this.runtime === undefined) throw new Error('Schedule runtime is unavailable')
-    const result = await this.runtime.runNow(request.id, signal)
+    const result = await this.runtime.runNow(request.id, signal, runBy)
     if (result === undefined) return { id: request.id, code: 'schedule_not_found' }
     return result.admitted ? this.entry(result.task) : { id: request.id, code: 'schedule_execution_pending' }
   }
@@ -560,6 +576,7 @@ export class ScheduleService extends TypertRemoteService {
     if (request.action === 'update' && Object.keys(request.patch).length === 0) {
       throw new ScheduleInputError('invalid_rule', 'An update patch requires at least one field.')
     }
+    const setters = this.acting()
     const target = request.action === 'update' && request.patch.target !== undefined
       ? await this.resolveTarget(request.patch.target, signal)
       : undefined
@@ -573,6 +590,7 @@ export class ScheduleService extends TypertRemoteService {
       }
       if (request.action === 'delete') {
         await tasks.delete(request.id)
+        await this.setters.delete([request.id])
         this.emitChanged()
         this.runtime?.requestDrive()
         this.queueNotification(current, actorSessionId, 'deleted')
@@ -584,6 +602,7 @@ export class ScheduleService extends TypertRemoteService {
         signal?.throwIfAborted()
       }
       const task = revisedTask(current, request.patch, target, actorSessionId, Date.now())
+      await this.setters.edit(current, task, setters)
       await tasks.put(request.id, task)
       this.emitChanged()
       this.runtime?.requestDrive()
@@ -607,6 +626,11 @@ export class ScheduleService extends TypertRemoteService {
       // notification, not a transaction participant.
       this.ctx.logger.warn(`schedule: schedule/changed listener failed: ${String(error)}`)
     }
+  }
+
+  /** Setters of the current call; a stopping service refuses the call later and may have lost its dependencies. */
+  private acting(): readonly ScheduleSetter[] {
+    return this.stopping ? [] : actingSetters(this.ctx)
   }
 
   private async getDomain(): Promise<Domain<typeof scheduleDomain>> {
@@ -786,6 +810,7 @@ export class ScheduleService extends TypertRemoteService {
       this.emitChanged()
       throw error instanceof Error ? error : new Error(`${label}: ${String(error)}`)
     }
+    await this.setters.delete(ids)
     // Rows enumerated in this slot are present, so a non-empty batch always removed rows.
     this.emitChanged()
     if (rearm) this.runtime?.requestDrive()

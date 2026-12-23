@@ -567,7 +567,8 @@ describe('Schedule model tools', () => {
   it('withholds storage failures and keeps the stored tasks', async () => {
     const test = await setup()
     const task = await createTask(test)
-    test.pool.failNextWrites = 1
+    // The first write records who creates the task; its failure alone does not stop the creation.
+    test.pool.failNextWrites = 2
     expect(await call(test, 'schedule_create', { ...TASK, title: 'Lost' })).toEqual(INTERNAL_ERROR)
     test.pool.failNextWrites = 1
     expect(await call(test, 'schedule_edit', { id: task.id, action: 'update', title: 'Renamed' })).toEqual(INTERNAL_ERROR)

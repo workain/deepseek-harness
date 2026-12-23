@@ -6,7 +6,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { ScheduleId } from '../src/domain.ts'
 import { createRRuleScheduleRecord } from '../src/domain.ts'
 import { ScheduleRuntime } from '../src/runtime.ts'
-import { agentFor, harness, seededTask } from './harness.ts'
+import { agentFor, harness, nobody, seededTask } from './harness.ts'
 
 const active: Awaited<ReturnType<typeof harness>>[] = []
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime('2026-09-16T00:00:00Z') })
@@ -31,7 +31,7 @@ it('retries a reserved new Session identity after creation fails', async () => {
   test.createSession.mockRejectedValueOnce(new Error('temporary create failure'))
   const runtime = new ScheduleRuntime(
     test.ctx, () => [task], work => work(), async (next) => { Object.assign(task, next) }, () => {},
-    { retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000 }, test.resolveAgent,
+    { retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000 }, test.resolveAgent, nobody,
   )
   try {
     runtime.requestDrive()

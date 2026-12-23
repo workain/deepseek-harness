@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { createAfterScheduleRecord, ScheduleId } from '../src/domain.ts'
 import { ScheduleRuntime } from '../src/runtime.ts'
 import type { ScheduleTask } from '../src/storage.ts'
-import { boundTask } from './harness.ts'
+import { boundTask, nobody } from './harness.ts'
 
 it('acknowledges the real synchronous inbox splice after flush without claiming model execution', async () => {
   vi.useFakeTimers()
@@ -36,14 +36,14 @@ it('acknowledges the real synchronous inbox splice after flush without claiming 
       const commit = vi.fn(async (task: ScheduleTask) => { tasks[0] = task })
       const runtime = new ScheduleRuntime(ctx, () => tasks, work => work(), commit, () => {}, {
         retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000,
-      }, async sessionId => (await resolve(sessionId)).agent)
+      }, async sessionId => (await resolve(sessionId)).agent, nobody)
       try {
         runtime.requestDrive()
         await flushStarted.promise
         expect(resolve).toHaveBeenCalledWith(agent.session.id)
         const inserted = eventsAtFlush.flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
         expect(inserted).toHaveLength(1)
-        expect(inserted[0]?.source).toEqual({ kind: 'schedule' })
+        expect(inserted[0]?.source).toEqual({ kind: 'schedule', setBy: [] })
         expect(agent.inbox.nextTurn).toEqual(inserted)
         expect(commit).not.toHaveBeenCalled()
         expect(tasks).toEqual([seeded])
