@@ -202,6 +202,11 @@ describe('the record', () => {
     const named = await after.named()
     expect(named.settersUnknown).toBe('record-lost')
     expect(named.setBy).toContainEqual(by('bob')[0])
+    // The record fits the goal again after Bob's change, but still cannot say who is missing.
+    as(after.ctx, 'carol').goals.edit(after.agent, after.ctx.goals.get(after.agent)!, { objective: 'Three' })
+    const later = await after.named()
+    expect(later.settersUnknown).toBe('record-lost')
+    expect(later.setBy).toEqual(expect.arrayContaining(by('bob', 'carol')))
   })
 
   /** Change the goal as a build without the record does. */

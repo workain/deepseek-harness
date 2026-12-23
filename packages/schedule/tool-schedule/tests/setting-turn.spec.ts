@@ -222,7 +222,7 @@ describe('what a fired task records about who set it', () => {
       .toEqual(setBy({ sessionId: 'own', turn: alice }, { sessionId: 'own', turn: bob }))
   })
 
-  it('set in a turn that itself only a task started: the setters of that task', async () => {
+  it('set in a turn that itself only a task started: that turn and the setters of that task', async () => {
     const host = await start()
     const agent = await host.create('own')
     const turn = await ask(host, agent, 'alice', 'schedule_create', task('one', soon('FREQ=DAILY;COUNT=1')))
@@ -233,8 +233,54 @@ describe('what a fired task records about who set it', () => {
       if (message === undefined) throw new Error('nothing fired')
       return message
     }, { timeout: 15_000 })
-    expect(second.source).toEqual(setBy({ sessionId: 'own', turn }))
+    expect(second.source).toEqual(setBy({ sessionId: 'own', turn }, { sessionId: 'own', turn: turn + 1 }))
   })
+
+  it('set by each delivery of the task before it: the list does not grow', async () => {
+    const host = await start()
+    const agent = await host.create('own')
+    const turn = await ask(host, agent, 'alice', 'schedule_create', task('0', soon('FREQ=DAILY;COUNT=1')))
+    for (let count = 1; count <= 3; count += 1) {
+      host.adapter.calls.push({ name: 'schedule_create', args: () => task(String(count), soon('FREQ=DAILY;COUNT=1')) })
+      await vi.waitFor(() => { expect(fired(agent.session)).toHaveLength(count) }, { timeout: 15_000, interval: 50 })
+      await agent.whenIdle()
+    }
+    const last = await vi.waitFor(() => {
+      const message = fired(agent.session)[3]
+      if (message === undefined) throw new Error('nothing fired')
+      return message
+    }, { timeout: 15_000 })
+    expect(last.source).toEqual(setBy({ sessionId: 'own', turn }, { sessionId: 'own', turn: turn + 1 }))
+  }, 30_000)
+
+  // The person who owns `c` may be stopped by then. Without this turn, nothing in the message of `b` would lead to them.
+  it('edited by the agent of another session in a turn that only a task started, and moved later', async () => {
+    const host = await start()
+    const [b, c, d] = [await host.create('b'), await host.create('c'), await host.create('d')]
+    const setting = await ask(host, b, 'bob', 'schedule_create', task('for b', distant))
+    const [forB] = await taskIds(host.ctx)
+    const forC = async (title: string) => (await as(host.ctx, 'bob').remoteCreate({ title, prompt: title,
+      timing: { kind: 'rrule', rrule: distant }, target: { kind: 'session', sessionId: c.session.id } })).id
+    const [starting, moving] = [await forC('starts the turn'), await forC('moves later')]
+    const alice = await ask(host, c, 'alice', 'schedule_list', {})
+    host.adapter.calls.push({ name: 'schedule_edit', args: { id: forB, action: 'update', prompt: 'text from c' } },
+      { name: 'schedule_edit', args: { id: moving, action: 'update', prompt: 'text for c' } })
+    await host.ctx.schedule.run({ id: starting })
+    await firstFired(() => c.session)
+    await c.whenIdle()
+    const turn = { sessionId: 'c', turn: alice + 1 }
+    await host.ctx.schedule.run({ id: forB! })
+    const changed = await firstFired(() => b.session)
+    expect(JSON.stringify(changed.content)).toContain('text from c')
+    expect(changed.source).toEqual({ kind: 'schedule', setBy: [{ sessionId: 'b', turn: setting }, { principal: person('bob') }, turn] })
+    // Somebody else moves a task of c away from it.
+    const target: ScheduleTargetRequest = { kind: 'session', sessionId: d.session.id }
+    await as(host.ctx, 'carol').remoteEdit({ id: moving, action: 'update',
+      patch: { target, timing: { kind: 'rrule', rrule: soon('FREQ=DAILY;COUNT=1') } } })
+    const moved = await firstFired(() => d.session)
+    expect(JSON.stringify(moved.content)).toContain('text for c')
+    expect(moved.source).toEqual({ kind: 'schedule', setBy: [{ principal: person('bob') }, turn, { principal: person('carol') }] })
+  }, 30_000)
 
   // Code mode logs the outcome of a tool call when its listeners are done, which can be after the program went on.
   it('set by a program that first asks a question, in a turn that only a task started: the turn', async () => {
@@ -289,8 +335,7 @@ describe('what a fired task records about who set it', () => {
     expect((await firstFired(() => agent.session)).source).toEqual(setBy({ sessionId: 'own', turn: 1 }))
   })
 
-  // Here the task keeps the setters of the reminder. A message that came later had no part in setting it.
-  it('set in a turn that only a task started and a person joins afterwards: the setters of that task', async () => {
+  it('set in a turn that only a task started and a person joins afterwards: that turn and the setters of that task', async () => {
     const host = await start()
     const agent = await host.create('own')
     const turn = await ask(host, agent, 'alice', 'schedule_create', task('one', soon('FREQ=DAILY;COUNT=1')))
@@ -302,7 +347,7 @@ describe('what a fired task records about who set it', () => {
       return message
     }, { timeout: 15_000 })
     expect(writers(agent.session)).toEqual(['alice', 'bob'])
-    expect(second.source).toEqual(setBy({ sessionId: 'own', turn }))
+    expect(second.source).toEqual(setBy({ sessionId: 'own', turn }, { sessionId: 'own', turn: turn + 1 }))
   })
 
   it('after a restart of the Host', async () => {

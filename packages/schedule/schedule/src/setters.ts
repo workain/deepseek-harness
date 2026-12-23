@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { principalOf, RemoteError, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
@@ -34,10 +34,20 @@ export type ScheduleSetter =
   /** Non-owner Remote caller, in the form that a prompt records. */
   | { readonly principal: Principal }
 
+/** Turn that only fully attributed reminders started. */
+interface ReminderTurn {
+  readonly sessionId: SessionId
+  readonly turn: number
+  /** Turns of this Session that can stand for this one: since each of them, nothing but such reminders came in. */
+  readonly equivalent: ReadonlySet<number>
+}
+
 /** Who acts in one call. */
 export interface ActingSetters {
   /** Turn of the running Agent, or the setters that its reminders passed on. */
   readonly turn: readonly ScheduleSetter[]
+  /** The running turn, when `turn` holds the setters of its reminders. */
+  readonly reminderTurn?: ReminderTurn
   /** Remote caller; its roles are those of this moment. */
   readonly caller?: ScheduleSetter
 }
@@ -88,14 +98,23 @@ const CONTEXT_KINDS: ReadonlySet<string> = new Set(['agent-instructions', 'compa
   'repeat-tool-reminder', 'runtime-context', 'session-reference', 'skill-catalog', 'skill-invocation', 'system-prompt',
   'time-context', 'tmux-context', 'tool-goal', 'tool-registry', 'user-approval', 'working-directory'])
 
-/** Tool whose result can be the answer that a person gave while the turn waited. */
-const QUESTION_TOOL = 'ask_user_question'
+/** Tools whose result can be what a person answered while the turn waited: a question, and the review of a plan. */
+const QUESTION_TOOLS: ReadonlySet<unknown> = new Set(['ask_user_question', 'exit_plan_mode'])
 
 /**
  * Events that name a tool before it runs: a direct call, and one from code mode, whose event type this package does not
  * import. The outcome event `tool/ptc-dispatch` comes too late, because the program can set a task before it is logged.
  */
 const CALL_EVENTS: ReadonlySet<string> = new Set(['tool/call', 'tool/ptc-dispatch-start'])
+
+/**
+ * Events that hold a person's text without a message of their own. A goal's text can also come from the Agent; the event
+ * does not say so.
+ */
+const TEXT_EVENTS: ReadonlySet<string> = new Set(['command/run', 'feedback/message-put', 'feedback/record', 'goal/change'])
+
+/** Events read to find earlier turns that can stand for the running one. Beyond it, the running turn is recorded. */
+export const MAX_LOOK_BACK = 10_000
 
 /** Members of a principal that can change between two calls of one person. */
 const CHANGING_MEMBERS: ReadonlySet<string> = new Set(['roles', 'displayName'])
@@ -118,10 +137,16 @@ function withSetters(known: readonly ScheduleSetter[], added: readonly ScheduleS
 
 /**
  * Add who acts now. Only the caller replaces an earlier entry of the same person. An entry that a reminder passed on
- * was recorded for another task, at a time that nobody knows here.
+ * was recorded for another task, at a time that nobody knows here. A turn that reminders started is added beside their
+ * setters, unless the list already names a turn that can stand for it; so a task that edits itself at each delivery
+ * keeps a list of constant length.
  */
-function withActing(known: readonly ScheduleSetter[], { turn, caller }: ActingSetters): ScheduleSetter[] {
+function withActing(known: readonly ScheduleSetter[], { turn, reminderTurn, caller }: ActingSetters): ScheduleSetter[] {
   const result = withSetters(known, turn)
+  if (reminderTurn !== undefined && !result.some(other => 'sessionId' in other
+    && other.sessionId === reminderTurn.sessionId && other.turn !== undefined && reminderTurn.equivalent.has(other.turn))) {
+    result.push({ sessionId: reminderTurn.sessionId, turn: reminderTurn.turn })
+  }
   if (caller === undefined) return result
   const index = result.findIndex(other => sameSetter(other, caller))
   if (index === -1) result.push(caller)
@@ -142,34 +167,68 @@ export function actingSetters(ctx: Context): ActingSetters {
   const agent = ctx.agents.currentInitiator()
   const principal = principalOf(ctx.invocation)
   return {
-    turn: agent === undefined ? [] : agentSetters(ctx, agent),
+    ...(agent === undefined ? { turn: [] } : agentSetters(ctx, agent)),
     ...(principal === undefined ? {} : { caller: { principal } }),
   }
 }
 
+/** Setters of a reminder whose list is complete and not empty. */
+function reminderSetters(source: UserMessage['source']): readonly ScheduleSetter[] | undefined {
+  return source.kind === 'schedule' && source.settersUnknown === undefined && source.setBy?.length !== 0 ? source.setBy : undefined
+}
+
+/** Whether a message is neither context nor a reminder with a complete list. */
+function isForeign({ source }: UserMessage): boolean {
+  return !CONTEXT_KINDS.has(source.kind) && reminderSetters(source) === undefined
+}
+
+/** Whether an event names a tool that asks a person. */
+function asks(event: SessionEvent): boolean {
+  return CALL_EVENTS.has(event.type) && QUESTION_TOOLS.has((event.data as { name?: unknown }).name)
+}
+
 /**
- * Name the open turn of an Agent. A turn that only fully attributed reminders started passes their setters on instead of
- * itself, so a task that edits itself at each delivery keeps a list of constant length. A question in the turn keeps the
- * turn, because the log does not say who answered it.
+ * Name the open turn of an Agent. A turn that only fully attributed reminders started also passes their setters on. A
+ * question in the turn keeps the turn alone, because the log does not say who answered it.
  */
-function agentSetters(ctx: Context, agent: Agent): readonly ScheduleSetter[] {
-  const { openTurnStartSeq, lastTurn } = ctx.agents.turnBoundaryOf(agent.session)
-  if (openTurnStartSeq === null) return [{ sessionId: agent.session.id }]
-  const turn = { sessionId: agent.session.id, turn: lastTurn }
+function agentSetters(ctx: Context, { session }: Agent): Pick<ActingSetters, 'turn' | 'reminderTurn'> {
+  const { openTurnStartSeq, lastTurn } = ctx.agents.turnBoundaryOf(session)
+  if (openTurnStartSeq === null) return { turn: [{ sessionId: session.id }] }
+  const from = Math.min(openTurnStartSeq, Math.max(0, session.seq - MAX_LOOK_BACK))
+  // oxlint-disable-next-line typescript/no-deprecated -- Bounded read of the latest turns; no projection carries their messages.
+  const events = session.snapshotEvents(SessionLogOffset(from))
   const inherited: ScheduleSetter[] = []
-  let reminders = 0
-  // oxlint-disable-next-line typescript/no-deprecated -- Bounded read of the open turn; no projection carries its messages.
-  for (const event of agent.session.snapshotEvents(SessionLogOffset(openTurnStartSeq))) {
-    if (CALL_EVENTS.has(event.type) && (event.data as { name?: unknown }).name === QUESTION_TOOL) return [turn]
-    if (event.type !== 'user/message') continue
-    const source: UserMessage['source'] = event.data.source
-    if (CONTEXT_KINDS.has(source.kind)) continue
-    if (source.kind !== 'schedule' || source.setBy === undefined || source.settersUnknown !== undefined
-      || source.setBy.length === 0) return [turn]
-    reminders += 1
-    inherited.push(...source.setBy)
+  for (const event of events.slice(openTurnStartSeq - from)) {
+    if (asks(event) || (event.type === 'user/message' && isForeign(event.data))) {
+      return { turn: [{ sessionId: session.id, turn: lastTurn }] }
+    }
+    if (event.type === 'user/message') inherited.push(...reminderSetters(event.data.source) ?? [])
   }
-  return reminders === 0 ? [turn] : withSetters([], inherited)
+  if (inherited.length === 0) return { turn: [{ sessionId: session.id, turn: lastTurn }] }
+  return {
+    turn: withSetters([], inherited),
+    reminderTurn: { sessionId: session.id, turn: lastTurn, equivalent: equivalentTurns(events, lastTurn) },
+  }
+}
+
+/**
+ * Find the turns that can stand for the open one, from the newest event back. The search ends at the first event that
+ * can bring in anybody else, also one between two turns or a message that still waits, and at a turn without a reminder.
+ */
+function equivalentTurns(events: readonly SessionEvent[], openTurn: number): ReadonlySet<number> {
+  const turns = new Set([openTurn])
+  let reminders = 0
+  for (const event of events.toReversed()) {
+    if (asks(event) || TEXT_EVENTS.has(event.type)
+      || (event.type === 'user/message' && isForeign(event.data))
+      || (event.type === 'agent/inbox/spliced' && event.data.inserted.some(isForeign))) break
+    if (event.type === 'user/message' && reminderSetters(event.data.source) !== undefined) reminders += 1
+    if (event.type !== 'turn/start') continue
+    if (reminders === 0) break
+    turns.add(event.data.turn)
+    reminders = 0
+  }
+  return turns
 }
 
 /** Serialize a JSON value with sorted object keys. */

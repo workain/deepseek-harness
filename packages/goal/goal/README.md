@@ -126,7 +126,7 @@ This section explains how the service realizes the behavior above; the observabl
 
 A pause, completion, or block adds nobody, because it only stops work; it works also when the record cannot be written. Every change still moves the record to the new revision, and the record holds a fingerprint of the goal with its change time. So a change by a build without the record, or a crash between the event and the record in either order, shows up as `record-lost` and stays so until a new goal is created. A goal inherited by a forked session is also `record-lost`, because the record belongs to the session that set it.
 
-The records live in a storage domain of their own, because older builds refuse a `goal/change` event with an extra member. No Remote method returns them. Once a round is admitted, everyone who can read that session can read its `setBy`, including the principal. Ids of recorded goals start with `goal-p-`; a goal with another id keeps counting as `older-build`. Without the `storageDomain` service the records last until the process ends.
+The records live in a storage domain of their own, because older builds refuse a `goal/change` event with an extra member. No Remote method returns them. Once a round is admitted, everyone who can read that session can read its `setBy`, including the principal. Ids of recorded goals start with `goal-p-`; a goal with another id keeps counting as `older-build`. Without the `storageDomain` service, or when the domain cannot be opened, the records last until the process ends. The service tries to open the domain only once, so after a failure restart the Host.
 
 </details>
 
