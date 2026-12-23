@@ -209,6 +209,24 @@ describe('RemoteAccessService.decide', () => {
     })
   })
 
+  it('answers a Host plugin that asks outside any Remote invocation, with no Gateway mounted', async () => {
+    const ctx = new Context()
+    roots.push(ctx)
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(RemoteAccessService)
+    const policy = new GuestPolicy()
+    policy.hold(GUEST, { role: SHELF_WRITER, resource: ROOM })
+    ctx.remoteAccess.registerPolicy('test-guest', policy)
+    let plugin: Context | undefined
+    await ctx.plugin({ inject: ['remoteAccess'], apply: (pluginCtx: Context) => { plugin = pluginCtx } })
+    expect(plugin?.invocation).toBeUndefined()
+    const args = { request: { shelfId: 'r1', text: 'hi' } }
+    expect(plugin?.remoteAccess.decide({ ...ask(GUEST, 'notes/write', ROOM), args })).toEqual({ kind: 'allow' })
+    expect(plugin?.remoteAccess.decide(ask(GUEST, 'notes/write', ROOM2))).toEqual({ kind: 'deny', reason: 'no-allow' })
+    // The caller resolves resources: an empty list is not refused here.
+    expect(plugin?.remoteAccess.decide(ask(GUEST, 'notes/write'))).toEqual({ kind: 'allow' })
+  })
+
   it('allows only actions a bound role lists on the resource the binding names', async () => {
     const { ctx, access } = await setup()
     const policy = new GuestPolicy()
