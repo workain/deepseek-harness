@@ -521,3 +521,12 @@ describe('plugin policies a share exposes', () => {
     expect(decide(READABLE, GLOBAL)).toEqual(deny('liveshare/read-only'))
   })
 })
+
+describe('one reader across calls', () => {
+  it('is the same share and identity, whatever the display name', () => {
+    const { sameCaller } = createViewerAccessPolicy(facts())
+    expect(sameCaller?.(READER, shareViewerPrincipal('share', { ...reader, displayName: 'New name' }))).toBe(true)
+    expect(sameCaller?.(READER, shareViewerPrincipal('share', other))).toBe(false)
+    expect(sameCaller?.(READER, shareViewerPrincipal('foreign', reader))).toBe(false)
+  })
+})

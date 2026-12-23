@@ -25,6 +25,8 @@ import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-ses
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import {
   ApiSessionAgentController,
@@ -58,6 +60,12 @@ import type {
 type PromptContentCandidate =
   | SessionPromptRequest['content'][number]
   | Extract<SessionUpdateQueueRequest['action'], { readonly kind: 'edit' }>['content'][number]
+
+/**
+ * Every field `session/prompt` and the subagent `prompt` record on a message source. Any other field was added by a plugin
+ * that queued the message for the person, so the text is not only theirs.
+ */
+const PROMPT_SOURCE_FIELDS: ReadonlySet<string> = new Set(['kind', 'rpcId', 'clientTimeZone', 'principal'])
 
 /**
  * Whether prompt content carries non-whitespace text or an attachment.
@@ -445,9 +453,11 @@ export class SessionCommandController {
   /**
    * Mutate one pending Inbox occurrence, restoring an ordinary cold Agent when needed.
    * @param request - Session, queue item, and requested mutation.
+   * @param caller - the admitted non-owner caller; `undefined` for the owner and in-process code, which may edit every message.
    * @returns acknowledgement that the queue mutation was applied.
+   * @throws {RemoteError} `session/queue-item-not-yours` when `caller` edits a message it did not send itself.
    */
-  async updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
+  async updateQueue(request: SessionUpdateQueueRequest, caller?: Principal): Promise<SessionUpdateQueueValue> {
     if (request.action.kind === 'edit') {
       // oxlint-disable-next-line typescript/no-unnecessary-condition -- Remote callers can submit untyped JSON.
       if (request.action.content.some(block => block.type !== 'text')) {
@@ -499,6 +509,7 @@ export class SessionCommandController {
       case 'edit':
         agent.inbox.replace(request.itemId, freezeMessage<UserMessage>({
           ...message,
+          source: this.editedSource(message, caller),
           content: [...request.action.content],
         }))
         break
@@ -519,6 +530,22 @@ export class SessionCommandController {
         assertNever(request.action, 'queue action')
     }
     return { accepted: true }
+  }
+
+  /**
+   * The source an edited message carries. A message runs in the name of its source, so new text may
+   * keep only the caller's own.
+   */
+  private editedSource(message: UserMessage, caller: Principal | undefined): MessageSource {
+    const { source } = message
+    if (caller === undefined) return source
+    if ((source.kind === 'user' || source.kind === 'retry') && 'principal' in source && source.principal !== undefined
+      && Object.keys(source).every(key => PROMPT_SOURCE_FIELDS.has(key))
+      && this.ctx.remoteAccess.sameCaller(caller, source.principal)) {
+      // The caller's role may have changed since the message was sent; the new text gets the current one.
+      return { ...source, principal: caller }
+    }
+    throw new RemoteError('session/queue-item-not-yours', 'only the sender of a queued message can edit it', { itemId: message.id })
   }
 
   /**

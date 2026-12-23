@@ -25,6 +25,7 @@ import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts
 import type { InputState } from '../src/client/contract/input.ts'
 import { zh } from '../src/client/locales.ts'
 import { QueueDock, queueDockEntry, type QueueDockInjected, type QueueDockProps } from '../src/client/queue/QueueDock.tsx'
+import { QueueItemNotYoursError } from '../src/client/queue/not-yours.ts'
 import type { UserTextInput } from '../src/client/index.ts'
 import { createUserTextFixture } from './user-text-component-fixture.client.tsx'
 
@@ -621,6 +622,24 @@ describe('QueueDock', () => {
         content: [{ type: 'text', text: 'after' }],
       })
     })
+  })
+
+  it('says that only the sender can edit when the Host refuses somebody else, and keeps the typed text', async () => {
+    const snap = snapshotWith([row('i-theirs', 'before')])
+    const source = liveSession(snap)
+    const notify = vi.fn()
+    const updateQueue = vi.fn(() => Promise.reject(new QueueItemNotYoursError('refused')))
+    const { getByLabelText } = render(
+      <QueueDock {...kitFor(snap, { updateQueue, notify })} useSession={source.useSession} useProjection={source.useProjection} />,
+    )
+    fireEvent.click(getByLabelText('编辑排队消息'))
+    const editor = getByLabelText('编辑排队消息') as HTMLTextAreaElement
+    fireEvent.change(editor, { target: { value: 'my words' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledWith('error', '只有发送者可以编辑这条消息。你可以删除它，再发送自己的消息。')
+    })
+    expect((getByLabelText('编辑排队消息') as HTMLTextAreaElement).value).toBe('my words')
   })
 
   it('cancels an edit by button or Escape without mutating the queue', () => {

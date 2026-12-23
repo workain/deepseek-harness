@@ -30,7 +30,7 @@ import type {
 } from '@deepseek-ai/dsh-api-remote-access/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
-import { hasRole, type TenantPrincipal } from './principal.ts'
+import { hasRole, tenantIdentityKey, type TenantPrincipal } from './principal.ts'
 import type { TenantScopeFacts } from './scope.ts'
 import type { TenantBindingContributor } from './contributions.ts'
 import {
@@ -196,5 +196,8 @@ export function createTenantAccessPolicy(
       // global-only action that no tenant role lists (credentials, settings, files) lands here.
       return 'tenant-action-not-granted'
     },
+
+    // A role or display name can change between two calls of one person.
+    sameCaller: (left, right) => tenantIdentityKey(left) === tenantIdentityKey(right),
   }
 }

@@ -92,8 +92,8 @@ async function host() {
 const edit: QueueAction = { kind: 'edit', content: [{ type: 'text', text: REWRITTEN }] }
 const textOf = (message: UserMessage): string => message.content.map(block => block.type === 'text' ? block.text : '').join('')
 
-/** Every kind of message somebody other than the editor put into the queue. */
-const OTHERS: Readonly<Record<string, (agent: Agent) => UserMessage>> = {
+/** Every kind of message that no person wrote. */
+const NOTICES: Readonly<Record<string, (agent: Agent) => UserMessage>> = {
   'the end notice of a job': () => createUserMessage({
     content: [{ type: 'text', text: 'Job finished' }], source: { kind: 'tool-jobs', form: 'notice', summary: 'Job finished' } as never,
   }),
@@ -104,22 +104,114 @@ const OTHERS: Readonly<Record<string, (agent: Agent) => UserMessage>> = {
     content: [{ type: 'text', text: 'reminder' }], source: { kind: 'schedule' } as never,
   }),
 }
+const byAdmin = (source: object): (() => UserMessage) => () => createUserMessage({
+  content: [{ type: 'text', text: 'secret words' }], source: { kind: 'user', rpcId: 'r', principal: ADMIN, ...source } as never,
+})
+/** Every kind of message the member did not send. */
+const OTHERS: Readonly<Record<string, (agent: Agent) => UserMessage>> = {
+  ...NOTICES,
+  'a message of the admin': byAdmin({}),
+  'a retry of the admin': byAdmin({ kind: 'retry' }),
+  'a message without a recorded person': () => createUserMessage({ content: [{ type: 'text', text: 'local' }], source: { kind: 'user' } }),
+  'a message of the same subject in another tenant': byAdmin({ principal: { ...MEMBER, tenantId: 't2' } }),
+  'a message a plugin queued in the member\'s name': byAdmin({ principal: MEMBER, via: 'plugin', cause: { sessionId: 'other', turn: 1 } }),
+  'a message of an unknown kind that names the member': byAdmin({ kind: 'later-kind', principal: MEMBER }),
+}
+const everywhere = (messages: typeof OTHERS) => Object.keys(messages)
+  .flatMap(kind => (['next-turn', 'next-step'] as const).map(target => [kind, target] as const))
 
-describe('a waiting message that somebody else edits', () => {
-  it('does not run a member\'s text in the name of the admin who wrote the message', async () => {
-    const { prompt, update, finish } = await host()
-    const queued = await prompt(ADMIN, 'summarize the log')
-    await update(MEMBER, queued.id, edit).catch(() => undefined)
-    const taken = (await finish()).filter(message => textOf(message) === REWRITTEN)
-    expect(taken.map(message => message.source)).not.toContainEqual(queued.source)
-  })
-
-  it.each(Object.keys(OTHERS).flatMap(kind => (['next-turn', 'next-step'] as const).map(target => [kind, target] as const)))('does not run a member\'s text as %s from %s', async (kind, target) => {
+describe('editing a waiting message somebody else sent', () => {
+  it.each(everywhere(OTHERS))('is refused and changes nothing: %s in %s', async (kind, target) => {
     const { agent, update, finish } = await host()
     const queued = OTHERS[kind]!(agent)
-    agent.inbox.append(target, queued)
-    await update(MEMBER, queued.id, edit).catch(() => undefined)
-    const taken = (await finish()).filter(message => textOf(message) === REWRITTEN)
-    expect(taken.map(message => message.source)).not.toContainEqual(queued.source)
+    const before = createUserMessage({ content: [{ type: 'text', text: 'before' }], source: { kind: 'user' } })
+    const after = createUserMessage({ content: [{ type: 'text', text: 'after' }], source: { kind: 'user' } })
+    for (const message of [before, queued, after]) agent.inbox.append(target, message)
+    const inbox = structuredClone({ turn: agent.inbox.nextTurn, step: agent.inbox.nextStep })
+    const { seq } = agent.session
+    const refusal: unknown = await update(MEMBER, queued.id, edit).catch((error: unknown) => error)
+    expect(refusal).toMatchObject({ code: 'session/queue-item-not-yours', details: { itemId: queued.id } })
+    expect((refusal as Error).message).toBe('only the sender of a queued message can edit it')
+    expect((refusal as { details: unknown }).details).toEqual({ itemId: queued.id })
+    expect({ turn: agent.inbox.nextTurn, step: agent.inbox.nextStep }).toEqual(inbox)
+    expect(agent.session.seq).toBe(seq)
+    const taken = await finish()
+    expect(taken.map(textOf)).not.toContain(REWRITTEN)
+    expect(taken.find(message => message.id === queued.id)).toMatchObject({ source: queued.source, content: queued.content })
+  })
+
+  it('is refused to an admin too', async () => {
+    const { agent, prompt, update } = await host()
+    const queued = await prompt(MEMBER, 'mine')
+    await expect(update(ADMIN, queued.id, edit)).rejects.toMatchObject({ code: 'session/queue-item-not-yours' })
+    expect(agent.inbox.nextTurn).toEqual([queued])
+  })
+
+  it('stays refused after they steered it, and removing it and sending again records the new sender', async () => {
+    const { agent, prompt, update, finish } = await host()
+    const steered = await prompt(ADMIN, 'summarize the log')
+    await update(MEMBER, steered.id, { kind: 'steer' })
+    await expect(update(MEMBER, steered.id, edit)).rejects.toMatchObject({ code: 'session/queue-item-not-yours' })
+    const removed = await prompt(ADMIN, 'then stop')
+    await update(MEMBER, removed.id, { kind: 'remove' })
+    await prompt(MEMBER, REWRITTEN)
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+    const people = (await finish()).flatMap(message => 'principal' in message.source ? [[textOf(message), message.source.principal]] : [])
+    expect(people).toEqual([['summarize the log', ADMIN], [REWRITTEN, MEMBER]])
+  })
+})
+
+describe('steering and removing a waiting message somebody else sent', () => {
+  it.each(Object.keys(OTHERS))('keeps text and source: %s', async (kind) => {
+    const { agent, update, finish } = await host()
+    const steered = OTHERS[kind]!(agent)
+    const removed = OTHERS[kind]!(agent)
+    agent.inbox.append('next-turn', steered)
+    agent.inbox.append('next-turn', removed)
+    await update(MEMBER, steered.id, { kind: 'steer' })
+    expect(agent.inbox.nextStep).toEqual([steered])
+    await update(MEMBER, removed.id, { kind: 'remove' })
+    expect(agent.inbox.nextTurn).toEqual([])
+    const taken = await finish()
+    expect(taken.find(message => message.id === steered.id)).toMatchObject({ source: steered.source, content: steered.content })
+    expect(taken.some(message => message.id === removed.id)).toBe(false)
+  })
+})
+
+describe('editing one\'s own waiting message', () => {
+  const say = (text: string): QueueAction => ({ kind: 'edit', content: [{ type: 'text', text }] })
+
+  it('works several times in a row, also after somebody else steered it, and keeps id and request', async () => {
+    const { agent, prompt, update, finish } = await host()
+    const queued = await prompt(MEMBER, 'one')
+    await update(MEMBER, queued.id, say('two'))
+    await update(MEMBER, queued.id, say('three'))
+    expect(agent.inbox.nextTurn).toEqual([{ ...queued, content: [{ type: 'text', text: 'three' }] }])
+    await update(ADMIN, queued.id, { kind: 'steer' })
+    await update(MEMBER, queued.id, say('four'))
+    expect(agent.inbox.nextStep).toEqual([{ ...queued, content: [{ type: 'text', text: 'four' }] }])
+    expect((await finish()).filter(message => message.id === queued.id).map(textOf)).toEqual(['four'])
+    await expect(update(MEMBER, queued.id, say('five'))).rejects.toMatchObject({ code: 'session/queue-item-not-found' })
+  })
+
+  it.each([['tenant-admin', 'tenant-member'], ['tenant-member', 'tenant-admin']] as const)(
+    'records the current role and name after a change from %s to %s', async (from, to) => {
+      const { agent, prompt, update } = await host()
+      const queued = await prompt({ ...MEMBER, roles: [from] }, 'one')
+      const now: TenantPrincipal = { ...MEMBER, roles: [to], displayName: 'New name' }
+      await update(now, queued.id, say('two'))
+      expect(agent.inbox.nextTurn).toEqual([
+        { ...queued, content: [{ type: 'text', text: 'two' }], source: { ...queued.source, principal: now } },
+      ])
+    })
+})
+
+describe('a caller without a principal', () => {
+  it.each(Object.keys(OTHERS))('edits every message as before, and its source stays: %s', async (kind) => {
+    const { agent, update } = await host()
+    const queued = OTHERS[kind]!(agent)
+    agent.inbox.append('next-turn', queued)
+    await update({ kind: 'owner' }, queued.id, edit)
+    expect(agent.inbox.nextTurn).toEqual([{ ...queued, content: [{ type: 'text', text: REWRITTEN }] }])
   })
 })

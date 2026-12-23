@@ -13,6 +13,7 @@ import type {
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ComposerBlockRegistry } from '../src/client/input/blocks.ts'
+import { QueueItemNotYoursError } from '../src/client/queue/not-yours.ts'
 import { InputHub } from '../src/client/input/hub.ts'
 import { reportMessageSubmission } from '../src/client/input/submission-analytics.ts'
 import { ConversationController } from '../src/client/service.ts'
@@ -117,6 +118,11 @@ describe('ConversationController', () => {
     } as never)
     await expect(b.scoped.updateQueue('item-1' as never, { kind: 'steer' }))
       .rejects.toThrow('conversation.updateQueue failed: gateway/internal: broken')
+    b.updateQueue.mockResolvedValueOnce({
+      ok: false, error: new RemoteError('session/queue-item-not-yours', 'refused', { itemId: 'item-1' as MessageId }),
+    } as never)
+    await expect(b.scoped.updateQueue('item-1' as never, { kind: 'edit', content: [{ type: 'text', text: 'x' }] }))
+      .rejects.toBeInstanceOf(QueueItemNotYoursError)
     await b.runtime.dispose()
   })
 

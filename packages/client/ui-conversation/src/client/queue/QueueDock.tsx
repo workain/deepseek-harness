@@ -13,6 +13,7 @@ import type { QueueAction } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { UserTextFacts } from '../index.ts'
 import { NS } from '../locales.ts'
+import { QueueItemNotYoursError } from './not-yours.ts'
 import css from './QueueDock.module.css'
 
 const EMPTY_QUEUE = [] as const
@@ -148,8 +149,8 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
     try {
       await updateQueue(itemId, action)
       return true
-    } catch {
-      notify('error', failure)
+    } catch (error) {
+      notify('error', error instanceof QueueItemNotYoursError ? t('queue.edit.notYours') : failure)
       return false
     } finally {
       setBusy(current => current === itemId ? null : current)
