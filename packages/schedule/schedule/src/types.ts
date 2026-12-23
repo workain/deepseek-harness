@@ -600,6 +600,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'schedule/input-invalid': { readonly code: ScheduleInputErrorCode }
     /** A delivery or run reached a `session` target that the Workspace registry lists as archived. */
     'schedule/target-archived': { readonly sessionId: SessionId }
+    /** An edit was refused, because the Host cannot record who made it; a pause and a deletion still work. */
+    'schedule/setters-unavailable': Record<string, never>
   }
 }
 

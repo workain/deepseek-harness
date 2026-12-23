@@ -1,6 +1,6 @@
 /** A goal round names every turn and person that set the goal, or says that somebody is missing (workain/harness-control#2878). */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -190,8 +190,7 @@ describe('the record', () => {
 
   it.each<[string, (table: KvTable<string, object>) => Promise<unknown>]>([
     ['is missing', table => table.delete('own')],
-    ['stopped before the last change was recorded', table => table.put('own', { ...table.get('own')!, revision: 1 })],
-    ['belongs to another goal', table => table.put('own', { ...table.get('own')!, goalId: 'goal-p-other' })],
+    ['belongs to another state of the goal', table => table.put('own', { ...table.get('own')!, goal: 'other' })],
   ])('counts as lost for good when it %s', async (_name, spoil) => {
     const host = await start({ drive: false })
     const agent = await host.create()
@@ -203,6 +202,54 @@ describe('the record', () => {
     const named = await after.named()
     expect(named.settersUnknown).toBe('record-lost')
     expect(named.setBy).toContainEqual(by('bob')[0])
+  })
+
+  /** Change the goal as a build without the record does. */
+  function changeUnrecorded(host: Host, agent: Agent, change: (goals: Context['goals'], ref: GoalRef) => GoalRef): GoalRef {
+    // The service instance keeps the record; a proxy of the context reaches the same one.
+    const setters = (host.ctx.goals as unknown as { setters: { record: () => void } }).setters
+    const record = vi.spyOn(setters, 'record').mockImplementation(() => {})
+    try { return change(host.ctx.goals, host.ctx.goals.get(agent)!) } finally { record.mockRestore() }
+  }
+
+  it('counts as lost when it stopped before the last change was recorded', async () => {
+    const host = await start({ drive: false })
+    const agent = await host.create()
+    as(host.ctx, 'alice').goals.create(agent, { objective: 'Finish' })
+    const ref = changeUnrecorded(host, agent, (goals, current) => goals.edit(agent, current, { objective: 'Two' }))
+    expect(await host.ctx.goals.attribution(agent, ref)).toEqual({ setBy: [], settersUnknown: 'record-lost' })
+  })
+
+  it.each<[string, (goals: Context['goals'], agent: Agent, ref: GoalRef) => GoalRef]>([
+    ['another change', (goals, agent, ref) => goals.edit(agent, ref, { objective: 'Carol wants this' })],
+    ['the same change', (goals, agent, ref) => goals.edit(agent, ref, { objective: 'Two' })],
+  ])('counts as lost when a crash kept it but not its change, and an older build then made %s', async (_name, change) => {
+    const host = await start({ drive: false })
+    const agent = await host.create()
+    const first = as(host.ctx, 'alice').goals.create(agent, { objective: 'Finish' })
+    await host.ctx.goals.attribution(agent, first)
+    await host.ctx.sessions.flush(agent.session)
+    const log = join(host.root, 'sessions')
+    const saved = await mkdtemp(join(tmpdir(), 'dsh-goal-log-'))
+    roots.push(saved)
+    await cp(log, saved, { recursive: true })
+    const second = as(host.ctx, 'bob').goals.edit(agent, first, { objective: 'Two' })
+    expect(await host.ctx.goals.attribution(agent, second)).toEqual({ setBy: by('alice', 'bob') })
+    // The log loses its last event; the record keeps it.
+    contexts.splice(contexts.indexOf(host.ctx), 1)
+    await host.ctx.fiber.dispose()
+    await rm(log, { recursive: true })
+    await cp(saved, log, { recursive: true })
+    const after = await start({ root: host.root, drive: false })
+    const { agent: resumed } = await after.ctx.agents.resume({ resumeSessionId: SessionId('own'), agentOptions: model })
+    expect(after.ctx.goals.get(resumed)).toMatchObject({ revision: 1, objective: 'Finish' })
+    expect(await after.ctx.goals.attribution(resumed, after.ctx.goals.get(resumed)!)).toEqual({ setBy: [], settersUnknown: 'record-lost' })
+    const unrecorded = changeUnrecorded(after, resumed, (goals, ref) => change(goals, resumed, ref))
+    expect(unrecorded.revision).toBe(second.revision)
+    expect(await after.ctx.goals.attribution(resumed, unrecorded)).toEqual({ setBy: [], settersUnknown: 'record-lost' })
+    // The next recorded change does not make the list complete again.
+    const last = as(after.ctx, 'alice').goals.edit(resumed, unrecorded, { objective: 'Four' })
+    expect(await after.ctx.goals.attribution(resumed, last)).toMatchObject({ settersUnknown: 'record-lost' })
   })
 
   it('counts as lost after a restart when it could not be written', async () => {

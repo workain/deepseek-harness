@@ -25,7 +25,7 @@ import { RELATIVE_CLOCK_PERIOD_MS, useRelativeClock } from './relative-clock.ts'
 import css from './TaskManagerPage.module.css'
 
 /** Localized reason the Host refused an edit, or reason the wiring could not confirm it. */
-export type HostEditFailure = 'host.saveError' | 'host.conflict' | 'host.notFuture' | 'host.invalidRule' | 'detail.missing'
+export type HostEditFailure = 'host.saveError' | 'host.settersUnavailable' | 'host.conflict' | 'host.notFuture' | 'host.invalidRule' | 'detail.missing'
 
 /** Localized reason the Host refused a run, or reason the wiring could not confirm it. */
 export type HostRunFailure = 'host.runError' | 'host.executionPending' | 'detail.missing'

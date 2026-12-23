@@ -309,7 +309,7 @@ export class GoalService extends TypertRemoteService {
    */
   attribution(agent: Agent, ref: GoalRef): Promise<GoalAttribution> {
     this.assertLive(agent)
-    return this.setters.attribution(agent.session.id, ref)
+    return this.setters.attribution(agent.session.id, ref, this.state(agent.session))
   }
 
   /**
@@ -625,6 +625,7 @@ export class GoalService extends TypertRemoteService {
   private commit(agent: Agent, runtime: GoalRuntimeState, change: GoalChangeMeta, activation: GoalActivation): void {
     const ref = goalChangeRef(change)
     const setters = actingGoalSetters(this.ctx)
+    const previous = this.state(agent.session)
     runtime.pendingActivation = { offset: agent.session.seq, activation }
     try {
       const event = agent.session.append('goal/change', change)
@@ -633,7 +634,7 @@ export class GoalService extends TypertRemoteService {
     } finally {
       runtime.pendingActivation = undefined
     }
-    this.setters.record(agent.session.id, change, setters)
+    this.setters.record(agent.session.id, previous, change, setters)
     const goal = this.view(this.state(agent.session), runtime)
     const notification: GoalChanged = {
       operation: change.operation,

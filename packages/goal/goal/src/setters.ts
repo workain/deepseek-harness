@@ -4,6 +4,7 @@
  * The record is a Host-side domain of its own, because older builds reject a `goal/change` event with an extra member.
  * It never crosses a Remote method; only the message of a goal round names the setters.
  */
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,7 +12,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { principalOf, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { GoalAttribution, GoalChangeMeta, GoalSetter } from './domain.ts'
-import type { GoalRef } from './types.ts'
+import type { GoalProjection, GoalRef } from './types.ts'
 
 /** Id prefix of every goal whose creation recorded its setters. Older builds keep the id, so it outlives a rollback. */
 export const RECORDED_GOAL_PREFIX = 'goal-p-'
@@ -26,8 +27,8 @@ const setterSchema = z.union([
 
 const recordSchema = z.object({
   goalId: z.string().min(1),
-  /** Last recorded revision. Another build that changes the goal leaves this one behind. */
-  revision: z.number().int().positive(),
+  /** Fingerprint of the goal after the last recorded change. A change that this build did not record does not fit it. */
+  goal: z.string().min(1),
   setBy: z.array(setterSchema).max(MAX_GOAL_SETTERS),
   /** Somebody is missing from `setBy`; never reset for this goal, because nobody can tell who. */
   incomplete: z.literal(true).exactOptional(),
@@ -72,25 +73,38 @@ export function actingGoalSetters(ctx: Context): readonly GoalSetter[] {
   return [{ sessionId: agent.session.id, ...(openTurnStartSeq === null ? {} : { turn: lastTurn }) }, ...caller]
 }
 
-/** Record after one committed change; undefined when no recorded goal remains. */
+/** The members of the goal state, or of a change, that identify one change. */
+type GoalState = Pick<GoalProjection, 'goal' | 'createdAt' | 'updatedAt'>
+
+/**
+ * Identify a goal after one change. The revision alone does not: after a crash that lost the last events of the log,
+ * another change takes the same number. The change time tells two changes apart that leave the same goal.
+ */
+function fingerprint({ goal, createdAt, updatedAt }: GoalState): string {
+  return createHash('sha256').update(JSON.stringify(
+    [goal.id, goal.revision, goal.objective, goal.phase, goal.maxGoalRounds, createdAt, updatedAt])).digest('hex')
+}
+
+/** Record after one change of `previous`; undefined when no recorded goal remains. */
 function recordAfter(
-  known: GoalSettersRecord | undefined, change: GoalChangeMeta, setters: readonly GoalSetter[],
+  known: GoalSettersRecord | undefined, previous: GoalState | null, change: GoalChangeMeta, setters: readonly GoalSetter[],
 ): GoalSettersRecord | undefined {
   if (change.operation === 'clear' || !change.goal.id.startsWith(RECORDED_GOAL_PREFIX)) return undefined
-  const { id: goalId, revision } = change.goal
+  const { id: goalId } = change.goal
   const created = change.operation === 'create'
-  const complete = created || (known?.goalId === goalId && known.revision === revision - 1 && known.incomplete !== true)
+  const complete = created || (known?.goalId === goalId && previous !== null && known.goal === fingerprint(previous)
+    && known.incomplete !== true)
   const acts = created || change.operation === 'edit' || change.operation === 'resume'
   const setBy = withSetters(!created && known?.goalId === goalId ? known.setBy : [], acts ? setters : [])
   return {
-    goalId, revision, setBy: setBy.slice(0, MAX_GOAL_SETTERS),
+    goalId, goal: fingerprint(change), setBy: setBy.slice(0, MAX_GOAL_SETTERS),
     ...(complete && setBy.length <= MAX_GOAL_SETTERS ? {} : { incomplete: true as const }),
   }
 }
 
 /**
- * Setters of the current goal of every Session. The change is in the Session log first and the record follows, so after
- * a crash between them the revisions differ and the setters count as unknown.
+ * Setters of the current goal of every Session. The change is appended to the Session first, but either write can reach
+ * the disk first. After a crash between them the record does not fit the goal, and the setters count as unknown.
  */
 export class GoalSetters {
   /** Records of this process; without storage they are the only ones. */
@@ -119,14 +133,15 @@ export class GoalSetters {
   /**
    * Record one committed change behind earlier ones. A failure is logged, and the goal counts as unknown after a restart.
    * @param sessionId - Session that owns the goal.
-   * @param change - Change that its log already contains.
+   * @param previous - Goal state before the change, or null without a goal.
+   * @param change - Change that the Session already contains.
    * @param setters - Result of {@link actingGoalSetters}.
    */
-  record(sessionId: SessionId, change: GoalChangeMeta, setters: readonly GoalSetter[]): void {
+  record(sessionId: SessionId, previous: GoalState | null, change: GoalChangeMeta, setters: readonly GoalSetter[]): void {
     this.chain = this.chain.then(async () => {
       await this.open()
       const known = this.records.get(sessionId)
-      const next = recordAfter(known, change, setters)
+      const next = recordAfter(known, previous, change, setters)
       if (next === undefined) this.records.delete(sessionId)
       else this.records.set(sessionId, next)
       try {
@@ -142,15 +157,17 @@ export class GoalSetters {
   /**
    * Name everyone behind one goal revision, after all earlier changes were recorded.
    * @param sessionId - Session that owns the goal.
-   * @param ref - Current goal revision.
+   * @param ref - Goal revision to name.
+   * @param current - Current goal state of that Session, or null without a goal.
    * @returns Members of the message source.
    */
-  async attribution(sessionId: SessionId, ref: GoalRef): Promise<GoalAttribution> {
+  async attribution(sessionId: SessionId, ref: GoalRef, current: GoalState | null): Promise<GoalAttribution> {
     if (!ref.id.startsWith(RECORDED_GOAL_PREFIX)) return { setBy: [], settersUnknown: 'older-build' }
     this.chain = this.chain.then(() => this.open())
     await this.chain
     const record = this.records.get(sessionId)
-    if (record?.goalId !== ref.id || record.revision !== ref.revision) return { setBy: [], settersUnknown: 'record-lost' }
+    if (record === undefined || current?.goal.id !== ref.id || current.goal.revision !== ref.revision
+      || record.goal !== fingerprint(current)) return { setBy: [], settersUnknown: 'record-lost' }
     return { setBy: record.setBy, ...(record.incomplete === true ? { settersUnknown: 'record-lost' as const } : {}) }
   }
 

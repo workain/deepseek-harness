@@ -121,10 +121,10 @@ This section explains how the service realizes the behavior above; the observabl
 
 | Field | Meaning |
 |---|---|
-| `setBy` | `{ sessionId, turn }` for an agent's turn, or `{ principal }` for a person who used a UI. Empty when only the owner or in-process code acted. A person whose roles or display name changed keeps one entry with the newest principal; look up the current role before you give rights. |
+| `setBy` | `{ sessionId, turn }` for an agent's turn, or `{ principal }` for a person who used a UI. Empty when only the owner or in-process code acted. A person whose roles or display name changed keeps one entry with the newest principal. **Never use the recorded role: look up the current one, and give no rights if it cannot be found.** |
 | `settersUnknown` | Present when the list can be incomplete. `older-build`: a build without this record created the goal. `record-lost`: the record is missing, damaged, longer than 64 entries, or describes another revision. |
 
-A pause, completion, or block adds nobody, because it only stops work. Every change still moves the record to the new revision, so a change by a build without the record, or a crash between the event and the record, shows up as `record-lost` and stays so until a new goal is created. A goal inherited by a forked session is also `record-lost`, because the record belongs to the session that set it.
+A pause, completion, or block adds nobody, because it only stops work; it works also when the record cannot be written. Every change still moves the record to the new revision, and the record holds a fingerprint of the goal with its change time. So a change by a build without the record, or a crash between the event and the record in either order, shows up as `record-lost` and stays so until a new goal is created. A goal inherited by a forked session is also `record-lost`, because the record belongs to the session that set it.
 
 The records live in a storage domain of their own, because older builds refuse a `goal/change` event with an extra member. No Remote method returns them. Once a round is admitted, everyone who can read that session can read its `setBy`, including the principal. Ids of recorded goals start with `goal-p-`; a goal with another id keeps counting as `older-build`. Without the `storageDomain` service the records last until the process ends.
 

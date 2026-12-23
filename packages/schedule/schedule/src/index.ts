@@ -13,7 +13,7 @@ import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { ScheduleRuntime, type ScheduleRuntimeLimits } from './runtime.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from './storage.ts'
-import { actingSetters, RECORDED_ID_PREFIX, ScheduleSetters, type ScheduleSetter } from './setters.ts'
+import { actingSetters, RECORDED_ID_PREFIX, ScheduleSetters, type ActingSetters } from './setters.ts'
 import { deliveryHistoryPage } from './delivery-history.ts'
 import { createScheduleRecord, updateScheduleRecord } from './update.ts'
 import {
@@ -153,6 +153,11 @@ function throwRemoteScheduleInput(error: unknown): never {
   throw error
 }
 
+/** Whether a patch pauses a task and changes nothing else. */
+function isPauseOnly({ active, ...rest }: SchedulePatch): boolean {
+  return active === false && Object.values(rest).every(value => value === undefined)
+}
+
 /** Active tasks that deliver to one existing Session. */
 function activeSessionTasks(domain: Domain<typeof scheduleDomain>, sessionId: SessionId): ScheduleTask[] {
   return [...domain.table('tasks').entries()]
@@ -236,7 +241,7 @@ export class ScheduleService extends TypertRemoteService {
    * This build names on each reminder who set its tasks. Host plugins read it, because a build without this member
    * sends every reminder without setters, including those of new tasks.
    */
-  readonly recordsSetters = true
+  readonly recordsSetters: true = true
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
   private readonly limits: ScheduleRuntimeLimits
@@ -602,7 +607,7 @@ export class ScheduleService extends TypertRemoteService {
         signal?.throwIfAborted()
       }
       const task = revisedTask(current, request.patch, target, actorSessionId, Date.now())
-      await this.setters.edit(current, task, setters)
+      await this.setters.edit(current, task, setters, isPauseOnly(request.patch))
       await tasks.put(request.id, task)
       this.emitChanged()
       this.runtime?.requestDrive()
@@ -629,8 +634,8 @@ export class ScheduleService extends TypertRemoteService {
   }
 
   /** Setters of the current call; a stopping service refuses the call later and may have lost its dependencies. */
-  private acting(): readonly ScheduleSetter[] {
-    return this.stopping ? [] : actingSetters(this.ctx)
+  private acting(): ActingSetters {
+    return this.stopping ? { turn: [] } : actingSetters(this.ctx)
   }
 
   private async getDomain(): Promise<Domain<typeof scheduleDomain>> {
