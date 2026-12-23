@@ -69,7 +69,7 @@ Pause, completion, blocking, and clear all disarm continuation. Blocking is the 
 
 ### What survives and what does not
 
-Every accepted change is recorded durably in the session log — the only store of goal state — so goal state never depends on transient message delivery. After session resume or fork, the goal, its phase, its revisions, and its admitted-round count are all still there. Automatic continuation is the exception: an active goal is disarmed after any session-start edge, so the agent does not continue on its own until someone explicitly resumes it.
+Every accepted change is recorded durably in the session log — the only store of goal state; who set the goal is recorded beside it — so goal state never depends on transient message delivery. After session resume or fork, the goal, its phase, its revisions, and its admitted-round count are all still there. Automatic continuation is the exception: an active goal is disarmed after any session-start edge, so the agent does not continue on its own until someone explicitly resumes it.
 
 ### Observing a goal
 
@@ -94,7 +94,7 @@ This section explains how the service realizes the behavior above; the observabl
 
 ### Design
 
-- **Event-sourced state.** Every mutation appends a durable `goal/change` event (version 1) carrying the complete post-mutation snapshot; `clear` writes a revisioned tombstone. The session log is the only durable authority.
+- **Event-sourced state.** Every mutation appends a durable `goal/change` event (version 1) carrying the complete post-mutation snapshot; `clear` writes a revisioned tombstone. The session log is the only durable authority for goal state; who set a goal is a separate record (see Who set a goal).
 - **Compare-and-set mutations.** `ctx.goals` accepts only the exact live `Agent` registered under its id. `get()` returns a detached `GoalView`; mutations take a `GoalRef { id, revision }` and reject stale refs. Creation resolves the deployment default internally before committing.
 - **Activation is process-local.** `armed` and `disarmed` live in a per-session cache and are never persisted. A fresh cache and every `agent/created` edge disarm continuation even when replay finds an active durable phase; `disarm()` removes authority without writing a revision or emitting a mutation.
 - **Strict replay.** The fold derives lifecycle mutations only from `goal/change` and rejects malformed shapes, discontinuous revisions, illegal phase transitions, non-monotonic per-goal timestamps, and non-sequential admitted rounds. Positive rounds advance only on admitted goal-sourced `user/message` events, and mutation timestamps clamp against the preceding update when wall time moves backward.
@@ -107,12 +107,26 @@ This section explains how the service realizes the behavior above; the observabl
 | [`src/index.ts`](src/index.ts) | Plugin entry: `GoalService`, config schema, mutations, activation cache, projection unit |
 | [`src/domain.ts`](src/domain.ts) | Durable change payloads, `goal/changed` event, goal message-source attribution |
 | [`src/types.ts`](src/types.ts) | Pure client-safe types: `GoalView`, `GoalSnapshot`, `GoalActivationChanged`, projection-key declaration |
+| [`src/setters.ts`](src/setters.ts) | Record of who set each goal, in the storage domain `goal_setters` |
 | [`src/fold.ts`](src/fold.ts) | Strict replay fold and decoder for durable goal changes |
 | [`src/runtime.ts`](src/runtime.ts) | `GoalId` brand, `GoalError` codes, change-version constant |
 
 ### Events and attribution
 
 `goal/changed` fires after the durable event commits, with listener failures contained; the payload carries the operation, the exact ref, and the fresh view (absent for a clear tombstone). `goal/activation-changed` forwards a process-local `armed`/`disarmed` edge with the exact current ref, or no goal after a clear, without changing durable state. Admitted continuation rounds are attributed through `GoalMessageSource { goalId, revision, round }` on the `user/message` event, which the strict fold validates as the next admitted round of the current goal.
+
+### Who set a goal
+
+`ctx.goals.attribution(agent, ref)` names everyone who created, edited, or resumed one goal revision, and the round driver copies the answer into the source of each round. The service takes the setter from the running turn, or from the Remote call when no turn runs. No tool argument, request field, or text can set or change it.
+
+| Field | Meaning |
+|---|---|
+| `setBy` | `{ sessionId, turn }` for an agent's turn, or `{ principal }` for a person who used a UI. Empty when only the owner or in-process code acted. |
+| `settersUnknown` | Present when the list can be incomplete. `older-build`: a build without this record created the goal. `record-lost`: the record is missing, damaged, longer than 64 entries, or describes another revision. |
+
+A pause, completion, or block adds nobody, because it only stops work. Every change still moves the record to the new revision, so a change by a build without the record, or a crash between the event and the record, shows up as `record-lost` and stays so until a new goal is created. A goal inherited by a forked session is also `record-lost`, because the record belongs to the session that set it.
+
+The records live in a storage domain of their own, because older builds refuse a `goal/change` event with an extra member. No Remote method returns them. Once a round is admitted, everyone who can read that session can read its `setBy`, including the principal. Ids of recorded goals start with `goal-p-`; a goal with another id keeps counting as `older-build`. Without the `storageDomain` service the records last until the process ends.
 
 </details>
 

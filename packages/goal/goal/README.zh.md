@@ -69,7 +69,7 @@ pause、complete、block 和 clear 都会停用续行。block 是唯一保留策
 
 ### 什么会保留，什么不会
 
-每项被接受的变更都会持久记录到会话日志——goal 状态的唯一存储——因此 goal 状态绝不依赖临时消息投递。会话恢复或 fork 后，goal、其 phase、其 revision 与已准入 Round 数量都仍然存在。自动续行是例外：任何会话开始边界之后，`active` 的 goal 都会被停用续行——在有人显式 resume 之前，agent 不会自行继续。
+每项被接受的变更都会持久记录到会话日志——goal 状态的唯一存储，谁设置了 goal 则另行记录——因此 goal 状态绝不依赖临时消息投递。会话恢复或 fork 后，goal、其 phase、其 revision 与已准入 Round 数量都仍然存在。自动续行是例外：任何会话开始边界之后，`active` 的 goal 都会被停用续行——在有人显式 resume 之前，agent 不会自行继续。
 
 ### 观察 goal
 
@@ -94,7 +94,7 @@ view.activation                        // 'armed' | 'disarmed' — not persisted
 
 ### 设计
 
-- **事件溯源状态。** 每次变更都追加持久的 `goal/change` 事件（版本 1），携带变更后的完整快照；clear 写入带 revision 的 tombstone。会话日志是唯一的持久权威。
+- **事件溯源状态。** 每次变更都追加持久的 `goal/change` 事件（版本 1），携带变更后的完整快照；clear 写入带 revision 的 tombstone。会话日志是 goal 状态唯一的持久权威；谁设置了 goal 另行记录（见“谁设置了 goal”）。
 - **比较并设置的变更。** `ctx.goals` 只接受以对应 id 注册的完全相同的活跃 `Agent` 实例。`get()` 返回脱离状态的 `GoalView`；变更携带 `GoalRef { id, revision }` 并拒绝陈旧引用。创建在提交前于内部解析部署默认值。
 - **续行启用状态是进程本地的。** `armed` 与 `disarmed` 保存在每会话缓存中，绝不持久化。新缓存与每次 `agent/created` 边界都会停用续行，即使回放发现持久 phase 为 active；`disarm()` 移除续行权限，不写入 revision 也不发出变更事件。
 - **严格回放。** 折叠只从 `goal/change` 派生生命周期变更，并拒绝形状错误、不连续 revision、非法 phase 转换、每目标时间戳非单调，以及不连续的已准入 Round。只有已准入的来源为 goal 的 `user/message` 事件会推进正数 Round；挂钟时间倒退时，变更时间戳会限制在不早于上一次更新的值。
@@ -107,12 +107,26 @@ view.activation                        // 'armed' | 'disarmed' — not persisted
 | [`src/index.ts`](src/index.ts) | 插件入口：`GoalService`、配置 schema、变更、续行启用缓存、投影单元 |
 | [`src/domain.ts`](src/domain.ts) | 持久变更载荷、`goal/changed` 事件、goal 消息来源归属 |
 | [`src/types.ts`](src/types.ts) | 纯客户端安全类型：`GoalView`、`GoalSnapshot`、`GoalActivationChanged`、投影键声明 |
+| [`src/setters.ts`](src/setters.ts) | 每个 goal 由谁设置的记录，位于存储域 `goal_setters` |
 | [`src/fold.ts`](src/fold.ts) | 持久 goal 变更的严格回放折叠与解码器 |
 | [`src/runtime.ts`](src/runtime.ts) | `GoalId` 品牌、`GoalError` 代码、变更版本常量 |
 
 ### 事件与归属
 
 `goal/changed` 在持久事件提交后触发，监听器失败会被隔离；载荷携带操作、精确 ref 与最新视图（clear tombstone 时省略）。`goal/activation-changed` 在不改变持久状态的情况下，转发携带精确当前 ref 的进程本地 `armed`／`disarmed` 边界；clear 后则不携带 goal。已准入的续行 Round 通过 `user/message` 事件上的 `GoalMessageSource { goalId, revision, round }` 归属，严格折叠会将其验证为当前 goal 的下一个已准入 Round。
+
+### 谁设置了 goal
+
+`ctx.goals.attribution(agent, ref)` 列出创建、编辑或恢复某个 goal 修订的所有设置者，Round 驱动器会把结果复制到每个 Round 的来源中。服务从正在运行的轮次取得设置者；没有轮次运行时，从 Remote 调用取得。工具参数、请求字段和文本都无法设置或更改它。
+
+| 字段 | 含义 |
+|---|---|
+| `setBy` | agent 轮次为 `{ sessionId, turn }`，通过 UI 操作的人为 `{ principal }`。只有所有者或进程内代码操作过时为空。 |
+| `settersUnknown` | 列表可能不完整时出现。`older-build`：goal 由没有此记录的构建创建。`record-lost`：记录缺失、损坏、超过 64 项，或描述的是另一修订。 |
+
+暂停、完成和阻塞不会添加任何人，因为它们只会停止工作。每次变更仍会把记录推进到新修订，因此没有此记录的构建所做的变更，或事件与记录之间的崩溃，都会显示为 `record-lost`，并一直保持到创建新 goal 为止。fork 会话继承的 goal 也是 `record-lost`，因为记录属于设置它的会话。
+
+记录位于独立的存储域，因为旧构建会拒绝带有额外成员的 `goal/change` 事件。没有任何 Remote 方法返回这些记录。Round 获准后，所有能读取该会话的人都能读取其 `setBy`，包括其中的 principal。已记录 goal 的 id 以 `goal-p-` 开头；其他 id 的 goal 始终按 `older-build` 处理。没有 `storageDomain` 服务时，记录只保留到进程结束。
 
 </details>
 

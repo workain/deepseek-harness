@@ -1793,6 +1793,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a fresh disarmed view, or `undefined` when no goal is current.',
       },
       {
+        signature: 'attribution(agent: Agent, ref: GoalRef): Promise<GoalAttribution>',
+        description: 'Name every turn and Remote caller that created, edited, or resumed a goal, for the message of its next round. Host-only: it can contain principals.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'goal revision to name.' }],
+        returns: 'the setters after all earlier changes were recorded.',
+      },
+      {
         signature: 'create(agent: Agent, request: CreateGoalRequest): GoalView',
         description: 'Create and arm a goal. A completed goal may be replaced; every other current phase must be cleared or resumed instead.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'request', description: 'objective and optional round cap.' }],
@@ -6337,7 +6343,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CommandInvocation',
-    declaration: 'export interface CommandInvocation {\n    readonly commandId: CommandId;\n    readonly agent: Agent;\n    readonly rawInput: string;\n    readonly attachments: readonly (ImageBlock | FileBlock)[];\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface CommandInvocation {\n    readonly commandId: CommandId;\n    readonly agent: Agent;\n    readonly rawInput: string;\n    readonly attachments: readonly (ImageBlock | FileBlock)[];\n    readonly signal: AbortSignal;\n    readonly remote?: RemoteInvocation;\n}',
   },
   {
     name: 'CommandResult',
@@ -7188,6 +7194,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GoalActivationChanged {\n    readonly sessionId: SessionId;\n    readonly goal?: {\n        readonly id: GoalId;\n        readonly revision: number;\n        readonly activation: GoalActivation;\n    };\n}',
   },
   {
+    name: 'GoalAttribution',
+    declaration: 'export interface GoalAttribution {\n    readonly setBy: readonly GoalSetter[];\n    readonly settersUnknown?: \'older-build\' | \'record-lost\';\n}',
+  },
+  {
     name: 'GoalBlockReason',
     declaration: 'export interface GoalBlockReason {\n    readonly code: string;\n    readonly message: string;\n}',
   },
@@ -7210,6 +7220,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GoalRef',
     declaration: 'export interface GoalRef {\n    readonly id: GoalId;\n    readonly revision: number;\n}',
+  },
+  {
+    name: 'GoalSetter',
+    declaration: 'export type GoalSetter = {\n    readonly sessionId: SessionId;\n    readonly turn?: number;\n} | {\n    readonly principal: Principal;\n};',
   },
   {
     name: 'GoalSnapshot',
@@ -8582,6 +8596,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RemoteEventHostInfo',
     declaration: 'export interface RemoteEventHostInfo {\n    readonly home: string;\n}',
+  },
+  {
+    name: 'RemoteInvocation',
+    declaration: 'export interface RemoteInvocation {\n    readonly request: {\n        readonly namespace: string;\n        readonly method: string;\n        readonly args: Readonly<Record<string, unknown>>;\n    };\n    readonly service: string;\n    readonly peer: PeerScope;\n    readonly signal: AbortSignal;\n    readonly uplinkWindow?: RemoteUplinkWindow | undefined;\n    uplink<In = unknown>(): AsyncIterable<In>;\n}',
   },
   {
     name: 'RemoteStream',

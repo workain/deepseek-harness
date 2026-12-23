@@ -116,11 +116,29 @@ interface GoalClearChangeMeta {
 }
 ```
 
-A continuation consumer attributes each admitted user-message turn with a positive, sequential round number and the current revision; only these admitted `user/message` events advance `roundsStarted`. Replay rejects non-positive rounds, gaps, stale revisions, stopped phases, and cap overflow.
+A continuation consumer attributes each admitted user-message turn with a positive, sequential round number and the current revision; only these admitted `user/message` events advance `roundsStarted`. Replay rejects non-positive rounds, gaps, stale revisions, stopped phases, and cap overflow. `setBy` and `settersUnknown` name who created, edited, or resumed the goal.
 
 ```ts type-equiv
-/** Message attribution for admitted continuation rounds. */
-interface GoalMessageSource {
+/** One action that created, edited, or resumed a goal. */
+type GoalSetter =
+  /** Turn of the acting Agent; `turn` is absent when that Agent had no open turn. */
+  | { readonly sessionId: SessionId; readonly turn?: number }
+  /** Non-owner Remote caller, in the form that a prompt records. */
+  | { readonly principal: Principal }
+
+/** Who is behind one goal revision. Everyone who can read the Session sees it on each round. */
+interface GoalAttribution {
+  /** Known setters. Empty when only the owner or in-process code acted. */
+  readonly setBy: readonly GoalSetter[]
+  /**
+   * Present when `setBy` can be incomplete. `older-build`: a build that records nobody created the goal. `record-lost`:
+   * the record is missing, unreadable, too long, or describes another revision.
+   */
+  readonly settersUnknown?: 'older-build' | 'record-lost'
+}
+
+/** Message attribution for admitted continuation rounds. A round without `setBy` was queued by an older build. */
+interface GoalMessageSource extends Partial<GoalAttribution> {
   readonly kind: 'goal'
   readonly goalId: GoalId
   readonly revision: number
@@ -194,6 +212,15 @@ Goal service (`ctx.goals`) backed exclusively by the owning session log.
  * @returns a fresh disarmed view, or `undefined` when no goal is current.
  */
 disarm(agent: Agent): GoalView | undefined
+
+/**
+ * Name every turn and Remote caller that created, edited, or resumed a goal, for the message of its next round.
+ * Host-only: it can contain principals.
+ * @param agent - owning live agent.
+ * @param ref - goal revision to name.
+ * @returns the setters after all earlier changes were recorded.
+ */
+attribution(agent: Agent, ref: GoalRef): Promise<GoalAttribution>
 
 /**
  * Create and arm a goal. A completed goal may be replaced; every other
