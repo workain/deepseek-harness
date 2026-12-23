@@ -4,7 +4,11 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
-    'schedule': { kind: 'schedule' } & ContextFormed
+    /**
+     * A due reminder, or a notice that somebody changed a task. Only a reminder has `setBy`; one without it was queued
+     * by a build that recorded nobody. Everyone who can read the Session sees these members.
+     */
+    'schedule': { kind: 'schedule' } & Partial<ScheduleAttribution> & ContextFormed
   }
 }
 import { SessionId, type SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
@@ -21,6 +25,7 @@ import {
 } from './domain.ts'
 import { formatScheduleLocalTime } from './domain.ts'
 import { appendDelivery } from './delivery-history.ts'
+import type { ScheduleAttribution, ScheduleSetter } from './setters.ts'
 import type { ScheduleTask } from './storage.ts'
 import type { DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec } from './types.ts'
 
@@ -79,6 +84,7 @@ export class ScheduleRuntime {
    * @param changed - Publish a change that has no task write, such as an execution reaching whole-agent idle.
    * @param limits - Resolved retention and new-Session admission limits.
    * @param resolveAgent - Host fallback after embedding activation handlers delegate.
+   * @param attribution - Name everyone who set the delivered tasks or asked for this delivery.
    */
   constructor(
     private readonly ctx: Context,
@@ -88,6 +94,7 @@ export class ScheduleRuntime {
     private readonly changed: () => void,
     private readonly limits: ScheduleRuntimeLimits,
     private readonly resolveAgent: (sessionId: SessionIdType) => Promise<Agent>,
+    private readonly attribution: (tasks: readonly ScheduleTask[], runBy?: readonly ScheduleSetter[]) => ScheduleAttribution,
   ) {}
 
   /**
@@ -135,9 +142,10 @@ export class ScheduleRuntime {
    * Queue one manual execution without consuming or moving its scheduled occurrence.
    * @param id - Canonical task identity resolved again inside the shared transaction.
    * @param signal - Cancellation checked after entering the transaction and before delivery.
+   * @param runBy - Who asked for this delivery; the task does not keep them.
    * @returns Admission and task state after durable Session inbox acknowledgement, or undefined when deleted first.
    */
-  async runNow(id: ScheduleId, signal?: AbortSignal): Promise<
+  async runNow(id: ScheduleId, signal?: AbortSignal, runBy: readonly ScheduleSetter[] = []): Promise<
     { readonly task: ScheduleTask; readonly admitted: boolean } | undefined
   > {
     return this.ctx.agents.withoutInitiator(() => this.transact(async () => {
@@ -154,7 +162,8 @@ export class ScheduleRuntime {
       // Sample the occurrence after Session restoration, which can take longer than one recurrence interval.
       const occurrenceAt = new Date(Date.now()).toISOString()
       const held = task.target.kind !== 'new' ? [id] : []
-      const sent = await this.send(target.agent, renderReminderFraming({ ...task.record, scheduledAt: occurrenceAt }), held)
+      const sent = await this.send(target.agent, renderReminderFraming({ ...task.record, scheduledAt: occurrenceAt }), held,
+        this.attribution([task], runBy))
       const committed = new Set<ScheduleId>()
       try {
         const delivered = this.delivered(task, {
@@ -261,7 +270,7 @@ export class ScheduleRuntime {
         })))
         : renderReminderFraming({ ...single.task.record, scheduledAt: single.occurrence.occurrenceAt })
       const held = deliveries.filter(({ task }) => task.target.kind !== 'new').map(({ task }) => task.record.id)
-      const sent = await this.send(target.agent, text, held)
+      const sent = await this.send(target.agent, text, held, this.attribution(deliveries.map(({ task }) => task)))
       try {
         for (const { task, occurrence } of deliveries) {
           await this.commit(this.advanced(task, occurrence, {
@@ -349,8 +358,10 @@ export class ScheduleRuntime {
    * Enqueue one reminder and wait for Session persistence to acknowledge it.
    * The held tasks hold their slots from the enqueue; a failure releases them.
    */
-  private async send(agent: Agent, text: string, held: readonly ScheduleId[]): Promise<SentReminder> {
-    const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'schedule' } })
+  private async send(
+    agent: Agent, text: string, held: readonly ScheduleId[], attribution: ScheduleAttribution,
+  ): Promise<SentReminder> {
+    const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'schedule', ...attribution } })
     for (const id of held) this.executing.add(id)
     try {
       agent.followup(message)

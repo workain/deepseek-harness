@@ -3,8 +3,9 @@
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { Agent } from '@deepseek-ai/dsh-agent/types'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
-import type {} from '@deepseek-ai/dsh-session/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-session-projection/types'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 
 /** One selectable answer offered to the user. */
 export interface AskUserQuestionOption {
@@ -131,7 +132,15 @@ declare module '@deepseek-ai/dsh-llm' {
      * the question and record its answers.
      * @persistenceAttribution
      */
-    'user-question-reply': { kind: 'user-question-reply'; callId: ToolCallId; outcome: 'answered' }
+    'user-question-reply': {
+      kind: 'user-question-reply'
+      callId: ToolCallId
+      outcome: 'answered'
+      /** Non-owner Remote caller who answered. Absent for the owner and for in-process code. */
+      principal?: Principal
+      /** Turn that asked; absent in replies of older builds. */
+      askedIn?: { readonly sessionId: SessionId; readonly turn: number }
+    }
   }
 }
 

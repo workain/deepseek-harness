@@ -37,7 +37,7 @@ it('reopens Host tasks of every target kind byte-identical without activating a 
       title: 'Every run', prompt: 'Check each', timing: { kind: 'rrule', rrule: RRULE }, target: { kind: 'new', create: { agentPreset: 'reviewer' } },
     }),
   ]
-  expect(await readdir(root)).toEqual(['schedule.json'])
+  expect((await readdir(root)).sort()).toEqual(['schedule.json', 'schedule_setters'])
   const file = join(root, 'schedule.json')
   const bytes = await readFile(file, 'utf8')
   const document = storedUnit(bytes)

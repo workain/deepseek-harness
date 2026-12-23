@@ -15,7 +15,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
-import ScheduleService, { type Config } from '../src/index.ts'
+import ScheduleService, { type Config, type ScheduleAttribution } from '../src/index.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from '../src/storage.ts'
 
 import type { ScheduleCatalogEntry, ScheduleId, ScheduleRecord, ScheduleTarget } from '../src/types.ts'
@@ -232,6 +232,9 @@ export function taskTable(ctx: Context): KvTable<ScheduleId, ScheduleTask> {
   // The service opens this name with scheduleDomain; registry lookup erases that type.
   return domain.table('tasks') as KvTable<ScheduleId, ScheduleTask>
 }
+
+/** Attribution of a runtime that a test drives without the service, whose tasks nobody set. */
+export const nobody = (): ScheduleAttribution => ({ setBy: [] })
 
 /** Extract the authoritative rule from a management response for storage assertions. */
 export function recordOf(entry: ScheduleCatalogEntry): ScheduleRecord {

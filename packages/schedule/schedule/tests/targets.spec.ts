@@ -14,7 +14,7 @@ import { ScheduleId } from '../src/domain.ts'
 import { createRRuleScheduleRecord } from '../src/domain.ts'
 import { ScheduleRuntime, type ScheduleRuntimeLimits } from '../src/runtime.ts'
 import type { ScheduleTask } from '../src/storage.ts'
-import { agentFor, harness, seededTask, type HarnessAgent } from './harness.ts'
+import { agentFor, harness, nobody, seededTask, type HarnessAgent } from './harness.ts'
 
 const LIMITS: ScheduleRuntimeLimits = { retention: { days: 30, records: 200 }, newSessionIntervalMs: 3_600_000 }
 const active: Awaited<ReturnType<typeof harness>>[] = []
@@ -52,7 +52,7 @@ async function setup(tasks: ScheduleTask[], limits = LIMITS, options: Parameters
     const index = tasks.findIndex(item => item.record.id === next.record.id)
     tasks[index] = next
   })
-  const runtime = new ScheduleRuntime(test.ctx, () => tasks, work => work(), commit, () => {}, limits, test.resolveAgent)
+  const runtime = new ScheduleRuntime(test.ctx, () => tasks, work => work(), commit, () => {}, limits, test.resolveAgent, nobody)
   runtimes.push(runtime)
   return { ...test, agents, commit, runtime }
 }

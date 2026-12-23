@@ -653,7 +653,8 @@ describe('late replies', () => {
 
     expect(agent.steer).toHaveBeenCalledOnce()
     const steered = agent.steer.mock.calls[0]![0]
-    expect(steered.source).toEqual({ kind: 'user-question-reply', callId: timedCallId, outcome: 'answered' })
+    expect(steered.source).toEqual({ kind: 'user-question-reply', callId: timedCallId, outcome: 'answered',
+      askedIn: { sessionId: agent.session.id, turn: 1 } })
     expect(replyText(steered)).toEqual({
       kind: 'answer_to_pending_question', tool: 'ask_user_question', callId: timedCallId,
       questions: timedQuestions, answers: batch.answers,
@@ -661,6 +662,29 @@ describe('late replies', () => {
     agent.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [steered] })
     agent.session.append('user/message', steered, { surfaceOp: 'append' })
     expect(ctx.userQuestions.answer(agent, timedCallId, batch)).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it('names who answered late and the latest turn that asked with this call id', async () => {
+    const ctx = await timedContext()
+    const agent = liveAgent('late-author')
+    ctx.agents.enter(agent)
+    askInLog(agent, timedCallId)
+    continueInLog(agent, timedCallId)
+    agent.session.append('tool/call', {
+      turn: 4, step: 1, callId: timedCallId, name: 'ask_user_question', arguments: JSON.stringify({ questions: timedQuestions }),
+    })
+    continueInLog(agent, timedCallId)
+    const principal = { kind: 'tenant', tenantId: 'org', subjectId: 'bob', roles: ['tenant-member'] }
+    const peer = { id: 'peer', ctx, principal, interactions: 'answer', signal: new AbortController().signal, dispose: async () => {} }
+    const remote = ctx.extend({ invocation: { peer, signal: peer.signal } } as never)
+
+    expect(remote.userQuestions.answer(agent, timedCallId, { answers: [{ id: 'scope', selected: ['Tool only'] }] })).toBe(true)
+
+    expect(agent.steer.mock.calls[0]![0].source).toEqual({
+      kind: 'user-question-reply', callId: timedCallId, outcome: 'answered', principal,
+      askedIn: { sessionId: agent.session.id, turn: 4 },
+    })
     await ctx.fiber.dispose()
   })
 
@@ -681,8 +705,8 @@ describe('late replies', () => {
     expect(ctx.userQuestions.answer(agent, secondCallId, batch)).toBe(true)
     expect(ctx.userQuestions.answer(agent, timedCallId, batch)).toBe(true)
     expect(agent.queuedMessages.map(message => message.source)).toEqual([
-      { kind: 'user-question-reply', callId: secondCallId, outcome: 'answered' },
-      { kind: 'user-question-reply', callId: timedCallId, outcome: 'answered' },
+      { kind: 'user-question-reply', callId: secondCallId, outcome: 'answered', askedIn: { sessionId: agent.session.id, turn: 1 } },
+      { kind: 'user-question-reply', callId: timedCallId, outcome: 'answered', askedIn: { sessionId: agent.session.id, turn: 1 } },
     ])
     expect(agent.queuedTurns).toEqual([])
     await ctx.fiber.dispose()
