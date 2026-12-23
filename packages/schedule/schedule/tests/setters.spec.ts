@@ -10,10 +10,10 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { MemoryMediaPool } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
-import type { ScheduleAttribution, ScheduleService } from '../src/index.ts'
+import type { ScheduleAttribution, ScheduleCreateRequest, ScheduleService } from '../src/index.ts'
 import { createRRuleScheduleRecord, ScheduleId } from '../src/domain.ts'
 import type { ScheduleId as TaskId } from '../src/types.ts'
-import { MAX_SETTERS, settersDomain } from '../src/setters.ts'
+import { MAX_LOOK_BACK, MAX_SETTERS, settersDomain } from '../src/setters.ts'
 import { scheduleDomain, scheduleTaskSchema, type ScheduleTask } from '../src/storage.ts'
 import { agentFor, boundTask, gatedScheduleBackend, harness, seedTasks, taskTable } from './harness.ts'
 
@@ -69,6 +69,236 @@ function openTurn(agent: Agent, turn: number, ...sources: UserMessage['source'][
     agent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'x' }], source: item }), { surfaceOp: 'append' })
   }
 }
+
+/** End the open turn and open one that a delivered reminder starts. */
+function remind(agent: Agent, turn: number, ...sources: UserMessage['source'][]): void {
+  if (turn > 1 && agent.session.snapshotEvents().findLast(event => event.type.startsWith('turn/'))?.type === 'turn/start') {
+    agent.session.append('turn/end', { turn: turn - 1, reason: 'completed' } as never)
+  }
+  openTurn(agent, turn, ...sources)
+}
+
+/** The event of a message that enters the queue, without a turn that reads it. */
+const queued = (item: UserMessage['source']) => ({ target: 'next-turn' as const, start: 0,
+  inserted: [createUserMessage({ content: [{ type: 'text', text: 'x' }], source: item })] })
+
+describe('a turn that reminders started', () => {
+  const inC = (turn: number) => ({ sessionId: SessionId('c'), turn })
+  const inB = { sessionId: SessionId('target'), turn: 1 }
+
+  it('is named by a task of another Session that it edits', async () => {
+    const test = await setup()
+    const c = agentFor(test.ctx, 'c')
+    openTurn(test.target, 1, { kind: 'user' })
+    const id = await test.ctx.agents.withInitiator(test.target, () => test.create())
+    remind(c, 1, source([inB]) as never)
+    await test.ctx.agents.withInitiator(c, () => test.service.edit({ id, action: 'update', patch: { prompt: 'text from c' } }))
+    expect(await test.delivered(id)).toEqual(source([inB, inC(1)]))
+  })
+
+  it.each<[string, (test: Test) => NonNullable<ScheduleCreateRequest['target']>]>([
+    ['another Session', test => ({ kind: 'session', sessionId: test.target.session.id })],
+    ['its own Session', () => ({ kind: 'session', sessionId: SessionId('c') })],
+    ['one new Session', () => ({ kind: 'new_once' })],
+    ['a new Session at each delivery', () => ({ kind: 'new' })],
+  ])('is named by a task that it creates for %s', async (_name, target) => {
+    const pool = new MemoryMediaPool()
+    const test = await setup({ pool })
+    const c = agentFor(test.ctx, 'c')
+    remind(c, 1, source(by('alice')) as never)
+    const { id } = await test.ctx.agents.withInitiator(c, () => test.service.create({
+      title: 'Task', prompt: 'Prompt', timing: { kind: 'rrule', rrule: daily }, target: target(test) }))
+    expect(records(pool).get(id)).toMatchObject({ setBy: [...by('alice'), inC(1)] })
+  })
+
+  it('is named by a delivery of another Session that it asks for, and only by that one', async () => {
+    const test = await setup()
+    const c = agentFor(test.ctx, 'c')
+    const id = await test.create(as(test.ctx, 'bob'))
+    remind(c, 1, source(by('alice')) as never)
+    expect(await test.ctx.agents.withInitiator(c, () => test.delivered(id))).toEqual(source([...by('bob', 'alice'), inC(1)]))
+    expect(await test.delivered(id)).toEqual(source(by('bob')))
+  })
+
+  it.each(['the owner', 'a person', 'another agent'])('stays named when %s moves its own task to another Session later', async (mover) => {
+    const test = await setup()
+    const c = agentFor(test.ctx, 'c')
+    const { id } = await as(test.ctx, 'alice').create({ title: 'Task', prompt: 'Prompt', timing: { kind: 'rrule', rrule: daily },
+      target: { kind: 'session', sessionId: c.session.id } })
+    remind(c, 1, source(by('alice')) as never)
+    await test.ctx.agents.withInitiator(c, () => rename(test.service, id, 'edited by itself'))
+    const move = (service: ScheduleService) =>
+      service.edit({ id, action: 'update', patch: { target: { kind: 'session', sessionId: test.target.session.id } } })
+    openTurn(test.target, 1, { kind: 'user' })
+    if (mover === 'another agent') await test.ctx.agents.withInitiator(test.target, () => move(test.service))
+    else await move(mover === 'a person' ? as(test.ctx, 'bob') : test.service)
+    const added = { 'the owner': [], 'a person': by('bob'), 'another agent': [inB] }[mover]!
+    expect(await test.delivered(id)).toEqual(source([...by('alice'), inC(1), ...added]))
+  })
+
+  /** A task of c that edits itself at each delivery; returns the setters of its next message. */
+  async function selfEditing(test: Test) {
+    const c = agentFor(test.ctx, 'c')
+    test.resolve.mockResolvedValue({ agent: c })
+    const { id } = await as(test.ctx, 'alice').create({ title: 'Task', prompt: 'Prompt', timing: { kind: 'rrule', rrule: daily },
+      target: { kind: 'session', sessionId: c.session.id } })
+    let turn = 0
+    const next = async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+      await test.service.run({ id })
+      return c.followup.mock.lastCall![0].source
+    }
+    const deliver = async (...more: UserMessage['source'][]) => {
+      remind(c, turn += 1, await next(), ...more)
+      await test.ctx.agents.withInitiator(c, () => rename(test.service, id, `delivery ${String(turn)}`))
+    }
+    const other = (...sources: UserMessage['source'][]) => { remind(c, turn += 1, ...sources) }
+    return { c, next, deliver, other }
+  }
+
+  it('is named once by a task that edits itself at each delivery', async () => {
+    const { next, deliver } = await selfEditing(await setup())
+    for (let count = 0; count < 5; count += 1) await deliver()
+    expect(await next()).toEqual(source([...by('alice'), inC(1)]))
+  })
+
+  it.each<[string, UserMessage['source'][]]>([
+    ['a person wrote', [{ kind: 'user' }]],
+    ['another agent wrote', [{ kind: 'agent-message' } as never]],
+    ['a reminder came whose setters are not all known', [source(by('bob'), 'record-lost') as never]],
+    ['a reminder came that nobody set', [source([]) as never]],
+    ['a turn had only context', [{ kind: 'time-context' } as never]],
+    ['a turn had no message', []],
+  ])('is named again after %s in the Session', async (_name, sources) => {
+    const { next, deliver, other } = await selfEditing(await setup())
+    await deliver()
+    other(...sources)
+    for (let count = 0; count < 3; count += 1) await deliver()
+    expect(await next()).toEqual(source([...by('alice'), inC(1), inC(3)]))
+  })
+
+  it.each<[string, string, unknown]>([
+    ['a person used a command', 'command/run', { commandId: 'one', name: 'plan', args: 'text', source: 'user' }],
+    ['a person left feedback', 'feedback/record', { text: 'text' }],
+    ['a person rated a message', 'feedback/message-put', { note: 'text' }],
+    ['the goal changed', 'goal/change', { operation: 'set' }],
+    ['a message of a person was queued', 'agent/inbox/spliced', queued({ kind: 'user' })],
+    ['a reminder of an older build was queued', 'agent/inbox/spliced', queued({ kind: 'schedule' })],
+  ])('is named again after %s without a turn', async (_name, type, data) => {
+    for (const running of [false, true]) {
+      const { c, next, deliver } = await selfEditing(await setup())
+      await deliver()
+      if (!running) c.session.append('turn/end', { turn: 1, reason: 'completed' } as never)
+      c.session.append(type as 'command/run', data as never)
+      for (let count = 0; count < 3; count += 1) await deliver()
+      expect(await next()).toEqual(source([...by('alice'), inC(1), inC(2)]))
+    }
+  })
+
+  it.each<[string, UserMessage['source']]>([
+    ['a person', { kind: 'user' }], ['a late answer', { kind: 'user-question-reply' } as never], ['another agent', { kind: 'agent-message' } as never],
+  ])('is named again after a message of %s joined the turn', async (_name, joined) => {
+    const { c, next, deliver } = await selfEditing(await setup())
+    await deliver()
+    c.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'x' }], source: joined }), { surfaceOp: 'append' })
+    for (let count = 0; count < 3; count += 1) await deliver()
+    expect(await next()).toEqual(source([...by('alice'), inC(1), inC(2)]))
+  })
+
+  it('is named once although its reminders and context pass through the queue', async () => {
+    const { c, next, deliver } = await selfEditing(await setup())
+    for (let count = 0; count < 3; count += 1) {
+      c.session.append('agent/inbox/spliced', queued(await next()))
+      c.session.append('agent/inbox/spliced', queued({ kind: 'time-context' } as never))
+      await deliver()
+    }
+    expect(await next()).toEqual(source([...by('alice'), inC(1)]))
+  })
+
+  it('still passes on the setters of a reminder that somebody else set', async () => {
+    const test = await setup()
+    const { next, deliver } = await selfEditing(test)
+    await deliver()
+    await deliver(source(by('bob')) as never)
+    expect(await next()).toEqual(source([...by('alice'), inC(1), ...by('bob')]))
+  })
+
+  it('is named again when the earlier turn is too far back', async () => {
+    const { c, next, deliver } = await selfEditing(await setup())
+    await deliver()
+    for (let count = 0; count < MAX_LOOK_BACK; count += 1) c.session.append('step/start', { turn: 1, step: count } as never)
+    for (let count = 0; count < 3; count += 1) await deliver()
+    expect(await next()).toEqual(source([...by('alice'), inC(1), inC(2)]))
+  })
+
+  it('finds its reminder at the start of a turn that is longer than the look back', async () => {
+    const test = await setup()
+    const c = agentFor(test.ctx, 'c')
+    remind(c, 1, source(by('alice')) as never)
+    for (let count = 0; count < MAX_LOOK_BACK; count += 1) c.session.append('step/start', { turn: 1, step: count } as never)
+    const id = await test.ctx.agents.withInitiator(c, () => test.create())
+    expect(await test.delivered(id)).toEqual(source([...by('alice'), inC(1)]))
+  })
+
+  it('is named in a fork, for which no turn of the source Session stands', async () => {
+    const test = await setup()
+    const { c, next, deliver } = await selfEditing(test)
+    await deliver()
+    c.session.append('turn/end', { turn: 1, reason: 'completed' } as never)
+    const reminder = await next()
+    const fork = test.ctx.sessions.fork(c.session, undefined, SessionId('fork'))
+    const agent: Agent = { ...c, id: fork.id, session: fork }
+    openTurn(agent, 2, reminder)
+    const id = await test.ctx.agents.withInitiator(agent, () => test.create())
+    test.resolve.mockResolvedValue({ agent: test.target })
+    expect(await test.delivered(id)).toEqual(source([...by('alice'), inC(1), { sessionId: fork.id, turn: 2 }]))
+  })
+
+  it('is named by the message of a changed task, from the first timer to the last delivery', async () => {
+    const test = await setup()
+    const [b, c] = [test.target, agentFor(test.ctx, 'c')]
+    test.resolve.mockImplementation(async (id: SessionId) => ({ agent: id === c.session.id ? c : b }) as never)
+    const timer = (sessionId: SessionId) => test.service.create({ title: 'Task', prompt: 'Prompt', timing: { kind: 'rrule', rrule: daily },
+      target: { kind: 'session', sessionId } })
+    // The owner of b sets a timer for b and one for c. Somebody else writes in c, and is stopped later.
+    openTurn(b, 1, { kind: 'user' })
+    const [forB, forC] = await test.ctx.agents.withInitiator(b, async () => [await timer(b.session.id), await timer(c.session.id)])
+    openTurn(c, 1, { kind: 'user' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await test.service.run({ id: forC.id })
+    const reminder = c.followup.mock.lastCall![0].source
+    expect(reminder).toEqual(source([inB]))
+    remind(c, 2, reminder)
+    await test.ctx.agents.withInitiator(c, () => test.service.edit({ id: forB.id, action: 'update', patch: { prompt: 'text from c' } }, c.session.id))
+    expect(await test.delivered(forB.id)).toEqual(source([inB, inC(2)]))
+  })
+
+  it('is named again after a turn that asked a question', async () => {
+    const { c, next, deliver } = await selfEditing(await setup())
+    await deliver()
+    c.session.append('tool/call', { turn: 1, name: 'ask_user_question' } as never)
+    for (let count = 0; count < 3; count += 1) await deliver()
+    expect(await next()).toEqual(source([...by('alice'), inC(1), inC(2)]))
+  })
+
+  it('is named beside the turn in which a person set the task in the same Session', async () => {
+    const test = await setup()
+    const c = agentFor(test.ctx, 'c')
+    openTurn(c, 1, { kind: 'agent-message' } as never)
+    const id = await test.ctx.agents.withInitiator(c, () => test.create())
+    remind(c, 2, source([inC(1)]) as never)
+    await test.ctx.agents.withInitiator(c, () => rename(test.service, id, 'one'))
+    expect(await test.delivered(id)).toEqual(source([inC(1), inC(2)]))
+  })
+
+  it('does not take the turn of another Session with a matching number for its own', async () => {
+    const test = await setup()
+    const c = agentFor(test.ctx, 'c')
+    remind(c, 1, source([inB]) as never)
+    const id = await test.ctx.agents.withInitiator(c, () => test.create())
+    expect(await test.delivered(id)).toEqual(source([inB, inC(1)]))
+  })
+})
 
 describe('who counts', () => {
   it('names each person once, with the newest principal', async () => {
@@ -129,6 +359,7 @@ describe('who counts', () => {
     ['a reminder and a message', [source(by('alice')) as never, { kind: 'user' }], 'turn'],
     ['a reminder of an older build', [{ kind: 'schedule' }], 'turn'],
     ['a reminder that nobody set', [source([]) as never], 'turn'],
+    ['a reminder and one that nobody set', [source(by('alice')) as never, source([]) as never], 'turn'],
     ['a reminder whose setters are not all known', [source(by('alice'), 'record-lost') as never], 'turn'],
     ['a reminder and the notice of an action card', [source(by('alice')) as never, { kind: 'action-cards', through: 0 } as never], 'turn'],
     ['a reminder and the result of a background job', [source(by('alice')) as never, { kind: 'tool-jobs' } as never], 'turn'],
@@ -145,7 +376,7 @@ describe('who counts', () => {
     const agent = agentFor(test.ctx, 'setter')
     openTurn(agent, 1, ...sources)
     const id = await test.ctx.agents.withInitiator(agent, () => test.create())
-    expect(await test.delivered(id)).toEqual(source(expected === 'reminder' ? by('alice', 'bob') : [{ sessionId: agent.session.id, turn: 1 }]))
+    expect(await test.delivered(id)).toEqual(source([...expected === 'reminder' ? by('alice', 'bob') : [], { sessionId: agent.session.id, turn: 1 }]))
   })
 
   it('keeps the recorded principal of a person whom the reminder of another task passes on', async () => {
@@ -154,11 +385,12 @@ describe('who counts', () => {
     const id = await test.create(as(test.ctx, 'bob'))
     openTurn(agent, 1, source([{ principal: person('bob', 'tenant-admin') }]) as never)
     await test.ctx.agents.withInitiator(agent, () => rename(test.service, id, 'one'))
-    expect(await test.delivered(id)).toEqual(source(by('bob')))
-    expect(await test.ctx.agents.withInitiator(agent, () => test.delivered(id))).toEqual(source(by('bob')))
+    const turn = { sessionId: agent.session.id, turn: 1 }
+    expect(await test.delivered(id)).toEqual(source([...by('bob'), turn]))
+    expect(await test.ctx.agents.withInitiator(agent, () => test.delivered(id))).toEqual(source([...by('bob'), turn]))
     // The person's own call is newer than both.
     await rename(as(test.ctx, 'bob', 'tenant-owner'), id, 'two')
-    expect(await test.delivered(id)).toEqual(source([{ principal: person('bob', 'tenant-owner') }]))
+    expect(await test.delivered(id)).toEqual(source([{ principal: person('bob', 'tenant-owner') }, turn]))
   })
 
   it('names the Remote caller beside the setters of the reminder that started the turn', async () => {
@@ -166,7 +398,7 @@ describe('who counts', () => {
     const agent = agentFor(test.ctx, 'setter')
     openTurn(agent, 1, source(by('bob')) as never)
     const id = await test.ctx.agents.withInitiator(agent, () => test.create(as(test.ctx, 'alice')))
-    expect(await test.delivered(id)).toEqual(source(by('bob', 'alice')))
+    expect(await test.delivered(id)).toEqual(source([...by('bob'), { sessionId: agent.session.id, turn: 1 }, ...by('alice')]))
   })
 
   it.each([
@@ -179,7 +411,7 @@ describe('who counts', () => {
       if (nested) agent.session.append('tool/ptc-dispatch-start', { name: tool } as never)
       else agent.session.append('tool/call', { turn: 1, name: tool } as never)
       const id = await test.ctx.agents.withInitiator(agent, () => test.create())
-      expect(await test.delivered(id)).toEqual(source(expected === 'turn' ? [{ sessionId: agent.session.id, turn: 1 }] : by('alice')))
+      expect(await test.delivered(id)).toEqual(source([...expected === 'turn' ? [] : by('alice'), { sessionId: agent.session.id, turn: 1 }]))
     }
   })
 

@@ -184,16 +184,21 @@ A delivered message names them in its source:
 
 A reminder without `setBy` was queued by an older build. **Everyone who can read the target Session can see these members, including the principals.** A change notice has neither member.
 
-A turn stands for everyone whose message it contains, also after the task was set. A turn that only reminders with complete lists started passes their setters on instead of itself, so a task that edits itself at each delivery does not grow its list. Messages that dsh adds as context do not count. A question to the user or an action card notice in the turn keeps the turn in the list, because a person may have answered; the list does not say who.
+A turn stands for everyone whose message it contains, also after the task was set. A turn that only reminders with complete lists started also passes their setters on. Messages that dsh adds as context do not count. A question to the user or an action card notice in the turn means that the turn alone is named, because a person may have answered; the list does not say who.
+
+The turn itself is always named, whichever task it sets, edits, or runs, with one exception: the list already names an earlier turn of the same Session, and since the start of that turn only reminders with complete lists came in. That turn then stands for the later one, so a task that edits itself at each delivery keeps a list of constant length. Anything else ends the exception: any other message, also one that still waits or that joined a running turn, a question to the user, a slash command, feedback, a changed goal, or more than 10,000 events since that turn. The turns of a fork's source never stand for a turn of the fork.
+
+**In a Session where somebody writes between the deliveries, such a task gains one entry per delivery.** With one message and one delivery a day it passes 64 entries after about two months and then counts as `record-lost`. Create the task again to start a new list.
 
 The records live in a domain of their own, `schedule_setters`, with one document per task, because older builds refuse a task row with an extra member. They stay on the Host: no Remote method and no Session event returns them. Each holds the setters and two fingerprints of the task: title, prompt, rule, and destination before and after the last edit. Schedule writes it before the task row. After a crash between both writes the list can name an editor whose edit was lost, but never misses one. If the record cannot be written, a creation continues as `record-lost`, a pause or deletion goes on, and any other edit is refused: Remote callers get `schedule/setters-unavailable`, and the Agent reads that pausing or deleting still works. If the domain cannot be opened, tasks still fire, without setters. Schedule tries to open it only once, so restart the Host after fixing the cause.
 
 Ids of recorded tasks start with `schedule-p-`. A task with another id keeps counting as `older-build`, also after an edit; create it again to record its setters. Host plugins check `ctx.schedule.recordsSetters` to learn whether the running build records setters.
 
-After a rollback, an older build changes tasks without a record. A changed title, prompt, rule, or destination shows up as `record-lost`, with two gaps in which nobody is reported missing:
+After a rollback, an older build changes tasks without a record. A changed title, prompt, rule, or destination shows up as `record-lost`, with three gaps in which nobody is reported missing:
 
 - **A change that is undone.** If the task is again as it was before or after its last recorded edit, the record fits, and whoever changed it in between is not named.
 - **A pause or resume.** It changes no fingerprint. This is not only on the safe side: whoever resumes a task there makes it run again, and stopping that person later does not stop the task.
+- **A change in a turn that reminders started.** The first builds that kept records named only the setters of those reminders, not the turn, and called the list complete. An update does not repair such lists; create those tasks again.
 
 ### Dispatch and lifecycle
 
