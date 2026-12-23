@@ -1038,6 +1038,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   TenantScopeSnapshot: 'per-tenant scope projections are owned by packages/experimental/tenancy/src/scope.ts',
   TenantRole: 'tenant role names are owned by packages/experimental/tenancy/src/principal.ts',
   TenantPrincipal: 'the tenant principal is owned by packages/experimental/tenancy/src/principal.ts',
+  PersonRef: 'the tenant and subject of one person are owned by packages/experimental/workain-identity/src/people.ts',
+  CurrentRole: 'the verified role of one person is owned by packages/experimental/workain-identity/src/people.ts',
   TenantBindingContributor: 'contributed tenant bindings are owned by packages/experimental/tenancy/src/contributions.ts',
   RemoteAccessBinding: 'access bindings are owned by packages/api/remote-access/src/types.ts',
   ProductEvent: 'Desktop event fields are owned by packages/client/product-analytics/README.md and src/events.ts',

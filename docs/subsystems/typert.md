@@ -803,5 +803,31 @@ Source: [`packages/api/gateway/src/index.ts`](../../packages/api/gateway/src/ind
 
 What this Host knows about the organization it serves.
 
+```ts cordis-catalog
+/**
+ * This person's role as last verified since the plugin started. Of two assertions the later issued one decides,
+ * except that an older or equally old one can still lower the role until a strictly newer one arrives.
+ *
+ * `undefined` means the role is not known: no request of theirs was verified since the plugin started, or they
+ * were forgotten at the bound ({@link MAX_REMEMBERED_PEOPLE}). It is never a permission. A caller must refuse
+ * admin-only actions on it, whatever {@link lastSeenAtMs} says and whatever role a message recorded.
+ * @param person - the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.
+ * @returns the role as last verified, or `undefined` when it is not known.
+ */
+currentRole(person: PersonRef): CurrentRole | undefined
+
+/**
+ * When this person last made a request, opened a WebSocket or wrote a message, in Unix milliseconds on the Host
+ * clock. Survives a restart, up to an hour behind. Someone never seen counts from the start of the record, and
+ * nobody counts from before harness-control added or linked them. So a time does not mean the person was ever
+ * here, that they were seen since the Host started, or that they have a role.
+ *
+ * `undefined` for a person of another organization, and for everyone when the key file is unusable.
+ * @param person - the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.
+ * @returns the last-seen time in Unix milliseconds, never ahead of the Host clock, or `undefined`.
+ */
+lastSeenAtMs(person: PersonRef): number | undefined
+```
+
 Source: [`packages/experimental/workain-identity/src/index.ts`](../../packages/experimental/workain-identity/src/index.ts)
 <!-- END GENERATED cordis-surface -->

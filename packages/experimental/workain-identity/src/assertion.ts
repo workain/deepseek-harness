@@ -49,6 +49,7 @@ const payloadSchema = z.object({
   iat: z.number().int(),
   exp: z.number().int(),
   hgen: z.number().int().nonnegative(),
+  ephemeral: z.boolean().optional(),
 })
 
 /** One Host launch's verification material. */
@@ -68,7 +69,14 @@ export interface VerifiedAssertion {
   readonly organizationId: string
   /** The person's membership role in this organization, as harness-control stores it. */
   readonly role: 'admin' | 'member'
+  /** When the gateway minted it (`iat`), in Unix seconds; orders two assertions for one person. */
+  readonly issuedAt: number
   readonly expiresAt: number
+  /**
+   * `true` when the gateway minted it for one request of its own making, not as a statement about the person:
+   * it admits that request, and nothing about the person is remembered from it. Absent means `false`.
+   */
+  readonly ephemeral?: boolean | undefined
 }
 
 /** Why an assertion was refused; each value names one cause. */
@@ -90,17 +98,23 @@ export type AssertionResult =
  * Parse the key file's text.
  * @param text - the file's UTF-8 content.
  * @returns the launch's verification material.
- * @throws Error when the text is not a valid key file or the key is shorter than {@link MIN_KEY_BYTES}.
+ * @throws Error when the text is not a valid key file or the key is shorter than {@link MIN_KEY_BYTES}. Callers log
+ *   it, so it carries nothing of the text: the JSON parser quotes what it could not read, and zod quotes unknown
+ *   field names.
  */
 export function parseHostKey(text: string): HostKey {
   let json: unknown
   try {
     json = JSON.parse(text)
-  } catch (error) {
-    throw new Error('workain-identity: the key file is not JSON', { cause: error })
+  } catch {
+    throw new Error('workain-identity: the key file is not JSON')
   }
   const parsed = keyFileSchema.safeParse(json)
-  if (!parsed.success) throw new Error(`workain-identity: the key file is invalid: ${parsed.error.message}`)
+  if (!parsed.success) {
+    // A path only ever names a field of the schema.
+    const faults = parsed.error.issues.map(issue => `${issue.path.join('.') || 'file'}: ${issue.code}`)
+    throw new Error(`workain-identity: the key file is invalid (${faults.join(', ')})`)
+  }
   const key = Buffer.from(parsed.data.key, 'base64url')
   if (key.length < MIN_KEY_BYTES) {
     throw new Error(`workain-identity: the key is ${key.length} bytes; at least ${MIN_KEY_BYTES} are required`)
@@ -154,7 +168,9 @@ export function verifyAssertion(value: string | undefined, hostKey: HostKey, now
       username: payload.username,
       organizationId: payload.ws,
       role: payload.role,
+      issuedAt: payload.iat,
       expiresAt: payload.exp,
+      ephemeral: payload.ephemeral,
     },
   }
 }

@@ -27,11 +27,16 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionTrustRequest, PeerPrincipalResolver } from '@deepseek-ai/dsh-client-connection'
 import { tenantIdentityKey, type TenantPrincipal, type TenantRole } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import z from '@deepseek-ai/schemastery'
 import { parseHostKey, verifyAssertion, type HostKey, type VerifiedAssertion } from './assertion.ts'
+import { LAST_SEEN_FILE, lastSeenFile } from './last-seen-file.ts'
+import { personSinceReader, POLICY_FILE } from './person-since.ts'
+import { People, type CurrentRole, type PersonRef } from './people.ts'
+import { observeWrittenMessages } from './written-messages.ts'
 
 export {
   ASSERTION_VERSION,
@@ -45,6 +50,7 @@ export {
   type HostKey,
   type VerifiedAssertion,
 } from './assertion.ts'
+export { MAX_REMEMBERED_PEOPLE, type CurrentRole, type PersonRef } from './people.ts'
 
 /** The header the front door sets from the gateway's answer; the proxy strips any client copy. */
 export const ASSERTION_HEADER = 'x-workain-assertion'
@@ -56,6 +62,28 @@ export interface WorkainIdentity {
    * principal. `undefined` when the key file could not be read, in which case every request is refused.
    */
   readonly organizationId: string | undefined
+  /**
+   * This person's role as last verified since the plugin started. Of two assertions the later issued one decides,
+   * except that an older or equally old one can still lower the role until a strictly newer one arrives.
+   *
+   * `undefined` means the role is not known: no request of theirs was verified since the plugin started, or they
+   * were forgotten at the bound ({@link MAX_REMEMBERED_PEOPLE}). It is never a permission. A caller must refuse
+   * admin-only actions on it, whatever {@link lastSeenAtMs} says and whatever role a message recorded.
+   * @param person - the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.
+   * @returns the role as last verified, or `undefined` when it is not known.
+   */
+  currentRole(person: PersonRef): CurrentRole | undefined
+  /**
+   * When this person last made a request, opened a WebSocket or wrote a message, in Unix milliseconds on the Host
+   * clock. Survives a restart, up to an hour behind. Someone never seen counts from the start of the record, and
+   * nobody counts from before harness-control added or linked them. So a time does not mean the person was ever
+   * here, that they were seen since the Host started, or that they have a role.
+   *
+   * `undefined` for a person of another organization, and for everyone when the key file is unusable.
+   * @param person - the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.
+   * @returns the last-seen time in Unix milliseconds, never ahead of the Host clock, or `undefined`.
+   */
+  lastSeenAtMs(person: PersonRef): number | undefined
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -105,12 +133,14 @@ function header(headers: ConnectionTrustRequest['headers'], name: string): strin
  * @param hostKey - this launch's key, or `undefined` to refuse every request.
  * @param nowSeconds - clock, in Unix seconds.
  * @param onRefusal - observer of each refusal's cause, for logging.
+ * @param onVerified - observer of each verified assertion.
  * @returns the resolver to register.
  */
 export function createResolver(
   hostKey: HostKey | undefined,
   nowSeconds: () => number,
   onRefusal: (cause: string) => void = () => {},
+  onVerified: (assertion: VerifiedAssertion) => void = () => {},
 ): PeerPrincipalResolver {
   return (request) => {
     if (hostKey === undefined) {
@@ -130,6 +160,7 @@ export function createResolver(
       roles: tenantRolesOf(assertion.role),
       displayName: assertion.username,
     }
+    onVerified(assertion)
     // The role is part of the Peer key, so a role change admits the next request as a new Peer
     // instead of reusing one whose access snapshot was computed for the old role.
     return { principal, peerKey: `${tenantIdentityKey(principal)}:${assertion.role}` }
@@ -154,11 +185,24 @@ function readHostKey(ctx: Context, path: string): HostKey | undefined {
  */
 export function apply(ctx: Context, config: Config): void {
   const hostKey = readHostKey(ctx, config.keyFile)
-  ctx.provide('workainIdentity', { organizationId: hostKey?.organizationId } satisfies WorkainIdentity)
+  const directory = dirname(config.keyFile)
+  const people = hostKey === undefined
+    ? undefined
+    : new People(hostKey.organizationId, lastSeenFile(join(directory, LAST_SEEN_FILE), hostKey.organizationId), ctx.logger,
+      personSinceReader(join(directory, POLICY_FILE), (cause) => {
+        ctx.logger.warn(`workain-identity: the agent policy file is ${cause}; the last good personSince stays in use`)
+      }), () => Date.now())
+  // Frozen, so no other plugin replaces an answer by accident. In-process code is trusted; this is no boundary.
+  ctx.provide('workainIdentity', Object.freeze({
+    organizationId: hostKey?.organizationId,
+    currentRole: person => people?.currentRole(person),
+    lastSeenAtMs: person => people?.lastSeenAtMs(person),
+  } satisfies WorkainIdentity))
+  if (people !== undefined) observeWrittenMessages(ctx, (author, timeMs) => { people.wrote(author, timeMs) })
   ctx.inject(['connection'], (scope) => {
     const resolver = createResolver(hostKey, () => Math.floor(Date.now() / 1000), (cause) => {
       scope.logger.debug(`workain-identity: refused a request (${cause})`)
-    })
+    }, (assertion) => { people?.verified(assertion) })
     scope.effect(() => scope.connection.registerPrincipalResolver(resolver), 'workain-identity: principal resolver')
   })
 }
