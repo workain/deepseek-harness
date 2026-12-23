@@ -220,7 +220,7 @@ function skillCall(time: number, args: string, callId = `s${time}`): SessionEven
   return event(time, 'tool/call', { turn: 1, step: 1, callId, name: 'skill', arguments: args })
 }
 
-function commandRun(time: number, name: unknown): SessionEvent {
+function commandRun(time: number, name: string): SessionEvent {
   return event(time, 'command/run', { commandId: `cmd-${time}`, name, args: '', source: { kind: 'user' } })
 }
 
@@ -228,7 +228,7 @@ function skillInvocation(time: number, name: string): SessionEvent {
   return userMessage(time, { kind: 'skill-invocation', name, form: 'instructions' })
 }
 
-describe('TurnFolder: skill and command names', () => {
+describe('TurnFolder: skill names', () => {
   it('counts a skill tool call by the skill it loads', () => {
     const [record] = fold(turnWith(
       skillCall(895, '{"name":"reserves"}'),
@@ -254,41 +254,11 @@ describe('TurnFolder: skill and command names', () => {
     expect(skillNameOf(' {"name":" regulation "} ')).toBe('regulation')
   })
 
-  it('counts a slash command run inside a turn', () => {
-    const [record] = fold(turnWith(commandRun(895, 'regulation-request')))
-    expect(record?.tool_calls).toEqual({ 'bash': 1, 'cmd:regulation-request': 1 })
-  })
-
-  it('counts a slash command run between turns in the session\'s next turn', () => {
+  it('does not count a registered slash command, inside a turn or between turns', () => {
     const folder = new TurnFolder(context())
-    expect(folder.observe('s', commandRun(-20, 'regulation-request'))).toBeUndefined()
     expect(folder.observe('s', commandRun(-10, 'regulation-request'))).toBeUndefined()
-    folder.observe('other', commandRun(-5, 'compact'))
-    expect(folder.openTurns).toBe(0)
-    const records = twoStepTurn().map(e => folder.observe('s', e)).filter(r => r !== undefined)
-    expect(records[0]?.tool_calls).toEqual({ 'cmd:regulation-request': 2, 'bash': 1 })
-    // Counted once: the turn after has none of them.
-    const next = twoStepTurn()
-      .map(e => ({ ...e, data: { ...(e.data as object), turn: 2 } }) as SessionEvent)
-      .map(e => folder.observe('s', e))
-      .find(r => r !== undefined)
-    expect(next?.tool_calls).toEqual({ bash: 1 })
-  })
-
-  it('drops a pending command when its session is disposed', () => {
-    const folder = new TurnFolder(context())
-    folder.observe('s', commandRun(-10, 'regulation-request'))
-    folder.forget('s')
-    const record = twoStepTurn().map(e => folder.observe('s', e)).find(r => r !== undefined)
+    const record = turnWith(commandRun(895, 'regulation-request')).map(e => folder.observe('s', e)).find(r => r !== undefined)
     expect(record?.tool_calls).toEqual({ bash: 1 })
-  })
-
-  it.each([['a blank', '  '], ['a missing', undefined], ['a non-string', 3]])('ignores a command with %s name', (_, name) => {
-    const folder = new TurnFolder(context())
-    folder.observe('s', commandRun(-10, name))
-    const record = turnWith(commandRun(895, name)).map(e => folder.observe('s', e)).find(r => r !== undefined)
-    expect(record?.tool_calls).toEqual({ bash: 1 })
-    expect(folder.observe('s', event(1, 'command/run', undefined))).toBeUndefined()
   })
 
   it('counts a user-invoked skill as both its command and its skill', () => {

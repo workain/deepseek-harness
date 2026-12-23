@@ -4,10 +4,11 @@
  *
  * Listens to the session firehose (`session/event`), folds each dsh turn into one record (tokens,
  * model, time to first token, duration, steps, model and tool time, tool calls, the person who
- * prompted it, workspace, session title, agent preset, status), spools records on disk under `DSH_HOME`, and posts them in batches
- * to hc signed with the Host's existing launch key. hc being down, slow or refusing only grows the
- * bounded spool; nothing here runs on the turn path beyond an in-memory fold step, and nothing is
- * ever thrown into a session.
+ * prompted it, workspace, session title, agent preset, status), spools records on disk under `DSH_HOME`,
+ * and posts them in batches to hc signed with the Host's existing launch key. hc being down, slow or
+ * refusing only grows the bounded spool. The turn path runs only in-memory work: a fold step per event,
+ * and at `turn/end` the workspace, title and preset lookups (the first title lookup of a session whose
+ * title event was not seen may fold its event history). Nothing is ever thrown into a session.
  *
  * Inert without `hcUrl`: nothing is collected or written.
  *
@@ -97,11 +98,11 @@ function titleOfEvent(data: unknown): string | null {
 }
 
 /**
- * Read an optional descriptive fact.
+ * Read an optional fact: a failing lookup sends less, it never loses the turn's record.
  * @param read - the lookup.
  * @returns its value, or `null` when it has none or throws.
  */
-function orNull(read: () => string | null | undefined): string | null {
+function orNull<T>(read: () => T | null | undefined): T | null {
   try {
     return read() ?? null
   } catch {
@@ -146,8 +147,8 @@ export function apply(ctx: Context, config: Config): void {
     return
   }
 
-  const sessionOf = (sessionId: string): Session | undefined =>
-    ctx.get('sessions')?.list().find(candidate => String(candidate.id) === sessionId)
+  const sessionOf = (sessionId: string): Session | null =>
+    orNull(() => ctx.get('sessions')?.list().find(candidate => String(candidate.id) === sessionId))
   // Titles follow `session/title` events; a session first seen mid-life is read once from the title service.
   const titles = new Map<string, string | null>()
   const folder = new TurnFolder({
@@ -160,26 +161,25 @@ export function apply(ctx: Context, config: Config): void {
       return null
     },
     currentRoute: (sessionId) => {
-      const config = sessionOf(sessionId)?.requestHeader()?.config
-      return config === undefined ? undefined : { provider: config.provider, model: config.model }
+      const config = orNull(() => sessionOf(sessionId)?.requestHeader()?.config)
+      return config === null ? undefined : { provider: config.provider, model: config.model }
     },
     sessionTitle: (sessionId) => {
       const known = titles.get(sessionId)
       if (known !== undefined) return known
       const session = sessionOf(sessionId)
-      if (session === undefined) return null
-      // A descriptive field: a failing lookup sends null rather than losing the turn's record.
+      if (session === null) return null
       const title = orNull(() => (optionalService(ctx, 'sessionTitle', 'get') as TitleService | undefined)?.get(session)?.title)
       titles.set(sessionId, title)
       return title
     },
-    agentPreset: (sessionId) => {
+    agentPreset: sessionId => orNull(() => {
       const session = sessionOf(sessionId)
-      if (session === undefined) return null
+      if (session === null) return null
       // The registry's projection follows a preset chosen after creation; without it, the creation header.
       const registry = optionalService(ctx, 'agentPresets', 'presetForSession') as PresetService | undefined
-      return registry === undefined ? session.header.agentPreset ?? null : orNull(() => registry.presetForSession(session))
-    },
+      return registry === undefined ? session.header.agentPreset : registry.presetForSession(session)
+    }),
   })
 
   let buffered: UsageTurnRecord[] = []

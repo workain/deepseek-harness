@@ -11,7 +11,7 @@ A record covers one dsh **turn**, from `turn/start` to `turn/end`, summed over e
 | `ttft_ms` | first token of the turn's first step minus that step's start (Host clock); `null` when that step produced no token |
 | `duration_ms`, `started_at`, `ended_at` | `turn/start` and `turn/end` times |
 | `steps`, `llm_ms`, `tool_ms` | closed steps; step start → assembled message; `tool/call` → `tool/result` |
-| `tool_calls` | name → count. A tool call counts under its tool name, except a call of the `skill` tool, which counts as `skill:<name>` (its `name` argument; plain `skill` when the arguments name none or cannot be read). A slash command counts as `cmd:<name>`: a registered command (dsh-commands appends `command/run` outside any turn) in the turn it ran in, or else in the session's next turn; a skill the user invokes with `/<name>` (dsh-tool-skill's `skill-invocation` message) as both `cmd:<name>` and `skill:<name>`, and a `skill` call for that skill later in the same turn is not counted again |
+| `tool_calls` | name → count. A tool call counts under its tool name, except a call of the `skill` tool, which counts as `skill:<name>` (its `name` argument; plain `skill` when the arguments name none or cannot be read). A skill the user invokes with `/<name>` (dsh-tool-skill's `skill-invocation` message) counts as both `cmd:<name>` and `skill:<name>`, and the first `skill` call for that skill later in the same turn is not counted again. Registered slash commands (dsh-commands' `command/run`) are not counted |
 | `user` | the `tenant` principal session-controller stamped onto the turn's first user message: `hc_user_id` is the harness-control user id from `X-Workain-Assertion`. A turn nobody prompted (owner, schedules, bots, subagents) has `null` |
 | `workspace_id` | the workspace that lists the session, or `null` |
 | `session_title` | the session's title when the turn ended: the latest `session/title` event, or, for a session whose title this plugin has not seen change, the `sessionTitle` service (dsh-session-title) read once; `null` when the session has none or the service is not mounted. Cut to 200 characters |
@@ -51,8 +51,8 @@ None.
 ## Known Limitations and Deferred Work
 
 - Turns that ended in the last `flushMs` before a crash are lost. A clean shutdown spools them.
-- `plugin_calls` is not sent: a `tool/call` event names the tool, not the plugin that registered it. Skills and slash commands are named in `tool_calls` instead (`skill:<name>`, `cmd:<name>`).
-- A slash command that starts no turn is counted in the session's next turn, so its record time is that turn's; one run in a session that never takes another turn, or before a Host restart, is not sent.
+- `plugin_calls` is not sent: a `tool/call` event names the tool, not the plugin that registered it. Skills are named in `tool_calls` instead (`skill:<name>`, plus `cmd:<name>` when the user invoked the skill).
+- Registered slash commands, such as `/regulation-request`, are not counted. A command runs outside any turn and may start none in its own session, while a record exists only per turn. hc recognises the sessions `/regulation-request` creates by their `session_title` instead.
 - `session_title` and `agent_preset` are additive fields of `usage-turns/1`; an hc that does not know them ignores them.
 - The record carries the Host clock. hc buckets by `started_at`, and its ±300 s signature window bounds skew for delivery, not for the recorded times.
 - Like the identity assertion, any process running under the Host's uid can read the key file and sign records for this organization (ROLES.md "Not covered by R1").

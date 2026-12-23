@@ -10,7 +10,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId, type Session } from '@deepseek-ai/dsh-session'
@@ -147,11 +147,11 @@ describe('workain-usage-emitter plugin', () => {
     expect(lookups).toBe(1)
   })
 
-  it('names skills and slash commands, and sends the session title and creation preset', async () => {
+  it('names skills, leaves registered commands out, and sends the session title and creation preset', async () => {
     const hc = await fakeHc(() => 200)
     const ctx = await mount({ ...home(), hcUrl: hc.url })
     const session = ctx.sessions.create(SessionId('w6'), { meta: { agentPreset: 'accountant' } })
-    // A slash command runs outside any turn; it is counted in the session's next turn.
+    // A registered command runs outside any turn and is not counted.
     appendLogOnly(session, 'command/run', { commandId: 'cmd-1', name: 'regulation-request', args: ' x', source: { kind: 'user' } })
     runTurn(ctx, 'w6', 1, undefined, (live) => {
       live.append('user/message', createUserMessage({
@@ -166,7 +166,7 @@ describe('workain-usage-emitter plugin', () => {
     await until(() => hc.received.flatMap(r => r.body.records).length === 2)
     const [first, second] = hc.received.flatMap(r => r.body.records)
     expect(first).toMatchObject({
-      tool_calls: { 'cmd:regulation-request': 1, 'cmd:reserves': 1, 'skill:reserves': 1, 'skill:regulation-check': 1 },
+      tool_calls: { 'cmd:reserves': 1, 'skill:reserves': 1, 'skill:regulation-check': 1 },
       session_title: 'Нормативка: резервы',
       agent_preset: 'accountant',
     })
@@ -216,6 +216,30 @@ describe('workain-usage-emitter plugin', () => {
     expect(hc.received.flatMap(r => r.body.records).slice(1).map(r => [r.session_id, r.session_title, r.agent_preset])).toEqual([
       ['w9', null, 'accountant'],
       ['w10', null, null],
+    ])
+  })
+
+  it('keeps the record, with null title and preset, when the session lookup or its header fails', async () => {
+    const hc = await fakeHc(() => 200)
+    const ctx = await mount({ ...home(), hcUrl: hc.url })
+    const session = ctx.sessions.create(SessionId('w11'))
+    const header = Object.create(session.header, { agentPreset: { get: () => { throw new Error('preset broken') } } }) as Session['header']
+    Object.defineProperty(session, 'header', { value: header })
+    runTurn(ctx, 'w11', 1)
+    vi.spyOn(ctx.sessions, 'list').mockImplementation(() => { throw new Error('store broken') })
+    cleanups.push(() => { vi.restoreAllMocks() })
+    const ghost = { id: 'w12' }
+    const emit = (type: string, data: unknown): void => {
+      ctx.emit('session/event' as never, ghost as never, { seq: 1, time: Date.now(), type, data } as never)
+    }
+    emit('turn/start', { turn: 1 })
+    emit('step/start', { turn: 1, step: 1 })
+    emit('step/end', { turn: 1, step: 1 })
+    emit('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await until(() => hc.received.flatMap(r => r.body.records).length === 2)
+    expect(hc.received.flatMap(r => r.body.records).map(r => [r.session_id, r.session_title, r.agent_preset])).toEqual([
+      ['w11', null, null],
+      ['w12', null, null],
     ])
   })
 

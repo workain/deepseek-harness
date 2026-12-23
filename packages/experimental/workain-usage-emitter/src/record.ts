@@ -7,12 +7,11 @@
  * `deriveTurnTokenUsage`, the same exact fold the chat UI uses, so a turn whose accounting cannot be
  * proven sends `null` tokens ("not measured"), never zero.
  *
- * `tool_calls` counts tool calls by tool name, with two refinements so skill and command use is visible per name:
- * a call of the `skill` tool counts as `skill:<name>` (the `name` argument; plain `skill` when it is missing or
- * unreadable), and a user-invoked slash command counts as `cmd:<name>`. A registered command (`command/run`, which
- * dsh-commands appends outside any turn) is counted in the turn it ran in, or else in that session's next turn. A
+ * `tool_calls` counts tool calls by tool name, except that skill use is counted per skill: a call of the `skill`
+ * tool counts as `skill:<name>` (the `name` argument; plain `skill` when it is missing or unreadable), and a
  * user-invoked skill (`/name` in a user message, injected by dsh-tool-skill as a `skill-invocation` user message)
- * counts as both `cmd:<name>` and `skill:<name>`.
+ * counts as both `cmd:<name>` and `skill:<name>`. Registered slash commands (`command/run`) are not counted: they
+ * run outside any turn and need not start one in their session, so no turn record can carry them reliably.
  *
  * Pure: no clock, no I/O. The emitter feeds events in order and ships whatever `observe` returns.
  *
@@ -48,7 +47,7 @@ export const SKILL_TOOL = 'skill'
 /** Prefix of a counted skill use: `skill:<name>`. */
 export const SKILL_PREFIX = 'skill:'
 
-/** Prefix of a counted slash command: `cmd:<name>`. */
+/** Prefix of a skill the user invoked with `/<name>`: `cmd:<name>`. Registered commands are not counted. */
 export const COMMAND_PREFIX = 'cmd:'
 
 const TURN_ID = /^[A-Za-z0-9._:@/-]{1,128}$/
@@ -186,7 +185,7 @@ export function skillNameOf(args: unknown): string | undefined {
 
 /**
  * A user's explicit skill invocation: dsh-tool-skill injects the skill body as a user message whose source is
- * `{ kind: 'skill-invocation', name }` when the user's prompt starts a line with `/<name>`.
+ * `{ kind: 'skill-invocation', name }` for a `/<name>` at the start of the user's prompt or after whitespace in it.
  * @param source - a user message's source.
  * @returns the invoked skill name, or `undefined` for any other message.
  */
@@ -327,8 +326,6 @@ function iso(ms: number): string {
 /** Per-session turn folding. One instance serves every session on the Host. */
 export class TurnFolder {
   private readonly open = new Map<string, OpenTurn>()
-  /** Commands run while no turn was open, per session, counted into that session's next turn. */
-  private readonly pendingCommands = new Map<string, Map<string, number>>()
 
   /** @param context - Host-side lookups for facts events do not carry. */
   constructor(private readonly context: TurnContext) {}
@@ -341,7 +338,6 @@ export class TurnFolder {
   /** Forget a session's open turn, e.g. when the session is disposed mid-turn. */
   forget(sessionId: string): void {
     this.open.delete(sessionId)
-    this.pendingCommands.delete(sessionId)
   }
 
   /**
@@ -353,8 +349,6 @@ export class TurnFolder {
   observe(sessionId: string, event: SessionEvent): UsageTurnRecord | undefined {
     if (event.type === 'turn/start') {
       const data = (event as SessionEvent<'turn/start'>).data
-      const toolCalls = this.pendingCommands.get(sessionId) ?? new Map<string, number>()
-      this.pendingCommands.delete(sessionId)
       this.open.set(sessionId, {
         turn: data.turn,
         startTime: event.time,
@@ -365,7 +359,7 @@ export class TurnFolder {
         llmMs: 0,
         toolMs: 0,
         pendingTools: new Map(),
-        toolCalls,
+        toolCalls: new Map(),
         invokedSkills: new Set(),
         user: null,
         lastRoute: undefined,
@@ -373,12 +367,6 @@ export class TurnFolder {
       return undefined
     }
     const turn = this.open.get(sessionId)
-    // A slash command is appended outside any turn (dsh-commands `execute`); count it where it can land.
-    // The event type is declared by dsh-commands, which this package does not depend on.
-    if ((event.type as string) === 'command/run') {
-      this.countCommand(sessionId, turn, event.data)
-      return undefined
-    }
     // A turn that started before this emitter mounted (or before a restart) has no start: skip it.
     if (turn === undefined) return undefined
     if (ACCOUNTING_EVENTS.has(event.type)) turn.accounting.push(event)
@@ -457,23 +445,6 @@ export class TurnFolder {
       default:
         return undefined
     }
-  }
-
-  /** Count a slash command in the open turn, or hold it for the session's next turn. */
-  private countCommand(sessionId: string, turn: OpenTurn | undefined, data: unknown): void {
-    const name = (data as { name?: unknown } | undefined)?.name
-    if (typeof name !== 'string' || name.trim().length === 0) return
-    const key = `${COMMAND_PREFIX}${name.trim()}`
-    if (turn !== undefined) {
-      count(turn.toolCalls, key)
-      return
-    }
-    let pending = this.pendingCommands.get(sessionId)
-    if (pending === undefined) {
-      pending = new Map()
-      this.pendingCommands.set(sessionId, pending)
-    }
-    count(pending, key)
   }
 
   private finish(sessionId: string, turn: OpenTurn, end: SessionEvent<'turn/end'>): UsageTurnRecord {
