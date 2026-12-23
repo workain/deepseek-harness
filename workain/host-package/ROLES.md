@@ -46,7 +46,9 @@ Plus, ahead of them, each client external those packages declare in `@deepseek-a
 
 ### Key file and assertion
 
-`DSH_HOME/.workain/identity.key`, mode 0600, one JSON object: `{"v":1,"ws":<org id>,"hgen":<launch generation>,"key":"<base64url of 32 bytes>"}`. The assertion is `"v1." + b64url(payload) + "." + b64url(HMAC-SHA256(key, ASCII of the b64url payload segment))`, with payload `{uid, username, ws, role: "admin"|"member", iat, exp, hgen}` and `exp = iat + 60`. The Host refuses 401 on a missing, malformed, wrongly signed, expired, future (`iat` more than 5 s ahead), other-organization or other-generation assertion. The gateway's test vector is pinned in `workain-identity/tests/assertion.spec.ts`.
+`DSH_HOME/.workain/identity.key`, mode 0600, one JSON object: `{"v":1,"ws":<org id>,"hgen":<launch generation>,"key":"<base64url of 32 bytes>"}`. The assertion is `"v1." + b64url(payload) + "." + b64url(HMAC-SHA256(key, ASCII of the b64url payload segment))`, with payload `{uid, username, ws, role: "admin"|"member", iat, exp, hgen}` and `exp = iat + 60`. An optional `ephemeral: true` admits the request the same way, but the person's remembered role and last-seen time stay as they are. The Host refuses 401 on a missing, malformed, wrongly signed, expired, future (`iat` more than 5 s ahead), other-organization or other-generation assertion. The gateway's test vectors are pinned in `workain-identity/tests/assertion.spec.ts` and, for `ephemeral`, `tests/people.spec.ts`.
+
+In the same directory workain-identity writes `last-seen.json` (mode 0600; user ids and times) and reads harness-control's optional `agent-policy.json`. Neither affects admission; see the [package README](../../packages/experimental/workain-identity/README.md#files).
 
 ## AI-analyst agent preset (harness-control#2270 M7)
 

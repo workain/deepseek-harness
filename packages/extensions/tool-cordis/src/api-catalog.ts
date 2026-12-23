@@ -4774,6 +4774,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The organization id from the key file, as a decimal string; the `tenantId` of every admitted principal. `undefined` when the key file could not be read, in which case every request is refused.',
         parameters: [],
       },
+      {
+        signature: 'currentRole(person: PersonRef): CurrentRole | undefined',
+        description: 'This person\'s role as last verified since the plugin started. Of two assertions the later issued one decides, except that an older or equally old one can still lower the role until a strictly newer one arrives.\n\n`undefined` means the role is not known: no request of theirs was verified since the plugin started, or they were forgotten at the bound (MAX_REMEMBERED_PEOPLE). It is never a permission. A caller must refuse admin-only actions on it, whatever lastSeenAtMs says and whatever role a message recorded.',
+        parameters: [{ name: 'person', description: 'the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.' }],
+        returns: 'the role as last verified, or `undefined` when it is not known.',
+      },
+      {
+        signature: 'lastSeenAtMs(person: PersonRef): number | undefined',
+        description: 'When this person last made a request, opened a WebSocket or wrote a message, in Unix milliseconds on the Host clock. Survives a restart, up to an hour behind. Someone never seen counts from the start of the record, and nobody counts from before harness-control added or linked them. So a time does not mean the person was ever here, that they were seen since the Host started, or that they have a role.\n\n`undefined` for a person of another organization, and for everyone when the key file is unusable.',
+        parameters: [{ name: 'person', description: 'the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.' }],
+        returns: 'the last-seen time in Unix milliseconds, never ahead of the Host clock, or `undefined`.',
+      },
     ],
   },
   {
@@ -6638,6 +6650,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CuaSystemPermissionState = {\n    platform: \'darwin\';\n    accessibility: boolean;\n    screenRecording: boolean;\n    helper: CuaPermissionProcess;\n    parent: CuaPermissionProcess;\n    launchApplication?: {\n        name: string;\n        path: string;\n        icon?: string | undefined;\n    } | undefined;\n} | {\n    platform: \'win32\';\n    sessionLocked: boolean | null;\n    captureAvailable: boolean;\n    elevated: boolean;\n    helper: CuaPermissionProcess;\n};',
   },
   {
+    name: 'CurrentRole',
+    declaration: 'export type CurrentRole = Extract<TenantRole, \'tenant-admin\' | \'tenant-member\'>;',
+  },
+  {
     name: 'DailyInput',
     declaration: 'export interface DailyInput {\n    readonly time: string;\n    readonly time_zone: string;\n}',
   },
@@ -8108,6 +8124,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PermissionCatalog',
     declaration: 'export interface PermissionCatalog {\n    options: PresetOption[];\n    defaultOptions: PresetOption[];\n    defaultPreset: string;\n}',
+  },
+  {
+    name: 'PersonRef',
+    declaration: 'export type PersonRef = Pick<TenantPrincipal, \'tenantId\' | \'subjectId\'>;',
   },
   {
     name: 'PiAiRequestHeaderContext',

@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { inspect } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { parseHostKey, verifyAssertion } from '../src/assertion.ts'
 import { createResolver, tenantRolesOf } from '../src/index.ts'
@@ -30,7 +31,7 @@ describe('the gateway test vector', () => {
   it('accepts the vector inside [iat, exp) and nowhere else', () => {
     expect(verifyAssertion(VECTOR.assertion, KEY, VECTOR.iat)).toEqual({
       ok: true,
-      assertion: { userId: 7, username: 'anna', organizationId: '3', role: 'admin', expiresAt: VECTOR.exp },
+      assertion: { userId: 7, username: 'anna', organizationId: '3', role: 'admin', issuedAt: VECTOR.iat, expiresAt: VECTOR.exp },
     })
     expect(verifyAssertion(VECTOR.assertion, KEY, VECTOR.exp - 1).ok).toBe(true)
     expect(verifyAssertion(VECTOR.assertion, KEY, VECTOR.exp)).toEqual({ ok: false, refusal: 'expired' })
@@ -102,6 +103,24 @@ describe('parseHostKey', () => {
     ['extra field', '{"v":1,"ws":3,"hgen":2,"key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","x":1}'],
   ])('rejects %s', (_case, text) => {
     expect(() => parseHostKey(text)).toThrow(/workain-identity/)
+  })
+
+  // The error is logged whole, with its cause and stack.
+  it.each([
+    ['cut off at the start', 'SECRETSECRET"}', 'the key file is not JSON'],
+    ['with a stray character', '{"v":1,"key":"SECRETSECRET"x}', 'the key file is not JSON'],
+    ['with key text as a field name', '{"v":1,"ws":3,"hgen":2,"SECRETSECRET":1}', 'the key file is invalid (key: invalid_type, file: unrecognized_keys)'],
+    ['with a wrong value in every field', '{"v":"SECRET","ws":"SECRET","hgen":"SECRET","key":"SECRET SECRET"}',
+      'the key file is invalid (v: invalid_value, ws: invalid_format, hgen: invalid_type, key: invalid_format)'],
+  ])('puts nothing of a corrupt file in its error: %s', (_case, text, message) => {
+    let thrown: unknown
+    try {
+      parseHostKey(text)
+    } catch (error) {
+      thrown = error
+    }
+    expect((thrown as Error).message).toBe(`workain-identity: ${message}`)
+    expect(inspect(thrown, { depth: 10, showHidden: true })).not.toContain('SECRET')
   })
 })
 
