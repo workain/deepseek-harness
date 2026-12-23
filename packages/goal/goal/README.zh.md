@@ -126,7 +126,7 @@ view.activation                        // 'armed' | 'disarmed' — not persisted
 
 暂停、完成和阻塞不会添加任何人，因为它们只会停止工作；记录无法写入时它们也照常执行。每次变更仍会把记录推进到新修订，记录中保存 goal 及其变更时间的指纹，因此没有此记录的构建所做的变更，或事件与记录之间的崩溃（无论先后），都会显示为 `record-lost`，并一直保持到创建新 goal 为止。fork 会话继承的 goal 也是 `record-lost`，因为记录属于设置它的会话。
 
-记录位于独立的存储域，因为旧构建会拒绝带有额外成员的 `goal/change` 事件。没有任何 Remote 方法返回这些记录。Round 获准后，所有能读取该会话的人都能读取其 `setBy`，包括其中的 principal。已记录 goal 的 id 以 `goal-p-` 开头；其他 id 的 goal 始终按 `older-build` 处理。没有 `storageDomain` 服务时，记录只保留到进程结束。
+记录位于独立的存储域，因为旧构建会拒绝带有额外成员的 `goal/change` 事件。没有任何 Remote 方法返回这些记录。Round 获准后，所有能读取该会话的人都能读取其 `setBy`，包括其中的 principal。已记录 goal 的 id 以 `goal-p-` 开头；其他 id 的 goal 始终按 `older-build` 处理。没有 `storageDomain` 服务或存储域无法打开时，记录只保留到进程结束。服务只尝试打开存储域一次，因此失败后须重启宿主。
 
 </details>
 
