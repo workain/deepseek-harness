@@ -119,6 +119,18 @@ describe('a goal round names', () => {
     expect(await round(agent)).toMatchObject({ setBy: [{ principal: person('alice', 'tenant-admin') }, ...by('bob')] })
   })
 
+  it('one person once, by their ids, and both the turn and the person when both are present', async () => {
+    const { ctx, create } = await start({ drive: false })
+    const agent = await create()
+    const named = (who: string, displayName: string) => ({ ...person(who), displayName }) as unknown as Principal
+    const through = (principal: Principal) => ctx.extend({ invocation: { peer: { principal } } } as never).goals
+    let ref: GoalRef = through(named('alice', 'Alice')).create(agent, { objective: 'Finish' })
+    ref = through(named('alice', 'Alice B')).edit(agent, ref, { objective: 'Two' })
+    ref = ctx.agents.withInitiator(agent, () => as(ctx, 'bob').goals.edit(agent, ref, { objective: 'Three' }))
+    expect(await ctx.goals.attribution(agent, ref))
+      .toEqual({ setBy: [{ principal: named('alice', 'Alice B') }, { sessionId: 'own' }, ...by('bob')] })
+  })
+
   it('the person who typed /goal', async () => {
     const { ctx, create } = await start()
     const agent = await create()

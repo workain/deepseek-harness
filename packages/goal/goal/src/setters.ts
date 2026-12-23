@@ -41,9 +41,13 @@ export const goalSettersDomain = defineDomain({
   tables: { setters: domainTable<SessionId, GoalSettersRecord>(recordSchema) },
 })
 
+/** Members of a principal that can change between two calls of one person. */
+const CHANGING_MEMBERS: ReadonlySet<string> = new Set(['roles', 'displayName'])
+
 /** Add setters; a repeated person or turn takes no second place, and the newest principal of a person stays. */
 function withSetters(known: readonly GoalSetter[], added: readonly GoalSetter[]): GoalSetter[] {
-  const identity = (setter: GoalSetter): object => 'principal' in setter ? { ...setter.principal, roles: undefined } : setter
+  const identity = (setter: GoalSetter): unknown =>
+    JSON.parse(JSON.stringify(setter, (key, value: unknown) => CHANGING_MEMBERS.has(key) ? undefined : value))
   const result = [...known]
   for (const setter of added) {
     const index = result.findIndex(other => isDeepStrictEqual(identity(other), identity(setter)))
@@ -54,18 +58,18 @@ function withSetters(known: readonly GoalSetter[], added: readonly GoalSetter[])
 }
 
 /**
- * Name who acts now: the running Agent's turn, else the Remote caller. No request field reaches it.
+ * Name who acts now: the running Agent's turn and the Remote caller, both when both are present. No request field
+ * reaches it. It names the turn that is open now, so a plugin that works on after its turn is recorded under a later one.
  * @param ctx - Context of the call, whose `invocation` names a Remote caller.
  * @returns The setters to record; empty for the owner and for in-process code outside a turn.
  */
 export function actingGoalSetters(ctx: Context): readonly GoalSetter[] {
+  const principal = principalOf(ctx.invocation)
+  const caller = principal === undefined ? [] : [{ principal }]
   const agent = ctx.agents.currentInitiator()
-  if (agent === undefined) {
-    const principal = principalOf(ctx.invocation)
-    return principal === undefined ? [] : [{ principal }]
-  }
+  if (agent === undefined) return caller
   const { openTurnStartSeq, lastTurn } = ctx.agents.turnBoundaryOf(agent.session)
-  return [{ sessionId: agent.session.id, ...(openTurnStartSeq === null ? {} : { turn: lastTurn }) }]
+  return [{ sessionId: agent.session.id, ...(openTurnStartSeq === null ? {} : { turn: lastTurn }) }, ...caller]
 }
 
 /** Record after one committed change; undefined when no recorded goal remains. */

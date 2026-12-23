@@ -173,18 +173,18 @@ A v1 binary rejects a store after a v2 write. Invalid or ambiguous receipts reje
 <a id="who-set-a-task"></a>
 ### Who set a task
 
-Schedule records who created and edited each task, so that a Host can stop the tasks of a person whose access ended. It takes them from the running Agent's turn, or from the authenticated Remote caller. No tool argument, no request field, and no text sets them. Owner calls and in-process code outside a turn add nobody.
+Schedule records who created and edited each task, so that a Host can stop the tasks of a person whose access ended. It takes them from the running Agent's turn and from the authenticated Remote caller, both when both are present. No tool argument, no request field, and no text sets them. Owner calls and in-process code outside a turn add nobody.
 
 A delivered message names them in its source:
 
 | Source member | Meaning |
 |---|---|
-| `setBy` | One entry per turn, `{ sessionId, turn }`, and per person who used a Remote method, `{ principal }`. An edit adds an entry and never removes one. A person whose roles changed keeps one entry with the newest principal. Tasks that share a message join their lists. A manual run names its caller on that delivery only. |
+| `setBy` | One entry per turn, `{ sessionId, turn }`, and per person who used a Remote method, `{ principal }`. An edit adds an entry and never removes one. A person whose roles or display name changed keeps one entry with the newest principal. The recorded role is the one of that moment; look up the current role before you give rights. Tasks that share a message join their lists. A manual run names its caller on that delivery only. |
 | `settersUnknown` | Present when the list can be incomplete. `older-build`: a build without this record created the task. `record-lost`: the record is missing, damaged, longer than 64 entries, or describes another version of the task. |
 
 A reminder without `setBy` was queued by an older build. **Everyone who can read the target Session can see these members, including the principals.** A change notice has neither member.
 
-A turn stands for everyone whose message it contains, also after the task was set. A turn that only reminders with complete lists started passes their setters on instead of itself, so a task that edits itself at each delivery does not grow its list. Messages that dsh adds as context do not count.
+A turn stands for everyone whose message it contains, also after the task was set. A turn that only reminders with complete lists started passes their setters on instead of itself, so a task that edits itself at each delivery does not grow its list. Messages that dsh adds as context do not count. A question to the user or an action card notice in the turn keeps the turn in the list, because a person may have answered; the list does not say who.
 
 The records live in a domain of their own, `schedule_setters`, with one document per task, because older builds refuse a task row with an extra member. They stay on the Host: no Remote method and no Session event returns them. Each holds the setters and two fingerprints of the task: title, prompt, rule, and destination before and after the last edit. Schedule writes it before the task row. After a crash between both writes the list can name an editor whose edit was lost, but never misses one. If the record cannot be written, a creation continues as `record-lost` and an edit is refused. If the domain cannot be opened, tasks still fire, without setters.
 

@@ -117,11 +117,11 @@ This section explains how the service realizes the behavior above; the observabl
 
 ### Who set a goal
 
-`ctx.goals.attribution(agent, ref)` names everyone who created, edited, or resumed one goal revision, and the round driver copies the answer into the source of each round. The service takes the setter from the running turn, or from the Remote call when no turn runs. No tool argument, request field, or text can set or change it.
+`ctx.goals.attribution(agent, ref)` names everyone who created, edited, or resumed one goal revision, and the round driver copies the answer into the source of each round. The service takes the setters from the running turn and from the Remote call, both when both are present. No tool argument, request field, or text can set or change it.
 
 | Field | Meaning |
 |---|---|
-| `setBy` | `{ sessionId, turn }` for an agent's turn, or `{ principal }` for a person who used a UI. Empty when only the owner or in-process code acted. |
+| `setBy` | `{ sessionId, turn }` for an agent's turn, or `{ principal }` for a person who used a UI. Empty when only the owner or in-process code acted. A person whose roles or display name changed keeps one entry with the newest principal; look up the current role before you give rights. |
 | `settersUnknown` | Present when the list can be incomplete. `older-build`: a build without this record created the goal. `record-lost`: the record is missing, damaged, longer than 64 entries, or describes another revision. |
 
 A pause, completion, or block adds nobody, because it only stops work. Every change still moves the record to the new revision, so a change by a build without the record, or a crash between the event and the record, shows up as `record-lost` and stays so until a new goal is created. A goal inherited by a forked session is also `record-lost`, because the record belongs to the session that set it.

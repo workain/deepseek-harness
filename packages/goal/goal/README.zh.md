@@ -117,11 +117,11 @@ view.activation                        // 'armed' | 'disarmed' — not persisted
 
 ### 谁设置了 goal
 
-`ctx.goals.attribution(agent, ref)` 列出创建、编辑或恢复某个 goal 修订的所有设置者，Round 驱动器会把结果复制到每个 Round 的来源中。服务从正在运行的轮次取得设置者；没有轮次运行时，从 Remote 调用取得。工具参数、请求字段和文本都无法设置或更改它。
+`ctx.goals.attribution(agent, ref)` 列出创建、编辑或恢复某个 goal 修订的所有设置者，Round 驱动器会把结果复制到每个 Round 的来源中。服务从正在运行的轮次和 Remote 调用取得设置者；两者同时存在时都会记录。工具参数、请求字段和文本都无法设置或更改它。
 
 | 字段 | 含义 |
 |---|---|
-| `setBy` | agent 轮次为 `{ sessionId, turn }`，通过 UI 操作的人为 `{ principal }`。只有所有者或进程内代码操作过时为空。 |
+| `setBy` | agent 轮次为 `{ sessionId, turn }`，通过 UI 操作的人为 `{ principal }`。只有所有者或进程内代码操作过时为空。角色或显示名称变化的人仍只有一项，保留最新 principal；授予权限前须查询当前角色。 |
 | `settersUnknown` | 列表可能不完整时出现。`older-build`：goal 由没有此记录的构建创建。`record-lost`：记录缺失、损坏、超过 64 项，或描述的是另一修订。 |
 
 暂停、完成和阻塞不会添加任何人，因为它们只会停止工作。每次变更仍会把记录推进到新修订，因此没有此记录的构建所做的变更，或事件与记录之间的崩溃，都会显示为 `record-lost`，并一直保持到创建新 goal 为止。fork 会话继承的 goal 也是 `record-lost`，因为记录属于设置它的会话。
