@@ -5,7 +5,7 @@ import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import * as ToolSchedule from '../src/index.ts'
 
-export { agentFor, boundTask, harness, seedTasks } from '../../schedule/tests/harness.ts'
+export { agentFor, boundTask, harness, seedTasks, taskTable } from '../../schedule/tests/harness.ts'
 
 /** Supply only the PTC language needed to assemble the real tool SDK. */
 export class PromptRuntime extends PtcRuntime {

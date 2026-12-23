@@ -173,22 +173,27 @@ A v1 binary rejects a store after a v2 write. Invalid or ambiguous receipts reje
 <a id="who-set-a-task"></a>
 ### Who set a task
 
-Schedule records who created and edited each task, so that a Host can stop the tasks of a person whose access ended. It takes them from the running Agent's turn, or from the authenticated Remote caller. No tool argument, no request field, and no text sets them. Owner calls and in-process code outside a turn add nobody.
+Schedule records who created and edited each task, so that a Host can stop the tasks of a person whose access ended. It takes them from the running Agent's turn and from the authenticated Remote caller, both when both are present. No tool argument, no request field, and no text sets them. Owner calls and in-process code outside a turn add nobody.
 
 A delivered message names them in its source:
 
 | Source member | Meaning |
 |---|---|
-| `setBy` | One entry per turn, `{ sessionId, turn }`, and per person who used a Remote method, `{ principal }`. An edit adds an entry and never removes one. A person whose roles changed keeps one entry with the newest principal. Tasks that share a message join their lists. A manual run names its caller on that delivery only. |
+| `setBy` | One entry per turn, `{ sessionId, turn }`, and per person who used a Remote method, `{ principal }`. An edit adds an entry and never removes one. A person keeps one entry; only their own Remote call replaces it, not an entry that another task's reminder passes on. **Never use the recorded role: look up the current one, and give no rights if it cannot be found.** Tasks that share a message join their lists. A manual run names its caller on that delivery only. |
 | `settersUnknown` | Present when the list can be incomplete. `older-build`: a build without this record created the task. `record-lost`: the record is missing, damaged, longer than 64 entries, or describes another version of the task. |
 
 A reminder without `setBy` was queued by an older build. **Everyone who can read the target Session can see these members, including the principals.** A change notice has neither member.
 
-A turn stands for everyone whose message it contains, also after the task was set. A turn that only reminders with complete lists started passes their setters on instead of itself, so a task that edits itself at each delivery does not grow its list. Messages that dsh adds as context do not count.
+A turn stands for everyone whose message it contains, also after the task was set. A turn that only reminders with complete lists started passes their setters on instead of itself, so a task that edits itself at each delivery does not grow its list. Messages that dsh adds as context do not count. A question to the user or an action card notice in the turn keeps the turn in the list, because a person may have answered; the list does not say who.
 
-The records live in a domain of their own, `schedule_setters`, with one document per task, because older builds refuse a task row with an extra member. They stay on the Host: no Remote method and no Session event returns them. Each holds the setters and two fingerprints of the task: title, prompt, rule, and destination before and after the last edit. Schedule writes it before the task row. After a crash between both writes the list can name an editor whose edit was lost, but never misses one. If the record cannot be written, a creation continues as `record-lost` and an edit is refused. If the domain cannot be opened, tasks still fire, without setters.
+The records live in a domain of their own, `schedule_setters`, with one document per task, because older builds refuse a task row with an extra member. They stay on the Host: no Remote method and no Session event returns them. Each holds the setters and two fingerprints of the task: title, prompt, rule, and destination before and after the last edit. Schedule writes it before the task row. After a crash between both writes the list can name an editor whose edit was lost, but never misses one. If the record cannot be written, a creation continues as `record-lost`, a pause or deletion goes on, and any other edit is refused: Remote callers get `schedule/setters-unavailable`, and the Agent reads that pausing or deleting still works. If the domain cannot be opened, tasks still fire, without setters.
 
-Ids of recorded tasks start with `schedule-p-`. A task with another id keeps counting as `older-build`, also after an edit; create it again to record its setters. An older build that only pauses or resumes a recorded task leaves no trace. Host plugins check `ctx.schedule.recordsSetters` to learn whether the running build records setters.
+Ids of recorded tasks start with `schedule-p-`. A task with another id keeps counting as `older-build`, also after an edit; create it again to record its setters. Host plugins check `ctx.schedule.recordsSetters` to learn whether the running build records setters.
+
+After a rollback, an older build changes tasks without a record. A changed title, prompt, rule, or destination shows up as `record-lost`, with two gaps in which nobody is reported missing:
+
+- **A change that is undone.** If the task is again as it was before or after its last recorded edit, the record fits, and whoever changed it in between is not named.
+- **A pause or resume.** It changes no fingerprint. This is not only on the safe side: whoever resumes a task there makes it run again, and stopping that person later does not stop the task.
 
 ### Dispatch and lifecycle
 

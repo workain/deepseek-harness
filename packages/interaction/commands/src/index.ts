@@ -14,6 +14,7 @@ import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionEventMap } from '@deepseek-ai/dsh-session'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
+import type { RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { CommandId } from './brand.ts'
 import type { CommandDefinitionId } from './brand.ts'
 import type {
@@ -55,6 +56,11 @@ export interface CommandInvocation {
   readonly attachments: readonly (ImageBlock | FileBlock)[]
   /** Cancellation signal owned by the dispatching UI request. */
   readonly signal: AbortSignal
+  /**
+   * Remote call that sent the command; absent for in-process code. A handler whose services record who acts calls them
+   * through `ctx.extend({ invocation: remote })`, because its own Context belongs to no caller.
+   */
+  readonly remote?: RemoteInvocation
 }
 
 /** Plugin-owned command registration. */
@@ -418,7 +424,10 @@ export class CommandRuntime extends TypertRemoteService {
         throw cancelledDuringAdmission
       }
     }
-    const invocation = Object.freeze({ commandId, agent, rawInput: parsed.rawInput, attachments, signal })
+    const remote = this.ctx.invocation
+    const invocation = Object.freeze({
+      commandId, agent, rawInput: parsed.rawInput, attachments, signal, ...(remote === undefined ? {} : { remote }),
+    })
     let result: CommandResult
     try {
       const output = command.definition.handler(invocation)

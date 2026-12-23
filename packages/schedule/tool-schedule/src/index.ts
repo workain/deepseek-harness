@@ -290,7 +290,8 @@ function internalError(): InternalScheduleError {
  * Run one Schedule operation for the root Agent that dispatched the call.
  *
  * A delegated subagent cannot use scheduled tasks, so every tool refuses it here even when its preset exposes the
- * tool. An input error keeps its code when the tool declares that code; every other failure becomes `internal_error`.
+ * tool. An input error keeps its code when the tool declares that code; every other failure becomes `internal_error`,
+ * whose message says more only when the Host cannot record who edits a task.
  * @param exec - Run context of the call.
  * @param codes - Error codes of the tool.
  * @param operation - Service call for the calling Agent.
@@ -312,6 +313,11 @@ async function runForCaller<T, const C extends ScheduleToolError['code']>(
     if (error instanceof ScheduleInputError) {
       const code = codes.find(code => code === error.code)
       if (code !== undefined) return { code, message: error.message }
+    }
+    // The service answers for the model here: the Agent learns what still stops the task. Read by its code, because a
+    // Host plugin can provide the service.
+    if (error instanceof Error && 'code' in error && error.code === 'schedule/setters-unavailable') {
+      return { code: 'internal_error', message: error.message }
     }
     return internalError()
   }

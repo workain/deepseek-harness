@@ -71,13 +71,25 @@ function openTurn(agent: Agent, turn: number, ...sources: UserMessage['source'][
 }
 
 describe('who counts', () => {
-  it('names each person once, with the newest roles', async () => {
+  it('names each person once, with the newest principal', async () => {
     const test = await setup()
     const id = await test.create(as(test.ctx, 'alice'))
     await rename(as(test.ctx, 'bob'), id, 'one')
     await rename(as(test.ctx, 'alice', 'tenant-admin'), id, 'two')
     await rename(as(test.ctx, 'bob'), id, 'three')
     expect(await test.delivered(id)).toEqual(source([{ principal: person('alice', 'tenant-admin') }, ...by('bob')]))
+  })
+
+  it('compares people by their ids: a new display name is no new person, another organization is', async () => {
+    const test = await setup()
+    const caller = (principal: object) => ({ kind: 'tenant', tenantId: 'org', subjectId: 'alice', roles: ['tenant-member'], ...principal }) as unknown as Principal
+    const through = (principal: Principal): ScheduleService => test.ctx.extend({ invocation: { peer: { principal } } } as never).schedule
+    const id = await test.create(through(caller({ roles: ['tenant-admin'], displayName: 'Alice' })))
+    const renamed = caller({ displayName: 'Alice B' })
+    await rename(through(renamed), id, 'one')
+    const other = caller({ tenantId: 'other', displayName: 'Alice B' })
+    await rename(through(other), id, 'two')
+    expect(await test.delivered(id)).toEqual(source([{ principal: renamed }, { principal: other }]))
   })
 
   it('names nobody for the owner and for code inside the process, whatever Session the request names', async () => {
@@ -96,12 +108,12 @@ describe('who counts', () => {
     expect(await test.delivered(id)).toEqual(source(by('alice')))
   })
 
-  it('names the turn of the running Agent rather than the Remote caller around it', async () => {
+  it('names the turn of the running Agent and the Remote caller around it', async () => {
     const test = await setup()
     const agent = agentFor(test.ctx, 'setter')
     openTurn(agent, 3, { kind: 'user' })
     const id = await test.ctx.agents.withInitiator(agent, () => test.create(as(test.ctx, 'alice')))
-    expect(await test.delivered(id)).toEqual(source([{ sessionId: agent.session.id, turn: 3 }]))
+    expect(await test.delivered(id)).toEqual(source([{ sessionId: agent.session.id, turn: 3 }, ...by('alice')]))
   })
 
   it('names the Session alone when its Agent has no open turn', async () => {
@@ -118,6 +130,15 @@ describe('who counts', () => {
     ['a reminder of an older build', [{ kind: 'schedule' }], 'turn'],
     ['a reminder that nobody set', [source([]) as never], 'turn'],
     ['a reminder whose setters are not all known', [source(by('alice'), 'record-lost') as never], 'turn'],
+    ['a reminder and the notice of an action card', [source(by('alice')) as never, { kind: 'action-cards', through: 0 } as never], 'turn'],
+    ['a reminder and the result of a background job', [source(by('alice')) as never, { kind: 'tool-jobs' } as never], 'turn'],
+    ['a reminder and the message of another agent', [source(by('alice')) as never, { kind: 'agent-message' } as never], 'turn'],
+    ['a reminder and the report of a subagent', [source(by('alice')) as never, { kind: 'subagent-settled' } as never], 'turn'],
+    ['a reminder and a message of its team', [source(by('alice')) as never, { kind: 'team-message' } as never], 'turn'],
+    ['a reminder and a late answer', [source(by('alice')) as never, { kind: 'user-question-reply' } as never], 'turn'],
+    ['a reminder and a goal round', [source(by('alice')) as never, { kind: 'goal' } as never], 'turn'],
+    ['a reminder and a webhook', [source(by('alice')) as never, { kind: 'webhook' } as never], 'turn'],
+    ['a reminder and a kind that nobody here knows', [source(by('alice')) as never, { kind: 'later-kind' } as never], 'turn'],
     ['only context that dsh adds', [{ kind: 'time-context' } as never], 'turn'],
   ])('a task set in a turn with %s', async (_name, sources, expected) => {
     const test = await setup()
@@ -125,6 +146,41 @@ describe('who counts', () => {
     openTurn(agent, 1, ...sources)
     const id = await test.ctx.agents.withInitiator(agent, () => test.create())
     expect(await test.delivered(id)).toEqual(source(expected === 'reminder' ? by('alice', 'bob') : [{ sessionId: agent.session.id, turn: 1 }]))
+  })
+
+  it('keeps the recorded principal of a person whom the reminder of another task passes on', async () => {
+    const test = await setup()
+    const agent = agentFor(test.ctx, 'setter')
+    const id = await test.create(as(test.ctx, 'bob'))
+    openTurn(agent, 1, source([{ principal: person('bob', 'tenant-admin') }]) as never)
+    await test.ctx.agents.withInitiator(agent, () => rename(test.service, id, 'one'))
+    expect(await test.delivered(id)).toEqual(source(by('bob')))
+    expect(await test.ctx.agents.withInitiator(agent, () => test.delivered(id))).toEqual(source(by('bob')))
+    // The person's own call is newer than both.
+    await rename(as(test.ctx, 'bob', 'tenant-owner'), id, 'two')
+    expect(await test.delivered(id)).toEqual(source([{ principal: person('bob', 'tenant-owner') }]))
+  })
+
+  it('names the Remote caller beside the setters of the reminder that started the turn', async () => {
+    const test = await setup()
+    const agent = agentFor(test.ctx, 'setter')
+    openTurn(agent, 1, source(by('bob')) as never)
+    const id = await test.ctx.agents.withInitiator(agent, () => test.create(as(test.ctx, 'alice')))
+    expect(await test.delivered(id)).toEqual(source(by('bob', 'alice')))
+  })
+
+  it.each([
+    ['a question', 'ask_user_question', 'turn'], ['another tool', 'read', 'reminder'],
+  ])('a task set after %s in a turn that a reminder started', async (_name, tool, expected) => {
+    for (const nested of [false, true]) {
+      const test = await setup()
+      const agent = agentFor(test.ctx, 'setter')
+      openTurn(agent, 1, source(by('alice')) as never)
+      if (nested) agent.session.append('tool/ptc-dispatch-start', { name: tool } as never)
+      else agent.session.append('tool/call', { turn: 1, name: tool } as never)
+      const id = await test.ctx.agents.withInitiator(agent, () => test.create())
+      expect(await test.delivered(id)).toEqual(source(expected === 'turn' ? [{ sessionId: agent.session.id, turn: 1 }] : by('alice')))
+    }
   })
 
   it('says that somebody is missing from a list that grew too long, for good', async () => {
@@ -221,9 +277,30 @@ describe('a record that cannot be trusted', () => {
     const test = await setup()
     const id = await test.create(as(test.ctx, 'alice'))
     test.pool.failNextWrites = 1
-    await expect(rename(as(test.ctx, 'bob'), id, 'Renamed')).rejects.toThrow('injected write failure')
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    await expect(as(test.ctx, 'bob').remoteEdit({ id, action: 'update', patch: { title: 'Renamed' } })).rejects.toMatchObject({
+      code: 'schedule/setters-unavailable', details: {}, message: expect.stringContaining('Pausing or deleting the task still works'),
+    })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('injected write failure'))
     expect(await test.service.view({ id })).toMatchObject({ title: 'Task' })
     expect(await test.delivered(id)).toEqual(source(by('alice')))
+  })
+
+  it('pauses a task whose editor cannot be recorded, but refuses to resume it or to change it with the pause', async () => {
+    const test = await setup()
+    const id = await test.create(as(test.ctx, 'alice'))
+    const edit = (patch: object) => {
+      test.pool.failNextWrites = 1
+      return as(test.ctx, 'bob').edit({ id, action: 'update', patch })
+    }
+    await expect(edit({ active: false, title: 'Renamed' })).rejects.toMatchObject({ code: 'schedule/setters-unavailable' })
+    expect(await test.service.view({ id })).toMatchObject({ title: 'Task', status: 'active' })
+    expect(await edit({ active: false, title: undefined })).toMatchObject({ id, status: 'paused' })
+    await expect(edit({ active: true })).rejects.toMatchObject({ code: 'schedule/setters-unavailable' })
+    expect(await test.service.view({ id })).toMatchObject({ title: 'Task', status: 'paused' })
+    test.pool.failNextWrites = 0
+    await as(test.ctx, 'carol').edit({ id, action: 'update', patch: { active: true } })
+    expect(await test.delivered(id)).toEqual(source(by('alice', 'carol')))
   })
 
   it.each<[string, (test: Test, id: TaskId) => unknown]>([
@@ -232,6 +309,12 @@ describe('a record that cannot be trusted', () => {
       const rows = test.pool.media.get(scheduleDomain.name)!.tables.get('tasks')!
       const row = rows.get(id) as ScheduleTask
       rows.set(id, { ...row, record: { ...row.record, prompt: 'Changed' } })
+    }],
+    ['belongs to a task that an older build sent to another Session', (test, id) => {
+      const rows = test.pool.media.get(scheduleDomain.name)!.tables.get('tasks')!
+      const row = rows.get(id) as ScheduleTask
+      const elsewhere = SessionId('elsewhere')
+      rows.set(id, { ...row, target: { kind: 'session', sessionId: elsewhere }, involvedSessionIds: [...row.involvedSessionIds, elsewhere] })
     }],
   ])('counts as lost when it %s', async (_name, spoil) => {
     const pool = new MemoryMediaPool()
@@ -278,13 +361,14 @@ describe('a record that cannot be trusted', () => {
     ])
   })
 
-  it('keeps delivering, creating, and deleting tasks when the store cannot be opened, and refuses edits', async () => {
+  it('keeps delivering, creating, pausing, and deleting tasks when the store cannot be opened, and refuses edits', async () => {
     const pool = new MemoryMediaPool()
     pool.versions.set(settersDomain.name, 99)
     const test = await setup({ pool })
     const id = await test.create(as(test.ctx, 'alice'))
     expect(await test.delivered(id)).toEqual(source([], 'record-lost'))
-    await expect(rename(as(test.ctx, 'bob'), id, 'Renamed')).rejects.toThrow('create it again')
+    await expect(rename(as(test.ctx, 'bob'), id, 'Renamed')).rejects.toMatchObject({ code: 'schedule/setters-unavailable' })
+    expect(await as(test.ctx, 'bob').edit({ id, action: 'update', patch: { active: false } })).toMatchObject({ status: 'paused' })
     expect(await test.service.edit({ id, action: 'delete' })).toEqual({ id, deleted: true })
   })
 })

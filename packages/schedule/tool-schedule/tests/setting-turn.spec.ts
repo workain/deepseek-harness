@@ -9,8 +9,10 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { PtcRuntime, type PtcRunRequest, type PtcRunResult, type PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import ScheduleService from '@deepseek-ai/dsh-schedule'
 import type { ScheduleTargetRequest } from '@deepseek-ai/dsh-schedule'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
@@ -18,6 +20,8 @@ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-j
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import * as PtcToolExecutor from '@deepseek-ai/dsh-tool-executor-ptc'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as ToolSchedule from '../src/index.ts'
 
 const model = { provider: 'mock', model: 'mock' }
@@ -133,13 +137,13 @@ const taskIds = async (ctx: Context) => (await ctx.schedule.catalog()).map(entry
 
 const setBy = (...turns: { sessionId: string; turn: number }[]) => ({ kind: 'schedule', setBy: turns })
 
-describe('a person who manages a task in the browser', () => {
-  /** The service as this person's Remote call reaches it. */
-  const as = (ctx: Context, who: string) => ctx.extend({ invocation: {
-    peer: { id: `peer-${who}`, ctx, principal: person(who), interactions: 'answer', signal: new AbortController().signal, dispose: async () => {} },
-    signal: new AbortController().signal,
-  } } as never).schedule
+/** The service as this person's Remote call reaches it. */
+const as = (ctx: Context, who: string) => ctx.extend({ invocation: {
+  peer: { id: `peer-${who}`, ctx, principal: person(who), interactions: 'answer', signal: new AbortController().signal, dispose: async () => {} },
+  signal: new AbortController().signal,
+} } as never).schedule
 
+describe('a person who manages a task in the browser', () => {
   it('is named on the reminder of a task they created', async () => {
     const host = await start()
     const agent = await host.create('own')
@@ -230,6 +234,46 @@ describe('what a fired task records about who set it', () => {
       return message
     }, { timeout: 15_000 })
     expect(second.source).toEqual(setBy({ sessionId: 'own', turn }))
+  })
+
+  // Code mode logs the outcome of a tool call when its listeners are done, which can be after the program went on.
+  it('set by a program that first asks a question, in a turn that only a task started: the turn', async () => {
+    const host = await start()
+    const agent = await host.create('own')
+    const first = await ask(host, agent, 'alice', 'schedule_create', task('one', soon('FREQ=DAILY;COUNT=1')))
+    const programEnded = Promise.withResolvers<undefined>()
+    const logged: string[] = []
+    class ScriptedRuntime extends PtcRuntime {
+      readonly language = 'typescript'
+      readonly isolation = 'fake' as const
+      resolve(request: PtcRunRequest): PtcRunSpec { return { ...request, cwd: '/', timeoutMs: 60_000 } }
+      async run(request: PtcRunRequest): Promise<PtcRunResult> {
+        const { functions } = request.bindings[0]!
+        try {
+          await functions.ask_user_question!({})
+          await functions.schedule_create!(task('two', soon('FREQ=DAILY;COUNT=1')))
+          logged.push(...agent.session.snapshotEvents().map(event => event.type))
+          return { logs: [] }
+        } finally { programEnded.resolve(undefined) }
+      }
+    }
+    host.ctx.provide('workingDirectory', { ensure: async () => '/' } as never)
+    await host.ctx.plugin(ScriptedRuntime)
+    // The test loop has the direct executor; this Agent gets code mode in its own scope.
+    await createScope(host.ctx, agent).ctx.plugin(PtcToolExecutor)
+    host.ctx.tools.register(defineContentToolFixture({ name: 'ask_user_question', description: 'Ask.', parameters: {},
+      execute: async () => [{ type: 'text', text: 'yes' }] }))
+    host.ctx.on('tools/ptc-dispatch-log', async (_dispatch, next) => { await programEnded.promise; return next() })
+    host.adapter.calls.push({ name: 'run_code', args: { code: 'program', description: 'Ask, then set a task' } })
+    const second = await vi.waitFor(() => {
+      const message = fired(agent.session)[1]
+      if (message === undefined) throw new Error('nothing fired')
+      return message
+    }, { timeout: 15_000 })
+    expect(fired(agent.session)[0]!.source).toEqual(setBy({ sessionId: 'own', turn: first }))
+    expect(logged).toContain('tool/ptc-dispatch-start')
+    expect(logged).not.toContain('tool/ptc-dispatch')
+    expect(second.source).toEqual(setBy({ sessionId: 'own', turn: first + 1 }))
   })
 
   // The turn stands for everyone whose message it contains, also one who wrote after the task was set. That list can

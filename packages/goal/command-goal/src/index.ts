@@ -124,6 +124,8 @@ function submitObjectiveAttachments(invocation: CommandInvocation): void {
 
 /** Execute one parsed human command through the domain that owns persistence. */
 function executeGoalCommand(ctx: Context, invocation: CommandInvocation): CommandResult {
+  // The goal records who set it, so the service has to see the caller of this command.
+  const { goals } = invocation.remote === undefined ? ctx : ctx.extend({ invocation: invocation.remote })
   const command = parseGoalCommand(invocation.rawInput)
   if (invocation.attachments.length > 0 && command.kind !== 'create' && command.kind !== 'edit') {
     return {
@@ -132,7 +134,7 @@ function executeGoalCommand(ctx: Context, invocation: CommandInvocation): Comman
     }
   }
   try {
-    const current = ctx.goals.get(invocation.agent)
+    const current = goals.get(invocation.agent)
     switch (command.kind) {
       case 'show':
         return current === undefined
@@ -147,30 +149,30 @@ function executeGoalCommand(ctx: Context, invocation: CommandInvocation): Comman
             text: `A goal is already ${phaseLabel(current.phase)}. Use /goal edit <objective> to change it or /goal clear before replacing it.`,
           }
         }
-        const created = ctx.goals.create(invocation.agent, { objective: command.objective })
+        const created = goals.create(invocation.agent, { objective: command.objective })
         submitObjectiveAttachments(invocation)
         return renderGoal('Goal created', created)
       }
       case 'edit': {
         if (current === undefined) return missingGoal('edit')
         if (current.phase === 'complete') {
-          const replaced = ctx.goals.create(invocation.agent, { objective: command.objective })
+          const replaced = goals.create(invocation.agent, { objective: command.objective })
           submitObjectiveAttachments(invocation)
           return renderGoal('Goal created', replaced)
         }
-        const edited = ctx.goals.edit(invocation.agent, goalRef(current), { objective: command.objective })
+        const edited = goals.edit(invocation.agent, goalRef(current), { objective: command.objective })
         submitObjectiveAttachments(invocation)
         return renderGoal('Goal updated', edited)
       }
       case 'pause':
         if (current === undefined) return missingGoal('pause')
-        return renderGoal('Goal paused', ctx.goals.pause(invocation.agent, goalRef(current)))
+        return renderGoal('Goal paused', goals.pause(invocation.agent, goalRef(current)))
       case 'resume':
         if (current === undefined) return missingGoal('resume')
-        return renderGoal('Goal resumed', ctx.goals.resume(invocation.agent, goalRef(current)))
+        return renderGoal('Goal resumed', goals.resume(invocation.agent, goalRef(current)))
       case 'clear':
         if (current === undefined) return { kind: 'success', text: 'No goal to clear.' }
-        ctx.goals.clear(invocation.agent, goalRef(current))
+        goals.clear(invocation.agent, goalRef(current))
         return { kind: 'success', text: 'Goal cleared.' }
       /* v8 ignore next 2 -- GoalCommand is closed and every member is handled above */
       default: return assertNever(command, 'goal command')

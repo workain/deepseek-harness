@@ -25,7 +25,7 @@ import {
 } from './domain.ts'
 import { formatScheduleLocalTime } from './domain.ts'
 import { appendDelivery } from './delivery-history.ts'
-import type { ScheduleAttribution, ScheduleSetter } from './setters.ts'
+import type { ActingSetters, ScheduleAttribution } from './setters.ts'
 import type { ScheduleTask } from './storage.ts'
 import type { DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId, ScheduleSessionCreateSpec } from './types.ts'
 
@@ -94,7 +94,7 @@ export class ScheduleRuntime {
     private readonly changed: () => void,
     private readonly limits: ScheduleRuntimeLimits,
     private readonly resolveAgent: (sessionId: SessionIdType) => Promise<Agent>,
-    private readonly attribution: (tasks: readonly ScheduleTask[], runBy?: readonly ScheduleSetter[]) => ScheduleAttribution,
+    private readonly attribution: (tasks: readonly ScheduleTask[], runBy?: ActingSetters) => ScheduleAttribution,
   ) {}
 
   /**
@@ -145,7 +145,7 @@ export class ScheduleRuntime {
    * @param runBy - Who asked for this delivery; the task does not keep them.
    * @returns Admission and task state after durable Session inbox acknowledgement, or undefined when deleted first.
    */
-  async runNow(id: ScheduleId, signal?: AbortSignal, runBy: readonly ScheduleSetter[] = []): Promise<
+  async runNow(id: ScheduleId, signal?: AbortSignal, runBy?: ActingSetters): Promise<
     { readonly task: ScheduleTask; readonly admitted: boolean } | undefined
   > {
     return this.ctx.agents.withoutInitiator(() => this.transact(async () => {

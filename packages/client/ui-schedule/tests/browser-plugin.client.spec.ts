@@ -760,6 +760,8 @@ describe('Host task Remote injection', () => {
     ['an unknown time zone', refusal('invalid_time_zone'), 'host.invalidRule', 'host.invalidRule'],
     ['a time past the supported range', refusal('time_out_of_range'), 'host.invalidRule', 'host.invalidRule'],
     ['an invalid name or instruction', refusal('invalid_prompt'), 'host.saveError', 'host.createError'],
+    ['an editor who cannot be recorded', { ok: false, error: new RemoteError('schedule/setters-unavailable', 'Refused', {}) },
+      'host.settersUnavailable', 'host.createError'],
     ['a Remote failure', { ok: false, error }, 'host.saveError', 'host.createError'],
   ] as const)(
     'answers a refused edit or creation for %s with its correction and reads nothing',

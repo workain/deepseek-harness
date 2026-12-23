@@ -21,6 +21,7 @@ import {
   goalChangeRef,
 } from './fold.ts'
 import type { GoalFoldState } from './fold.ts'
+import { actingGoalSetters, GoalSetters, RECORDED_GOAL_PREFIX } from './setters.ts'
 import {
   GOAL_CHANGE_VERSION,
   GoalError,
@@ -40,6 +41,7 @@ import type {
   GoalView,
 } from './types.ts'
 import type {
+  GoalAttribution,
   GoalChangeMeta,
   GoalChanged,
   GoalClearChangeMeta,
@@ -244,9 +246,11 @@ export class GoalService extends TypertRemoteService {
   private readonly runtimeStates = new WeakMap<Session, GoalRuntimeState>()
 
   private goalProjectionHandle!: ProjectionHandle<GoalProjectionState>
+  private readonly setters: GoalSetters
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'goals')
+    this.setters = new GoalSetters(ctx)
     this.resolved = {
       defaultMaxGoalRounds: resolveMaxGoalRounds(config.defaultMaxGoalRounds ?? 256),
     }
@@ -254,6 +258,7 @@ export class GoalService extends TypertRemoteService {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
+    ctx.effect(() => () => this.setters.close(), 'goals: record of setters')
     this.goalProjectionHandle = await ctx.sessionProjections.register(goalProjectionDefinition)
     ctx.on('agent/created', ({ agent }) => {
       this.setActivation(agent.session, 'disarmed')
@@ -296,6 +301,18 @@ export class GoalService extends TypertRemoteService {
   }
 
   /**
+   * Name every turn and Remote caller that created, edited, or resumed a goal, for the message of its next round.
+   * Host-only: it can contain principals.
+   * @param agent - owning live agent.
+   * @param ref - goal revision to name.
+   * @returns the setters after all earlier changes were recorded.
+   */
+  attribution(agent: Agent, ref: GoalRef): Promise<GoalAttribution> {
+    this.assertLive(agent)
+    return this.setters.attribution(agent.session.id, ref, this.state(agent.session))
+  }
+
+  /**
    * Create and arm a goal. A completed goal may be replaced; every other
    * current phase must be cleared or resumed instead.
    * @param agent - owning live agent.
@@ -311,7 +328,7 @@ export class GoalService extends TypertRemoteService {
     }
     const now = Date.now()
     const goal: GoalSnapshot = {
-      id: GoalId(`goal-${randomUUID()}`),
+      id: GoalId(`${RECORDED_GOAL_PREFIX}${randomUUID()}`),
       revision: 1,
       objective: spec.objective,
       phase: 'active',
@@ -607,6 +624,8 @@ export class GoalService extends TypertRemoteService {
   /** Commit one mutation into the goal log and live event stream. */
   private commit(agent: Agent, runtime: GoalRuntimeState, change: GoalChangeMeta, activation: GoalActivation): void {
     const ref = goalChangeRef(change)
+    const setters = actingGoalSetters(this.ctx)
+    const previous = this.state(agent.session)
     runtime.pendingActivation = { offset: agent.session.seq, activation }
     try {
       const event = agent.session.append('goal/change', change)
@@ -615,6 +634,7 @@ export class GoalService extends TypertRemoteService {
     } finally {
       runtime.pendingActivation = undefined
     }
+    this.setters.record(agent.session.id, previous, change, setters)
     const goal = this.view(this.state(agent.session), runtime)
     const notification: GoalChanged = {
       operation: change.operation,

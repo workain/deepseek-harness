@@ -14,7 +14,7 @@ import ScheduleService, {
 } from '@deepseek-ai/dsh-schedule'
 import type { ScheduleCatalogEntry, ScheduleRecord } from '@deepseek-ai/dsh-schedule'
 import * as ToolSchedule from '../src/index.ts'
-import { agentFor, boundTask, harness, mountToolSchedule, PromptRuntime, seedTasks } from './harness.ts'
+import { agentFor, boundTask, harness, mountToolSchedule, PromptRuntime, seedTasks, taskTable } from './harness.ts'
 
 const TOOL_NAMES = ['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view']
 const AUTHORIZATION = 'Only create or modify scheduled tasks at the user\'s explicit request; '
@@ -571,7 +571,15 @@ describe('Schedule model tools', () => {
     test.pool.failNextWrites = 2
     expect(await call(test, 'schedule_create', { ...TASK, title: 'Lost' })).toEqual(INTERNAL_ERROR)
     test.pool.failNextWrites = 1
+    expect(await call(test, 'schedule_edit', { id: task.id, action: 'update', title: 'Renamed' })).toEqual({
+      code: 'internal_error',
+      message: 'The change was not saved, because the Host cannot record who made it. '
+        + 'Pausing or deleting the task still works and stops it.',
+    })
+    // The second write is the task itself.
+    const put = vi.spyOn(taskTable(test.ctx), 'put').mockRejectedValueOnce(new Error('private backend location'))
     expect(await call(test, 'schedule_edit', { id: task.id, action: 'update', title: 'Renamed' })).toEqual(INTERNAL_ERROR)
+    expect(put).toHaveBeenCalledOnce()
     expect((await test.service.list({})).items.map(reported)).toEqual([task])
   })
 

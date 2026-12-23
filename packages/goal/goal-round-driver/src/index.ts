@@ -187,11 +187,14 @@ export function apply(ctx: Context): void {
       return
     }
 
+    const attribution = await Promise.race([ctx.goals.attribution(agent, goalRef(goal)), unloading.promise])
+    if (attribution === undefined || !readyAfterCheckpoint(state)) return
+
     const round = goal.roundsStarted + 1
     const content = renderGoalRoundPrompt(goal, round)
     const message = createUserMessage({
       content,
-      source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round },
+      source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round, ...attribution },
     })
     const reservation: RoundAttempt = {
       goalId: goal.id,

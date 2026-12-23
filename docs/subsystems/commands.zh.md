@@ -75,6 +75,11 @@ interface CommandInvocation {
   readonly attachments: readonly (ImageBlock | FileBlock)[]
   /** Cancellation signal owned by the dispatching UI request. */
   readonly signal: AbortSignal
+  /**
+   * Remote call that sent the command; absent for in-process code. A handler whose services record who acts calls them
+   * through `ctx.extend({ invocation: remote })`, because its own Context belongs to no caller.
+   */
+  readonly remote?: RemoteInvocation
 }
 ```
 

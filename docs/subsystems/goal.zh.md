@@ -116,11 +116,29 @@ interface GoalClearChangeMeta {
 }
 ```
 
-续跑消费方会为每个获准的用户消息轮次标注正数且连续的 Round 编号和当前修订号；只有这些获准的 `user/message` 事件会推进 `roundsStarted`。回放会拒绝非正数 Round、编号缺口、陈旧修订号、已停止阶段和超出上限。
+续跑消费方会为每个获准的用户消息轮次标注正数且连续的 Round 编号和当前修订号；只有这些获准的 `user/message` 事件会推进 `roundsStarted`。回放会拒绝非正数 Round、编号缺口、陈旧修订号、已停止阶段和超出上限。`setBy` 与 `settersUnknown` 说明谁创建、编辑或恢复了该 goal。
 
 ```ts type-equiv
-/** Message attribution for admitted continuation rounds. */
-interface GoalMessageSource {
+/** One action that created, edited, or resumed a goal. */
+type GoalSetter =
+  /** Turn of the acting Agent; `turn` is absent when that Agent had no open turn. */
+  | { readonly sessionId: SessionId; readonly turn?: number }
+  /** Non-owner Remote caller, in the form that a prompt records. */
+  | { readonly principal: Principal }
+
+/** Who is behind one goal revision. Everyone who can read the Session sees it on each round. */
+interface GoalAttribution {
+  /** Known setters. Empty when only the owner or in-process code acted. */
+  readonly setBy: readonly GoalSetter[]
+  /**
+   * Present when `setBy` can be incomplete. `older-build`: a build that records nobody created the goal. `record-lost`:
+   * the record is missing, unreadable, too long, or describes another revision.
+   */
+  readonly settersUnknown?: 'older-build' | 'record-lost'
+}
+
+/** Message attribution for admitted continuation rounds. A round without `setBy` was queued by an older build. */
+interface GoalMessageSource extends Partial<GoalAttribution> {
   readonly kind: 'goal'
   readonly goalId: GoalId
   readonly revision: number
@@ -194,6 +212,15 @@ Goal service (`ctx.goals`) backed exclusively by the owning session log.
  * @returns a fresh disarmed view, or `undefined` when no goal is current.
  */
 disarm(agent: Agent): GoalView | undefined
+
+/**
+ * Name every turn and Remote caller that created, edited, or resumed a goal, for the message of its next round.
+ * Host-only: it can contain principals.
+ * @param agent - owning live agent.
+ * @param ref - goal revision to name.
+ * @returns the setters after all earlier changes were recorded.
+ */
+attribution(agent: Agent, ref: GoalRef): Promise<GoalAttribution>
 
 /**
  * Create and arm a goal. A completed goal may be replaced; every other

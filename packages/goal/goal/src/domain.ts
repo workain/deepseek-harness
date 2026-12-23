@@ -8,6 +8,8 @@
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { GoalId, GoalRef, GoalSnapshot, GoalView } from './types.ts'
 
 /** Goal state-changing verbs recorded in the durable source change. */
@@ -43,8 +45,26 @@ export interface GoalClearChangeMeta {
 /** Durable change union carried by the goal domain's own session event. */
 export type GoalChangeMeta = GoalSnapshotChangeMeta | GoalClearChangeMeta
 
-/** Message attribution for admitted continuation rounds. */
-export interface GoalMessageSource {
+/** One action that created, edited, or resumed a goal. */
+export type GoalSetter =
+  /** Turn of the acting Agent; `turn` is absent when that Agent had no open turn. */
+  | { readonly sessionId: SessionId; readonly turn?: number }
+  /** Non-owner Remote caller, in the form that a prompt records. */
+  | { readonly principal: Principal }
+
+/** Who is behind one goal revision. Everyone who can read the Session sees it on each round. */
+export interface GoalAttribution {
+  /** Known setters. Empty when only the owner or in-process code acted. */
+  readonly setBy: readonly GoalSetter[]
+  /**
+   * Present when `setBy` can be incomplete. `older-build`: a build that records nobody created the goal. `record-lost`:
+   * the record is missing, unreadable, too long, or describes another revision.
+   */
+  readonly settersUnknown?: 'older-build' | 'record-lost'
+}
+
+/** Message attribution for admitted continuation rounds. A round without `setBy` was queued by an older build. */
+export interface GoalMessageSource extends Partial<GoalAttribution> {
   readonly kind: 'goal'
   readonly goalId: GoalId
   readonly revision: number
