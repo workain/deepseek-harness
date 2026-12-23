@@ -535,14 +535,42 @@ registerPolicy<K extends Exclude<keyof PrincipalMap, 'owner'>>(kind: K, policy: 
 invalidate(principal?: Principal): void
 
 /**
- * Gateway-only: decide one request whose resources the Gateway resolved.
+ * Decide one access request. The Gateway calls this for browser calls and
+ * forwarded events, and Host plugins may call it to apply a principal's
+ * access to work they run themselves, with or without a Remote invocation.
+ * The method only answers: the caller enforces a `deny`, and supplies what
+ * the Gateway otherwise supplies:
+ * - `principal`, the person the work is for, taken from state the Host
+ *   trusts and never from model or tool input;
+ * - `resources`, every resource the action touches, with non-empty string
+ *   ids, or the `global` resource alone when it touches none. The list is
+ *   not checked here: an empty one is allowed for any principal kind that
+ *   has a policy;
+ * - `args`, for a concrete call, the endpoint's arguments by parameter
+ *   name, already validated against their types, with lookup parameters as
+ *   wire identities, so that conditions read what they read for a browser
+ *   call. A condition may allow when they are absent, as in a snapshot,
+ *   so leaving them out can turn a `deny` into an `allow`.
+ *
+ * An `allow` does not make a direct call to a Remote method equal to a
+ * browser call: the Gateway also supplies the invocation, and without it
+ * every `allows()` check inside the method answers true. An `allow` for
+ * a list action on `global` (`session/list`, `session/search`,
+ * `workspace/follow`) says only that the principal may list, and a direct
+ * call returns rows the principal may not see. The caller must decide each
+ * returned row, and each resource nested in it, with the same action on
+ * that resource and no `args`, as `allows()` does, and drop what is denied;
+ * otherwise it must not call the method directly. A method that uses
+ * `allows()` for more than filtering its result, such as
+ * `session/selectModel`, must not be called directly.
+ *
  * The owner is allowed, and so is `remoteAccess/follow`: every Peer reads
  * its own snapshot. Otherwise the action is allowed only when, on every
  * listed resource, some binding of the principal's policy names that
  * resource, has a role listing the action, and has no condition or a
  * condition that allows. `bindings()` is called once per decision.
- * @param request - the caller or recipient, the action, the resources it
- *   touches, and a call's arguments.
+ * @param request - the principal, the action (an endpoint `ns/method` or
+ *   `event:<name>`), the resources it touches, and a call's arguments.
  * @returns `allow`; or `deny` with `no-allow` when the principal kind has
  *   no policy, the first refusing condition's reason on the first resource
  *   no binding allows, else `explain()`'s reason, else `no-allow`;

@@ -317,7 +317,7 @@ export interface RemoteAccessDeniedDetails {
 class RemoteAccessService {            // ctx.remoteAccess; Remote namespace remoteAccess
   registerPolicy<K extends Exclude<keyof PrincipalMap, 'owner'>>(kind: K, policy: RemoteAccessPolicy<PrincipalMap[K]>): () => void
   invalidate(principal?: Principal): void
-  decide(request: RemoteAccessRequest<Principal>): RemoteAccessDecision   // Gateway-only
+  decide(request: RemoteAccessRequest<Principal>): RemoteAccessDecision   // Gateway and Host plugins
   allows(resource: RemoteAccessResource): boolean              // reads the accessing ctx's invocation
   snapshotFor(principal: Principal): RemoteAccessBaseline      // a page's opening baseline
   follow(signal): AsyncIterable<RemoteAccessFrame>             // remoteAccess/follow

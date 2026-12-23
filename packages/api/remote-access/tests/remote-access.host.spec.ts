@@ -209,6 +209,38 @@ describe('RemoteAccessService.decide', () => {
     })
   })
 
+  it('answers a Host plugin that asks outside any Remote invocation, with no Gateway mounted', async () => {
+    const ctx = new Context()
+    roots.push(ctx)
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(RemoteAccessService)
+    const policy = new GuestPolicy()
+    policy.hold(GUEST, { role: SHELF_WRITER, resource: ROOM })
+    ctx.remoteAccess.registerPolicy('test-guest', policy)
+    let plugin: Context | undefined
+    await ctx.plugin({ inject: ['remoteAccess'], apply: (pluginCtx: Context) => { plugin = pluginCtx } })
+    expect(plugin?.invocation).toBeUndefined()
+    const args = { request: { shelfId: 'r1', text: 'hi' } }
+    expect(plugin?.remoteAccess.decide({ ...ask(GUEST, 'notes/write', ROOM), args })).toEqual({ kind: 'allow' })
+    expect(plugin?.remoteAccess.decide(ask(GUEST, 'notes/write', ROOM2))).toEqual({ kind: 'deny', reason: 'no-allow' })
+    // The caller resolves resources: an empty list is not refused here.
+    expect(plugin?.remoteAccess.decide(ask(GUEST, 'notes/write'))).toEqual({ kind: 'allow' })
+  })
+
+  it('leaves the rows of a directly called list method for the Host plugin to decide', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    policy.hold(GUEST, { role: READER, resource: GLOBAL }, { role: SHELF_READER, resource: ROOM })
+    access.registerPolicy('test-guest', policy)
+    await expect(call(ctx, GUEST, 'rooms')).resolves.toEqual(['r1'])
+    let direct: string[] = []
+    await ctx.plugin({ inject: ['notes'], apply: (pluginCtx: Context) => { direct = (pluginCtx.get('notes') as Notes).rooms() } })
+    expect(access.decide(ask(GUEST, 'notes/rooms', GLOBAL))).toEqual({ kind: 'allow' })
+    // Without the Gateway's invocation, allows() inside the method admits every row.
+    expect(direct).toEqual(['r1', 'r2'])
+    expect(direct.filter(id => access.decide(ask(GUEST, 'notes/rooms', { kind: 'test-shelf', id })).kind === 'allow')).toEqual(['r1'])
+  })
+
   it('allows only actions a bound role lists on the resource the binding names', async () => {
     const { ctx, access } = await setup()
     const policy = new GuestPolicy()
