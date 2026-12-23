@@ -3020,7 +3020,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'updateQueue\') updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue>',
-        description: 'Mutate one still-pending queue occurrence, resuming a cold Agent first.',
+        description: 'Mutate one still-pending queue occurrence, resuming a cold Agent first. A non-owner caller may edit only messages it sent itself; steering and removing keep the text and stay open to every caller the Gateway admits.',
         parameters: [{ name: 'request', description: 'Session, queue item, and requested mutation.' }],
         returns: 'acknowledgement that the queue mutation was applied.',
       },

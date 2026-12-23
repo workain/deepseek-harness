@@ -71,9 +71,11 @@ async function host() {
   let requests = 0
   const prompt = async (principal: Principal, text: string): Promise<UserMessage> => {
     const requestId = `request-${requests += 1}`
-    await call(principal, 'prompt', { requestId, mode: 'queue', content: [{ type: 'text', text }] })
+    await call(principal, 'prompt', { requestId, mode: 'queue', clientTimeZone: 'Asia/Shanghai', content: [{ type: 'text', text }] })
     const queued = agent.inbox.nextTurn.at(-1)
     if (queued === undefined) throw new Error('the prompt is not waiting')
+    // The browser sends its time zone with every prompt, so an own message has it.
+    expect(queued.source).toHaveProperty('clientTimeZone', 'Asia/Shanghai')
     return queued
   }
   const update = (principal: Principal, itemId: string, action: QueueAction): Promise<unknown> =>
@@ -115,6 +117,7 @@ const OTHERS: Readonly<Record<string, (agent: Agent) => UserMessage>> = {
   'a message without a recorded person': () => createUserMessage({ content: [{ type: 'text', text: 'local' }], source: { kind: 'user' } }),
   'a message of the same subject in another tenant': byAdmin({ principal: { ...MEMBER, tenantId: 't2' } }),
   'a message a plugin queued in the member\'s name': byAdmin({ principal: MEMBER, via: 'plugin', cause: { sessionId: 'other', turn: 1 } }),
+  'a message whose recorded person is null': byAdmin({ principal: null }),
   'a message of an unknown kind that names the member': byAdmin({ kind: 'later-kind', principal: MEMBER }),
 }
 const everywhere = (messages: typeof OTHERS) => Object.keys(messages)
@@ -192,6 +195,14 @@ describe('editing one\'s own waiting message', () => {
     expect(agent.inbox.nextStep).toEqual([{ ...queued, content: [{ type: 'text', text: 'four' }] }])
     expect((await finish()).filter(message => message.id === queued.id).map(textOf)).toEqual(['four'])
     await expect(update(MEMBER, queued.id, say('five'))).rejects.toMatchObject({ code: 'session/queue-item-not-found' })
+  })
+
+  it('works for one\'s own retry', async () => {
+    const { agent, update } = await host()
+    const retry = byAdmin({ kind: 'retry', principal: MEMBER })()
+    agent.inbox.append('next-turn', retry)
+    await update(MEMBER, retry.id, say('again'))
+    expect(agent.inbox.nextTurn).toEqual([{ ...retry, content: [{ type: 'text', text: 'again' }] }])
   })
 
   it.each([['tenant-admin', 'tenant-member'], ['tenant-member', 'tenant-admin']] as const)(
