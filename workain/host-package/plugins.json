@@ -43,21 +43,22 @@
     },
     {
       "name": "@local/dsh-extended-schedules",
+      "version": "0.5.0",
       "source": {
         "kind": "git",
         "repo": "workain/dsh-automation-plugins",
-        "sha": "21cae74da445518c0983800f62d1bf6be213187e",
+        "sha": "7641ed42ac6249283b278809c160df0eb26c72eb",
         "path": "packages/dsh-extended-schedules"
       },
       "build": []
     },
     {
       "name": "@local/dsh-session-messenger",
-      "version": "0.3.2",
+      "version": "0.4.0",
       "source": {
         "kind": "git",
         "repo": "workain/dsh-automation-plugins",
-        "sha": "4058788c43155fd39137ae41c08da54975fe3115",
+        "sha": "9e1f959860e52f999b28983daaf7e0b1003a2a59",
         "path": "packages/dsh-session-messenger"
       },
       "build": []
