@@ -507,12 +507,14 @@ export class SessionController extends TypertRemoteService {
 
   /**
    * Mutate one still-pending queue occurrence, resuming a cold Agent first.
+   * A non-owner caller may edit only messages it sent itself; steering and
+   * removing keep the text and stay open to every caller the Gateway admits.
    * @param request - Session, queue item, and requested mutation.
    * @returns acknowledgement that the queue mutation was applied.
    */
   @Remote('updateQueue')
   updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
-    return this.commands.updateQueue(request)
+    return this.commands.updateQueue(request, principalOf(this.ctx.invocation))
   }
 
   /**

@@ -273,6 +273,27 @@ export class RemoteAccessService extends TypertRemoteService {
   }
 
   /**
+   * Whether two principals name the same caller. Host code asks this before it
+   * lets a caller change something that another call recorded a principal on.
+   * @param left - one principal, such as a Remote call's caller.
+   * @param right - the principal to compare with, such as a message source's.
+   * @returns the `sameCaller()` answer of the kind's policy; without one, true
+   *   only when the two are equal in every field. False when the kinds differ
+   *   and when the policy throws, which is logged like its other failures.
+   */
+  sameCaller(left: Principal, right: Principal): boolean {
+    if (left.kind !== right.kind) return false
+    const entry = this.policies.get(left.kind)
+    if (entry?.policy.sameCaller === undefined) return canonicalJson(left) === canonicalJson(right)
+    try {
+      return entry.policy.sameCaller(left, right)
+    } catch (error) {
+      this.report(entry, 'compare two callers', error)
+      return false
+    }
+  }
+
+  /**
    * The baseline a page opens with before its snapshot stream connects; every
    * index the webServer renders carries it under
    * {@link REMOTE_ACCESS_SNAPSHOT_KEY} for the Peer the page speaks for.

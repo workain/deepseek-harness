@@ -326,6 +326,22 @@ describe('RemoteAccessService.decide', () => {
     expect(explain).toHaveBeenCalledTimes(2)
   })
 
+  it('compares callers through their policy, and by every field without one', async () => {
+    const { ctx, access } = await setup()
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    expect(access.sameCaller(GUEST, { guest: 'a', kind: 'test-guest' })).toBe(true)
+    expect(access.sameCaller(GUEST, OTHER)).toBe(false)
+    expect(access.sameCaller(OWNER, GUEST)).toBe(false)
+    expect(access.sameCaller(OWNER, { kind: 'owner' })).toBe(true)
+    const dispose = access.registerPolicy('test-crew', { bindings: () => [], sameCaller: (left, right) => left.members[0] === right.members[0] })
+    expect(access.sameCaller(CREW, { kind: 'test-crew', members: ['a', 'c'] })).toBe(true)
+    expect(access.sameCaller(CREW, { kind: 'test-crew', members: ['b', 'a'] })).toBe(false)
+    dispose()
+    access.registerPolicy('test-crew', { bindings: () => [], sameCaller: () => { throw new Error('crew store unavailable') } })
+    expect(access.sameCaller(CREW, CREW)).toBe(false)
+    expect(warn).toHaveBeenCalled()
+  })
+
   it('refuses with policy-failed when bindings(), a condition, or explain() throws, logging each policy once per change', async () => {
     const { ctx, access } = await setup()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})

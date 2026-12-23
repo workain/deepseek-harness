@@ -2755,6 +2755,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true for the owner and outside a Remote call; otherwise whether the invocation\'s endpoint action is allowed on `resource` without call arguments, false when the policy is absent or fails.',
       },
       {
+        signature: 'sameCaller(left: Principal, right: Principal): boolean',
+        description: 'Whether two principals name the same caller. Host code asks this before it lets a caller change something that another call recorded a principal on.',
+        parameters: [{ name: 'left', description: 'one principal, such as a Remote call\'s caller.' }, { name: 'right', description: 'the principal to compare with, such as a message source\'s.' }],
+        returns: 'the `sameCaller()` answer of the kind\'s policy; without one, true only when the two are equal in every field. False when the kinds differ and when the policy throws, which is logged like its other failures.',
+      },
+      {
         signature: 'snapshotFor(principal: Principal): RemoteAccessBaseline',
         description: 'The baseline a page opens with before its snapshot stream connects; every index the webServer renders carries it under REMOTE_ACCESS_SNAPSHOT_KEY for the Peer the page speaks for.',
         parameters: [{ name: 'principal', description: 'the page\'s caller identity.' }],
@@ -8535,7 +8541,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RemoteAccessPolicy',
-    declaration: 'export interface RemoteAccessPolicy<P extends Principal> {\n    bindings(principal: P): readonly RemoteAccessBinding[];\n    explain?(request: RemoteAccessRequest<P>): string | undefined;\n}',
+    declaration: 'export interface RemoteAccessPolicy<P extends Principal> {\n    bindings(principal: P): readonly RemoteAccessBinding[];\n    explain?(request: RemoteAccessRequest<P>): string | undefined;\n    sameCaller?(left: P, right: P): boolean;\n}',
   },
   {
     name: 'RemoteAccessRequest',

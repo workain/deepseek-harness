@@ -32,6 +32,7 @@ kind: "package-reference"
 | `invalidate(principal?)` | 报告某个 principal（省略时为所有 principal）的 binding 或 condition 结论可能已变化。业务包在每次授权、撤权、模式切换与过期时调用。 |
 | `decide(request)` | 供 Gateway 与 Host 插件调用，有无 Remote invocation 均可。`request` 为 `{ principal, action, resources, args? }`：调用方或接收方、端点 `ns/method` 或 `event:<name>`、所访问的合法资源，以及调用中按 Typert 编译类型校验后的参数（lookup 参数为 wire 身份）。浏览器调用的这些内容由 Gateway 提供；Host 插件[自行提供](#host-callers)。返回 `{ kind: 'allow' }` 或 `{ kind: 'deny', reason }`；调用被拒时由 Gateway 抛出 details 为 `{ action, reason }` 的 `remote-access/denied`，事件被拒时由 Gateway 直接丢弃、不构造错误。owner 与 `remoteAccess/follow` 恒放行。 |
 | `allows(resource)` | 读访问本服务的 Context 上的 invocation，因此列表方法对每一项调用 `this.ctx.remoteAccess.allows(resource)`。不带参数判定该调用的端点 action 在该资源上是否被允许，每次判定都重新读取 binding。owner 与 Remote 调用之外恒为 true。 |
+| `sameCaller(left, right)` | 两个 principal 是否指同一调用方，供只允许调用方修改自己所记录内容的 Host 代码使用。由该 kind 的 policy 通过可选的 `sameCaller()` 回答，它忽略角色、显示名等可能变化的字段；未提供时要求所有字段相等。kind 不同或 policy 抛错时为 false。 |
 | `snapshotFor(principal)` | 页面打开时的 baseline：owner 为 `{ type: 'baseline', owner: true }`，否则为该 principal 当前的 grant。 |
 | `follow(signal)` | Remote stream `remoteAccess/follow`：一个 `baseline`，之后是 `upsert` 与 `remove` 帧。owner 只收到 `{ type: 'baseline', owner: true }`。`signal` abort 或服务卸载时流结束，因此重载后的服务从新的 baseline 回答每个读者。 |
 

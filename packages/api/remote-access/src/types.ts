@@ -101,6 +101,15 @@ export interface RemoteAccessPolicy<P extends Principal> {
    * @returns the reason a refused call reports, or `undefined` for `no-allow`.
    */
   explain?(request: RemoteAccessRequest<P>): string | undefined
+  /**
+   * Whether two principals of this kind name the same caller, whatever else
+   * about them differs, such as a display name or a role changed in between.
+   * Omit it when every field of the kind belongs to the identity.
+   * @param left - one principal of this policy's kind.
+   * @param right - the principal to compare with.
+   * @returns true only when both name one caller.
+   */
+  sameCaller?(left: P, right: P): boolean
 }
 
 /** Details of a refused non-owner call. */

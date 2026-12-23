@@ -31,6 +31,7 @@ import type {
   DraftAttachmentId, DraftAttachmentSerializationResult, SessionInputResolver, SubmitAttachment, SubmitOutcome,
 } from './contract/input.ts'
 import type { InputSubmitMode } from './contract/composer-submission.ts'
+import { QueueItemNotYoursError } from './queue/not-yours.ts'
 
 /**
  * The outward conversation face (`ctx.conversation`): the scope-addressed
@@ -55,7 +56,8 @@ export interface IConversation {
    * Apply one edit, remove, or Steer operation to a pending queue occurrence.
    * @param itemId - agent-owned inbox occurrence identity.
    * @param action - requested queue operation.
-   * @returns completion; converged QueueDock races resolve, while other failures reject.
+   * @returns completion; converged QueueDock races resolve, while other failures reject,
+   *   an edit of somebody else's message with {@link QueueItemNotYoursError}.
    */
   updateQueue(itemId: MessageId, action: QueueAction): Promise<void>
   /**
@@ -541,7 +543,8 @@ export class ConversationController extends Service implements IConversation {
         action.kind === 'steer'
         && (result.error.code === 'session/steer-unavailable' || result.error.code === 'session/queue-item-not-found')
       ) return
-      throw new Error(`conversation.updateQueue failed: ${result.error.code}: ${result.error.message}`)
+      const detail = `conversation.updateQueue failed: ${result.error.code}: ${result.error.message}`
+      throw result.error.code === 'session/queue-item-not-yours' ? new QueueItemNotYoursError(detail) : new Error(detail)
     }
   }
 

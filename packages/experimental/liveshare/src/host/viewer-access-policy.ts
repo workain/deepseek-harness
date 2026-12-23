@@ -43,7 +43,7 @@ import type { ForkRecord, ForkRegistry } from './fork-registry.ts'
 import { isExpired, type ForkShareState, type ViewerSessionMode } from './fork-policy.ts'
 import type { ViewerPluginAccess } from '../share-api-types.ts'
 import type { ShareablePluginCatalog, ViewerPluginPolicy } from './viewer-capability-types.ts'
-import type { ShareViewerPrincipal } from './viewer-principal.ts'
+import { isShareViewer, type ShareViewerPrincipal } from './viewer-principal.ts'
 
 /** The two write actions a reader may take on a Session. */
 export type ReaderWriteAction = 'session/prompt' | 'session/cancel'
@@ -528,6 +528,7 @@ export function createViewerAccessPolicy(facts: ViewerAccessFacts): RemoteAccess
       }
       return bindings
     },
+    sameCaller: (left, right) => isShareViewer(left, right.shareId, right.actor),
     explain: request => explainReaderRefusal(facts, request),
   }
 }
