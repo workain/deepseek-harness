@@ -28,7 +28,8 @@ export function ApprovalRequestId(id: string): ApprovalRequestId {
 
 /**
  * Closed approval outcomes: a one-shot grant, explicit rejection, withdrawn
- * request, or unavailable answerer. Callers fail closed on `unavailable`.
+ * request, or no usable answer: nobody could answer, or nobody did in time.
+ * Callers fail closed on `unavailable`.
  */
 export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
 
@@ -56,7 +57,7 @@ declare module '@deepseek-ai/dsh-session/types' {
     'approval/decided': {
       id: ApprovalRequestId
       outcome: ApprovalOutcome
-      /** Who decided on the page, written only when it was not the owner. */
+      /** Whose reply on the page ended the request, whatever the outcome; written only when it was not the owner. */
       decidedBy?: Principal
     }
   }
