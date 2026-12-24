@@ -490,8 +490,11 @@ export class AgentLoop extends Service implements AgentFactory {
     const machineReady = Promise.withResolvers<void>()
     // Reverse teardown, memoized so every racing owner awaits one quiescence:
     // stop the machine, unwind the scope, drain and close the session's write
-    // path, leave the registries, release bookkeeping.
-    const teardown = (): Promise<void> => (disposing ??= (async () => {
+    // path, leave the registries, release bookkeeping. Waiting input outlives
+    // an unload (process stop, plugin reload) and is there again after resume;
+    // closing the Agent through its handle discards it. A subagent's input
+    // belongs to its parent's run, so it never outlives the Agent.
+    const teardown = (reason: 'close' | 'unload'): Promise<void> => (disposing ??= (async () => {
       abort.abort(new Error(this.ownership.isActive()
         ? `agent "${id}" lifecycle disposed`
         : 'agent loop is not active'))
@@ -512,7 +515,8 @@ export class AgentLoop extends Service implements AgentFactory {
         /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
         if (machine !== undefined) {
           try {
-            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
+            const unloaded = reason === 'unload' && session.header.origin !== 'subagent'
+            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready || unloaded })
           } catch (error: unknown) {
             failures.push(error)
           }
@@ -546,14 +550,14 @@ export class AgentLoop extends Service implements AgentFactory {
     })())
     let unfollowScope: (() => Promise<void> | void) | undefined
     let unfollowOwner: () => Promise<void> | void
-    const dispose = async (): Promise<void> => {
+    const release = async (reason: 'close' | 'unload'): Promise<void> => {
       try {
-        await teardown()
+        await teardown(reason)
       } finally {
         await Promise.all([unfollowOwner(), unfollowScope?.()])
       }
     }
-    const untrack = this.ownership.track(dispose)
+    const untrack = this.ownership.track(() => release('unload'))
     try {
       assertAgentOptions(agentOptions)
       ownerCtx.fiber.assertActive()
@@ -582,13 +586,13 @@ export class AgentLoop extends Service implements AgentFactory {
         if (!INACTIVE_STATES.has(loopCtx.fiber.state)) {
           unfollowScope = loopCtx.effect(function* () {
             yield created.scope.rawDispose
-            yield () => teardown()
+            yield () => teardown('unload')
           }, `agentLoop.scope(${id})`)
         }
         yield async () => {
           abort.abort(new Error(`agent "${id}" setup aborted: owner disposed during setup`))
           try {
-            await teardown()
+            await teardown('unload')
           } finally {
             await unfollowScope?.()
           }
@@ -639,7 +643,7 @@ export class AgentLoop extends Service implements AgentFactory {
           assertLive()
           ready = true
           callerSignal?.removeEventListener('abort', onCallerAbort)
-          return { agent, dispose }
+          return { agent, dispose: () => release('close') }
         } catch (error: unknown) {
           // Failed initialization must not release queued input into a new turn.
           agent.cancel({ kind: 'disposed' }, { keepInbox: true })
@@ -650,7 +654,7 @@ export class AgentLoop extends Service implements AgentFactory {
         }
       })
     } catch (error: unknown) {
-      await dispose().catch((_disposeError: unknown) => {
+      await release('unload').catch((_disposeError: unknown) => {
         // Initialization failure remains primary after cleanup reaches quiescence.
       })
       throw error

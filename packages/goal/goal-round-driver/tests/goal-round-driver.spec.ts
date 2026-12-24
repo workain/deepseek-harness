@@ -9,7 +9,7 @@ import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { SubagentRuntime } from '@deepseek-ai/dsh-subagent'
 import * as goalSession from '../src/index.ts'
@@ -1112,6 +1112,67 @@ describe('same-session goal driving', () => {
       roundsStarted: 0,
     })
     expect(test.adapter.requests).toHaveLength(0)
+  })
+
+  it('drops a round left waiting by an earlier process so messages behind it still run', async () => {
+    const test = await harness([textResponse('person'), textResponse('wake')])
+    const text = (value: string) => [{ type: 'text' as const, text: value }]
+    const round = createUserMessage({
+      content: text('stale round'),
+      source: { kind: 'goal', goalId: GoalId('goal-earlier-process'), revision: 1, round: 1 },
+    })
+    const person = createUserMessage({ content: text('from a person'), source: { kind: 'user' } })
+    const { agent } = await test.ctx.agents.create({
+      sessionId: SessionId('goal-session-waiting-round'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+      seed: [{
+        type: 'agent/inbox/spliced', seq: SessionSeq(0), time: 1,
+        data: { target: 'next-turn', start: 0, inserted: [round, person] },
+      }],
+    })
+
+    expect(agent.inbox.nextTurn.map(message => message.id)).toEqual([person.id])
+    expect(test.adapter.requests).toHaveLength(0)
+    agent.followup(createUserMessage({ content: text('wake'), source: { kind: 'user' } }))
+    await agent.whenIdle()
+
+    expect(agent.inbox.nextTurn).toEqual([])
+    expect(test.adapter.requests).toHaveLength(2)
+    expect(requestText(test.adapter.requests[0]!)).toContain('from a person')
+    expect(requestText(test.adapter.requests[1]!)).not.toContain('stale round')
+  })
+
+  it('drops a waiting round when the driver mounts over a live agent', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(GoalService)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    const agent = await ctx.agentLoop.create(SessionId('goal-session-late-driver'), { provider: 'mock', model: 'mock' })
+    const content = [{ type: 'text' as const, text: 'waiting' }]
+    const person = createUserMessage({ content, source: { kind: 'user' } })
+    agent.send(createUserMessage({
+      content, source: { kind: 'goal', goalId: GoalId('goal-earlier-driver'), revision: 1, round: 1 },
+    }), 'next-turn', false)
+    agent.send(person, 'next-turn', false)
+
+    await ctx.plugin(goalSession)
+
+    expect(agent.inbox.nextTurn.map(message => message.id)).toEqual([person.id])
+  })
+
+  it('keeps messages waiting behind a round when the driver unloads', async () => {
+    const test = await harness(['hang'])
+    test.ctx.goals.create(test.agent, { objective: 'unload with waiting input' })
+    await waitForRequests(test.adapter, 1)
+    const person = createUserMessage({ content: [{ type: 'text', text: 'from a person' }], source: { kind: 'user' } })
+    test.agent.followup(person)
+
+    await test.driver.dispose()
+
+    expect(test.agent.status).toBe('idle')
+    expect(test.agent.inbox.nextTurn.map(message => message.id)).toEqual([person.id])
+    expect(test.adapter.requests).toHaveLength(1)
   })
 
   it('resets process-local scheduling state at a session-start edge', async () => {

@@ -1020,9 +1020,8 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     a1.inject(createUserMessage({ content: [{ type: 'text', text: 'background job 42 finished' }], source: { kind: 'tool-bash' } }))
     await a1.whenIdle()
     await ctx1.sessions.flush(a1.session)
-    // Simulate a wedged first lifecycle: a graceful dispose would durably
-    // discard the pending inject, and the still-open kernel write lock would
-    // otherwise exclude the second lifecycle. Removing the lock file orphans
+    // Simulate a wedged first lifecycle: its still-open kernel write lock
+    // would otherwise exclude the second lifecycle. Removing the lock file orphans
     // the held inode so the resumer locks a fresh one (the documented
     // forfeit-by-unlink escape hatch).
     await removeSessionLocks(root)
