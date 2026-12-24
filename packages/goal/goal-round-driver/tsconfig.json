@@ -28,6 +28,15 @@
     },
     {
       "path": "../../subagent/subagent"
+    },
+    {
+      "path": "../../util/launch-environment"
+    },
+    {
+      "path": "../../core/tool-executor-ptc"
+    },
+    {
+      "path": "../../interaction/user-approval"
     }
   ]
 }

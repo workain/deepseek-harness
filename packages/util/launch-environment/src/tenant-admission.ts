@@ -43,8 +43,8 @@ const UNANSWERED_REQUEST: Record<UnansweredRequest, string> = {
   'approval': 'Ask in your chat text instead, end your turn and wait for the next user message. '
     + 'This is not a yes: do nothing that needs the answer before it is there. '
     + 'A yes in the chat does not approve this call, so do not repeat it; say what you could not do.',
-  'plan-review': 'Do not present the plan with this tool again. Write the plan in your chat text, ask the user to switch plan mode off '
-    + 'on the page, end your turn and wait. This is not a yes, and a yes in the chat does not leave plan mode: only that switch does.',
+  'plan-review': 'Do not present the plan with this tool again. Write the plan in your chat text, ask for an organization admin '
+    + 'to switch plan mode off on the page, end your turn and wait. This is not a yes, and a yes in the chat does not leave plan mode: only that switch does.',
 }
 
 /**
