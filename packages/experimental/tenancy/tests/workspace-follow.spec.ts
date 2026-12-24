@@ -53,3 +53,31 @@ describe('workspace/follow per-item filtering for tenants', () => {
     expect(follows(ctx, MEMBER, { kind: 'session', id: 'fresh' })).toBe('allow')
   })
 })
+
+// harness-control#2934: an open page draws a new Session only from the list row this event carries.
+describe('api-session/added for tenants', () => {
+  function receives(ctx: Context, principal: TenantPrincipal, id: string, event = 'added'): string {
+    return ctx.remoteAccess.decide({ principal, action: `event:api-session/${event}`, resources: [{ kind: 'session', id } as never] }).kind
+  }
+
+  it('reaches every tenant role for a session in its scope, and no one else', async () => {
+    const ctx = await host()
+    for (const principal of [MEMBER, ADMIN, VIEWER]) {
+      expect(receives(ctx, principal, 'in-scope')).toBe('allow')
+      expect(receives(ctx, principal, 'elsewhere')).toBe('deny')
+    }
+    expect(receives(ctx, OTHER, 'in-scope')).toBe('deny')
+  })
+
+  it('stops when the scope is too old', async () => {
+    const ctx = await host()
+    ctx.tenantScope.put({ tenantId: 't1', sessionIds: ['in-scope'], workspaceIds: ['w1'], roles: {}, fetchedAtMs: 0 })
+    expect(receives(ctx, MEMBER, 'in-scope')).toBe('deny')
+  })
+
+  it('leaves the removed and error events as they were', async () => {
+    const ctx = await host()
+    expect(receives(ctx, MEMBER, 'in-scope', 'removed')).toBe('deny')
+    expect(receives(ctx, MEMBER, 'in-scope', 'error')).toBe('deny')
+  })
+})

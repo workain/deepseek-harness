@@ -8,6 +8,8 @@ import type { SessionSummary } from '../../types.ts'
 
 /** Host list summary enriched with the latest Session Controller title projection. */
 export interface TitledSessionSummary extends SessionSummary {
+  /** Present on a blank Session this page neither created nor received with its first list; New Session does not reuse it. */
+  startedElsewhere?: true
   title?: string
   /**
    * The row's summary projection values, never the full projection set. A
@@ -29,6 +31,8 @@ export interface SessionListEntry {
    * `sessionListMetadata`; lists hide blank sessions (filtering stays with the consumer).
    */
   blank: boolean
+  /** Present on a blank Session this page neither created nor received with its first list; New Session does not reuse it. */
+  startedElsewhere?: true
   parentSessionId?: SessionId
   /** Coarse durable origin for navigation filtering; not a continuation capability. */
   origin?: 'subagent'

@@ -48,6 +48,8 @@ export interface SessionSummary {
    * browser shows only the selected blank entry.
    */
   blank: boolean
+  /** Present on a blank Session this page neither created nor received with its first list; New Session does not reuse it. */
+  startedElsewhere?: true
   updatedAt: number
   /**
    * The row's summary projection values retained by the object layer, never the
@@ -650,6 +652,7 @@ export class ClientSessions implements ISessions {
         running: entry.running,
         retainedBy: this.retentionSnapshot(entry.sessionId).retainedBy,
         blank: entry.blank,
+        ...(entry.startedElsewhere === undefined ? {} : { startedElsewhere: entry.startedElsewhere }),
         updatedAt: entry.updatedAt,
         formatStatus: entry.formatStatus,
         ...(entry.projectionValues === undefined

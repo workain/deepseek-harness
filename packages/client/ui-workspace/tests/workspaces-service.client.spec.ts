@@ -682,6 +682,23 @@ describe('UiWorkspaceService', () => {
     expect(b.sessions.retain).not.toHaveBeenCalled()
   })
 
+  it('leaves a blank another page started and reuses the next one', async () => {
+    const b = bench({
+      sessions: sessionState([
+        summary('theirs', { blank: true, cwd: '/w/a', startedElsewhere: true }),
+        summary('ours', { blank: true, cwd: '/w/a' }),
+        summary('theirs-b', { blank: true, cwd: '/w/b', startedElsewhere: true }),
+      ], 'pending'),
+      workspaces: workspaceState([workspace('a', [sid('theirs'), sid('ours')]), workspace('b', [sid('theirs-b')])]),
+    })
+    await b.uiWorkspace.connectWorkspace(wid('a'))
+    await b.uiWorkspace.connectWorkspace(wid('b'))
+    expect(b.sessions.create.mock.calls).toEqual([
+      [{ workspaceId: wid('a'), sessionId: sid('ours') }],
+      [{ workspaceId: wid('b') }],
+    ])
+  })
+
   it('returns New Session to the Workspace blank that holds its unsent draft', async () => {
     const b = bench({
       sessions: sessionState([summary('blank', { blank: true, cwd: '/w/a' })], 'pending'),
