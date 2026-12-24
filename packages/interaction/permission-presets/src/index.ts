@@ -22,7 +22,7 @@ import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import { admittedSandboxMode, fullAccessAvailable, type SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { SANDBOX_MODES, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 // Side-effect type import: declaration-merges `ctx.shell` (the capability fact
 // `sandboxMode` this service reads), without a value dependency on the seam.
@@ -170,6 +170,12 @@ export interface Config {
  * integration hook, and their write path. Requires a confining `ctx.shell` executor and
  * `ctx.approval`; unmatched knob values are reported as
  * {@link CUSTOM_PRESET}, not an error.
+ *
+ * On a Host that belongs to an organization every preset with the
+ * `danger-full-access` sandbox is withheld, Auto included: it is neither
+ * listed nor accepted, a configured default that names one is replaced by the
+ * Host's starting preset, and a stored session that has one is switched to
+ * `workspace-write` when its Agent is created.
  */
 export class PermissionPresetService extends TypertRemoteService {
   // Inline schema call: the config catalog walks `static Config` statically.
@@ -195,6 +201,8 @@ export class PermissionPresetService extends TypertRemoteService {
   static inject = ['shell', 'approval', 'sessions', 'agents', 'sessionProjections']
 
   private readonly presets: Record<string, PresetSpec>
+  /** Known presets this Host does not allow. */
+  private readonly withheld: ReadonlySet<string>
   private autoAdmit: (() => void) | undefined
   private defaultSettings: () => PermissionSettings
 
@@ -204,28 +212,53 @@ export class PermissionPresetService extends TypertRemoteService {
     super(ctx, 'permissionPresets')
 
     ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
-    // The schema defaulted the table — the cast records that runtime fact.
-    this.presets = config.presets
-    if (CUSTOM_PRESET in this.presets) {
+    if (CUSTOM_PRESET in config.presets) {
       throw new Error(`permission: "${CUSTOM_PRESET}" is reserved for the derived not-a-preset state and cannot name a table entry`)
     }
-    if (AUTO_PRESET in this.presets) {
+    if (AUTO_PRESET in config.presets) {
       throw new Error(`permission: "${AUTO_PRESET}" is reserved and cannot name a configured preset`)
     }
+    const admitted = Object.entries(config.presets).filter(([, spec]) => admittedSandboxMode(spec.sandbox) === spec.sandbox)
+    this.presets = Object.fromEntries(admitted)
+    this.withheld = new Set([
+      ...Object.keys(config.presets).filter(name => !Object.hasOwn(this.presets, name)),
+      ...fullAccessAvailable() ? [] : [AUTO_PRESET],
+    ])
     if (ctx.shell.sandboxMode === undefined) {
       throw new Error('permission: the mounted bash executor does not confine (no sandboxMode) — presets bundle a sandbox mode, so composing this plugin over an unconfined executor is a misconfiguration')
     }
-    const inferredDefault = this.derive(EMPTY_KNOBS)
-    const defaultPreset = config.defaultPreset.get() ?? inferredDefault
+    const inferredDefault = this.startingPreset()
+    // A withheld default must not keep the plugin from loading, nor a session from being created.
+    const configuredDefault = (): string => {
+      const name = config.defaultPreset.get()
+      return name === undefined || this.withheld.has(name) ? inferredDefault : name
+    }
+    const defaultPreset = configuredDefault()
     if (defaultPreset === CUSTOM_PRESET) {
       throw new Error('permission: composed sandbox and approval defaults match no preset; configure defaultPreset explicitly')
     }
     this.resolve(defaultPreset)
     this.defaultSettings = () => {
-      const defaultPreset = config.defaultPreset.get() ?? inferredDefault
+      const defaultPreset = configuredDefault()
       if (!Object.hasOwn(this.presets, defaultPreset)) throw new Error(`permission: unknown default preset "${defaultPreset}"`)
       return { defaultPreset }
     }
+  }
+
+  /**
+   * The preset matching the composed sandbox and approval defaults. A Host launched with
+   * `danger-full-access` that does not allow it keeps the `never` approval of that launch, which matches no preset
+   * beside `workspace-write`; there the first preset with the starting sandbox mode applies.
+   */
+  private startingPreset(): string {
+    const inferred = this.derive(EMPTY_KNOBS)
+    if (inferred !== CUSTOM_PRESET || fullAccessAvailable()) return inferred
+    return this.presetWithSandbox(this.ctx.shell.sandboxMode) ?? CUSTOM_PRESET
+  }
+
+  /** The first configured preset with one sandbox mode. */
+  private presetWithSandbox(mode: SandboxMode | undefined): string | undefined {
+    return Object.entries(this.presets).find(([, spec]) => spec.sandbox === mode)?.[0]
   }
 
   protected async [Service.init](): Promise<void> {
@@ -265,6 +298,9 @@ export class PermissionPresetService extends TypertRemoteService {
           if (name === '') {
             return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.names.join(', ')})` }
           }
+          if (this.withheld.has(name)) {
+            return { kind: 'error', text: `preset "${name}" is not available on a Host that belongs to an organization (available: ${this.names.join(', ')})` }
+          }
           if (!this.names.includes(name)) {
             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
           }
@@ -299,12 +335,17 @@ export class PermissionPresetService extends TypertRemoteService {
 
   /**
    * Publish the fixed current-session Auto preset for the calling
-   * integration's effect lifetime.
+   * integration's effect lifetime. Auto runs with the `danger-full-access`
+   * sandbox, so on a Host without full access nothing is published.
    * @param admit - synchronous gate run before live Auto selection or restore.
    * @returns the async effect disposer that removes Auto.
    */
   registerAuto(admit: () => void): () => Promise<void> {
     return this.ctx.effect(() => {
+      if (!fullAccessAvailable()) {
+        this.ctx.logger.warn('permission: preset "auto" is not available on a Host that belongs to an organization')
+        return () => {}
+      }
       if (this.autoAdmit !== undefined) throw new Error('permission: preset "auto" is already registered')
       this.autoAdmit = admit
       this.emitCatalogChanged()
@@ -346,7 +387,10 @@ export class PermissionPresetService extends TypertRemoteService {
 
   /** Resolve the preset for one folded knob state (the shared mathematics of `current` and the projection unit). */
   private derive(state: KnobState): string {
-    const sandbox = state.sandbox ?? this.ctx.shell.sandboxMode
+    const sandbox = state.sandbox === null ? this.ctx.shell.sandboxMode : admittedSandboxMode(state.sandbox)
+    // A log that still says full access: name the preset that `narrow` records when the session's Agent is created,
+    // so a session that is only being read already shows it.
+    if (state.sandbox !== null && sandbox !== state.sandbox) return this.presetWithSandbox(sandbox) ?? CUSTOM_PRESET
     const approval = state.approval ?? this.ctx.approval.config.policy ?? 'ask'
     const matches = (spec: PresetSpec): boolean => spec.sandbox === sandbox && spec.approval === approval
     if (state.preset !== null) {
@@ -424,12 +468,17 @@ export class PermissionPresetService extends TypertRemoteService {
    * the missing durable facts. A stored Auto identity requires its live
    * integration and passes its admission check before
    * creation completes. Creation while the permission reader is still registering
-   * fails so the publishing caller can roll back.
+   * fails so the publishing caller can roll back. Where full access is not
+   * available, a session stored with it, or with Auto, is narrowed instead.
    */
   private pinInitialPermission(session: Session): void {
     const state = this.permissionState(session)
     const { preset, sandbox, approval, seeded } = state
-    if (preset === AUTO_PRESET) {
+    if (sandbox !== null && admittedSandboxMode(sandbox) !== sandbox) {
+      this.narrow(session, admittedSandboxMode(sandbox), approval)
+      return
+    }
+    if (preset === AUTO_PRESET && fullAccessAvailable()) {
       if (this.autoAdmit === undefined) {
         throw new Error('permission: cannot restore preset "auto" without its active integration')
       }
@@ -454,6 +503,19 @@ export class PermissionPresetService extends TypertRemoteService {
     if (approval === null) {
       setApprovalPolicy(session, this.ctx.approval.config.policy ?? 'ask')
     }
+  }
+
+  /**
+   * Record the mode this Host admits for a session stored with a wider one, so its log and the page show what applies.
+   * The session gets the approval policy of the matching preset; a delegated child keeps `never`, because its creator's
+   * scope was fixed when it was created.
+   */
+  private narrow(session: Session, mode: SandboxMode, approval: ApprovalPolicy | null): void {
+    const name = this.presetWithSandbox(mode)
+    const policy = session.header.origin === 'subagent' || name === undefined ? 'never' : this.resolve(name).approval
+    if (name !== undefined) session.append('permission/preset', { preset: name })
+    setSandboxMode(session, mode)
+    if (policy !== approval) setApprovalPolicy(session, policy)
   }
 
   /** Publish a non-vetoing payload-free catalog invalidation. */

@@ -2405,7 +2405,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'permissionPresets',
     summary: 'Owns the deployment\'s configured permission presets, the fixed Auto integration hook, and their write path.',
-    description: 'Owns the deployment\'s configured permission presets, the fixed Auto integration hook, and their write path. Requires a confining `ctx.shell` executor and `ctx.approval`; unmatched knob values are reported as CUSTOM_PRESET, not an error.',
+    description: 'Owns the deployment\'s configured permission presets, the fixed Auto integration hook, and their write path. Requires a confining `ctx.shell` executor and `ctx.approval`; unmatched knob values are reported as CUSTOM_PRESET, not an error.\n\nOn a Host that belongs to an organization every preset with the `danger-full-access` sandbox is withheld, Auto included: it is neither listed nor accepted, a configured default that names one is replaced by the Host\'s starting preset, and a stored session that has one is switched to `workspace-write` when its Agent is created.',
     methods: [
       {
         signature: '@Remote(\'catalog\') catalog(): PermissionCatalog',
@@ -2415,7 +2415,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'registerAuto(admit: () => void): () => Promise<void>',
-        description: 'Publish the fixed current-session Auto preset for the calling integration\'s effect lifetime.',
+        description: 'Publish the fixed current-session Auto preset for the calling integration\'s effect lifetime. Auto runs with the `danger-full-access` sandbox, so on a Host without full access nothing is published.',
         parameters: [{ name: 'admit', description: 'synchronous gate run before live Auto selection or restore.' }],
         returns: 'the async effect disposer that removes Auto.',
       },
@@ -2815,7 +2815,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy',
-        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. A confined root, else the session cwd, is its workspace-write boundary; the configured root is the fallback for agentless calls and sessions without a cwd. Configured extra roots and this Session\'s active registrations are snapshotted together; existing operations and processes keep their policy.',
+        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. On a Host that belongs to an organization none of them yields `danger-full-access`: `workspace-write` applies instead, also for a log written before that rule. A confined root, else the session cwd, is its workspace-write boundary; the configured root is the fallback for agentless calls and sessions without a cwd. Configured extra roots and this Session\'s active registrations are snapshotted together; existing operations and processes keep their policy.',
         parameters: [{ name: 'request', description: 'optional session and approved mode override.' }],
         returns: 'the fully resolved per-call mode and absolute workspace root.',
         throws: ['`SandboxInvalidRootError` (`SANDBOX_INVALID_ROOT`) when the session\'s recorded cwd is relative or contains a NUL byte.'],
@@ -2838,7 +2838,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'overrideOf(session: Session): SandboxMode | undefined',
         description: 'Read the session override without applying the deployment default.',
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],
-        returns: 'the last logged mode, or `undefined` without one.',
+        returns: 'the last logged mode as this Host admits it (see admittedSandboxMode), or `undefined` without one.',
       },
     ],
   },

@@ -70,6 +70,7 @@ const endpoint = launchEnvironmentOf(ctx).get('DEEPSEEK_BASE_URL')?.value
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `createLaunchEnvironmentSnapshot`、`launchEnvironmentOf` 与 `ctx.launchEnvironment` 槽位 |
+| [`src/tenant-admission.ts`](src/tenant-admission.ts) | 为组织启动的 Host 的标记，每个进程只读取一次 |
 
 ### 快照如何保持冻结
 

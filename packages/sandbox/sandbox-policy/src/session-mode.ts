@@ -19,7 +19,7 @@
  */
 
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import { admittedSandboxMode, type SandboxMode } from '@deepseek-ai/dsh-sandbox'
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
@@ -49,7 +49,11 @@ export const SANDBOX_MODES: readonly SandboxMode[] = ['read-only', 'workspace-wr
  * @param session - the session the override belongs to.
  * @param mode - the mode every subsequent confined call in this session runs
  *   under (until the next switch).
+ * @throws when this Host does not allow the mode; nothing is appended.
  */
 export function setSandboxMode(session: Session, mode: SandboxMode): void {
+  if (admittedSandboxMode(mode) !== mode) {
+    throw new Error(`sandbox mode "${mode}" is not available on a Host that belongs to an organization`)
+  }
   session.append('sandbox/mode', { mode })
 }

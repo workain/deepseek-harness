@@ -207,7 +207,9 @@ The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mo
 /**
  * Resolve the complete policy for one capability call. An approved explicit
  * mode outranks the session's last `sandbox/mode` event, which outranks the
- * deployment default. A confined root, else the session cwd, is its workspace-write boundary; the
+ * deployment default. On a Host that belongs to an organization none of them
+ * yields `danger-full-access`: `workspace-write` applies instead, also for a
+ * log written before that rule. A confined root, else the session cwd, is its workspace-write boundary; the
  * configured root is the fallback for agentless calls and sessions without a
  * cwd. Configured extra roots and this Session's active registrations are
  * snapshotted together; existing operations and processes keep their policy.
@@ -250,7 +252,7 @@ confineWorkspaceRoot(session: Session, directory: string): () => void
 /**
  * Read the session override without applying the deployment default.
  * @param session - session whose log supplies the override.
- * @returns the last logged mode, or `undefined` without one.
+ * @returns the last logged mode as this Host admits it (see admittedSandboxMode), or `undefined` without one.
  */
 overrideOf(session: Session): SandboxMode | undefined
 ```

@@ -27,7 +27,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { z as zod } from 'zod'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
-import { SandboxInvalidRootError } from '@deepseek-ai/dsh-sandbox'
+import { SandboxInvalidRootError, admittedSandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -161,7 +161,7 @@ export class SandboxPolicyService extends Service {
     // schemastery (static Config) already filled `mode`; the cast records that
     // runtime fact. `workspaceRoot` has NO schema default, so its fallback to
     // the process cwd is real branching, resolved absolute either way.
-    this.defaultMode = config.mode as SandboxMode
+    this.defaultMode = admittedSandboxMode(config.mode as SandboxMode)
     // Execution-world spelling is preserved; enforcing providers resolve filesystem identity on their host.
     const workspaceRoot = config.workspaceRoot ?? process.cwd()
     if (!isExecutionWorldPath(workspaceRoot)) {
@@ -198,7 +198,9 @@ export class SandboxPolicyService extends Service {
   /**
    * Resolve the complete policy for one capability call. An approved explicit
    * mode outranks the session's last `sandbox/mode` event, which outranks the
-   * deployment default. A confined root, else the session cwd, is its workspace-write boundary; the
+   * deployment default. On a Host that belongs to an organization none of them
+   * yields `danger-full-access`: `workspace-write` applies instead, also for a
+   * log written before that rule. A confined root, else the session cwd, is its workspace-write boundary; the
    * configured root is the fallback for agentless calls and sessions without a
    * cwd. Configured extra roots and this Session's active registrations are
    * snapshotted together; existing operations and processes keep their policy.
@@ -214,7 +216,9 @@ export class SandboxPolicyService extends Service {
       ? this.additionalWritableRoots
       : resolveAdditionalWritableRoots([...(this.additionalWritableRoots ?? []), ...registrations.values()])
     return {
-      mode: request.mode ?? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode,
+      mode: request.mode === undefined
+        ? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode
+        : admittedSandboxMode(request.mode),
       workspaceRoot: this.sessionWorkspaceRoot(session),
       ...additionalWritableRoots === undefined ? {} : { additionalWritableRoots },
       ...session === undefined ? {} : { sessionId: session.id },
@@ -300,10 +304,11 @@ export class SandboxPolicyService extends Service {
   /**
    * Read the session override without applying the deployment default.
    * @param session - session whose log supplies the override.
-   * @returns the last logged mode, or `undefined` without one.
+   * @returns the last logged mode as this Host admits it (see {@link admittedSandboxMode}), or `undefined` without one.
    */
   overrideOf(session: Session): SandboxMode | undefined {
-    return this.sandboxModeProjectionHandle.stateOf(session) ?? undefined
+    const logged = this.sandboxModeProjectionHandle.stateOf(session)
+    return logged === null ? undefined : admittedSandboxMode(logged)
   }
 }
 

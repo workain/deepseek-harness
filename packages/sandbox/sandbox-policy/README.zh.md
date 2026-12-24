@@ -80,6 +80,8 @@ kind: "package-reference"
 
 `resolve({ session, mode })` 返回一份完整的逐调用策略：已批准的显式模式优先于会话最后一条 `sandbox/mode` 事件，后者又优先于部署默认值。会话的不可变 `cwd` 提供工作区根目录；否则使用配置的回退值。执行环境中的绝对路径写法保持不变。执行限制的提供方在自己的文件系统上规范化根目录，因此远端 `symlink/..` 路径绝不会在 Harness 主机上解析。
 
+为组织启动的 Host 绝不会得出 `danger-full-access`。无论是已批准的模式、会话日志还是配置指定了它，实际适用的都是 `workspace-write`，`setSandboxMode` 也拒绝记录它。这些 Host 共用同一个操作系统用户，因此把它们的会话彼此隔开的是文件沙箱。启动标记在每个进程中只判定一次；没有任何设置可以关闭它。
+
 ### 逐会话存储
 
 运行时切换是在对应会话日志中追加的一条仅写入日志的 `sandbox/mode` 事件——切换本身就是事件，任何机制都不会在带外修改模式状态。`effective = explicit grant ?? fold(events) ?? deployment default`，因此覆盖通过回放跨重启保留，两个会话也绝不会看到彼此状态。工作区标识无需事件：创建时记录的不可变 `SessionHeader.cwd` 是该会话每次调用使用的根。事件仍只进入日志；在每次请求前，归属方会把当前事实贡献给完整运行时上下文快照，agent loop（智能体循环）将该快照记录为一条带来源的 `user/message`。
