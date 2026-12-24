@@ -30,6 +30,13 @@ describe('wider commands on a Host launched for an organization', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
+  it('says what to do when nobody can approve, and does not grant the mode', async () => {
+    const { ingredients } = approval()
+    const approver = { request: () => Promise.resolve('unavailable' as const) }
+    await expect(approveEscalation({ ...request, requestedMode: 'workspace-write', effectiveMode: 'read-only' }, { ...ingredients, approver }))
+      .rejects.toMatchObject({ code: 'SANDBOX_ESCALATION_UNAVAILABLE', message: expect.stringContaining('This is not a yes') as string })
+  })
+
   it('still asks for a write inside the workspace', async () => {
     const { ask, ingredients } = approval()
     await expect(approveEscalation({ ...request, requestedMode: 'workspace-write', effectiveMode: 'read-only' }, ingredients))

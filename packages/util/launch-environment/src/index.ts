@@ -8,7 +8,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 
-export { TENANT_ADMISSION_ENV, launchRequiresTenantAdmission, tenantAdmissionRequired } from './tenant-admission.ts'
+export { TENANT_ADMISSION_ENV, launchRequiresTenantAdmission, tenantAdmissionRequired, unansweredRequestGuidance } from './tenant-admission.ts'
 
 /**
  * Which layer supplied a value, from most to least trusted: the environment
