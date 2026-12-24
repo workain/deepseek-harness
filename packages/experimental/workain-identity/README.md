@@ -13,7 +13,6 @@ Mounted only by `workain/host-package/roles.patch.yml`; see [ROLES.md](../../../
 | Key | Meaning |
 |---|---|
 | `keyFile` | Absolute path of `DSH_HOME/.workain/identity.key`, written by the gateway before each launch. |
-
 | `accessCheckMs` | How often open connections are compared with the members list. Default 1000. |
 | `membersSettleMs` | How long a members list must stand before it counts against an assertion issued shortly before it. Default 5000. |
 | `maxUnconfirmedMs` | How long a connection lasts without a new assertion for its person. Default 15 minutes. |

@@ -2,9 +2,10 @@
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Context } from '@deepseek-ai/cordis'
-import type { WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apply, inject, type HostConnectionHandle, type PeerPrincipalResolver, type PeerScope } from '../src/index.ts'
+import type { Peer } from '../src/peer.ts'
 import { provideBrowserCredentials } from './browser-credentials.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
@@ -38,7 +39,7 @@ async function serve() {
     },
     registerUpgrade: () => () => {},
     tapIndex: () => () => {},
-  } as unknown as WebServer)
+  } as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   const connection = ctx.get('connection') as HostConnectionHandle
@@ -107,7 +108,7 @@ describe('endPeers', () => {
     const { ctx, connection, peerOf } = await serve()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     const peer = peerOf('a')
-    vi.spyOn(peer as unknown as { dispose(): Promise<void> }, 'dispose').mockRejectedValue(new Error('cleanup failed'))
+    vi.spyOn(peer as Peer, 'dispose').mockRejectedValue(new Error('cleanup failed'))
     connection.endPeers(() => true, { transfers: 'end' })
     await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('cleaning up an ended Peer failed')) })
     expect(peerOf('a')).not.toBe(peer)
