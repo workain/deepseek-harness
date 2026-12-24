@@ -13,8 +13,23 @@ Mounted only by `workain/host-package/roles.patch.yml`; see [ROLES.md](../../../
 | Key | Meaning |
 |---|---|
 | `keyFile` | Absolute path of `DSH_HOME/.workain/identity.key`, written by the gateway before each launch. |
+| `accessCheckMs` | How often open connections are compared with the members list. Default 1000. |
+| `membersSettleMs` | How long a members list must stand before it counts against an assertion issued shortly before it. Default 5000. |
+| `maxUnconfirmedMs` | How long a connection lasts without a new assertion for its person. Default 15 minutes. |
 
 An unreadable or invalid key file is logged, without any of its content, and every request is refused. The plugin never throws at load, because a Host with no resolver admits everyone as the owner.
+
+## Open connections
+
+An assertion is checked when a request arrives, and a WebSocket outlives it. So the plugin also ends the connections of a person whose access changed (harness-control#2947). It compares each admitted caller with `members` in `agent-policy.json` and with newer assertions:
+
+- **The newer of the list and the assertion decides.** harness-control signs only for a current member. An assertion issued after the list was written wins, so somebody just added is not refused because of an older list. A list written after the assertion wins, also for new requests: the front door reuses an assertion for up to 60 seconds. A removed person is refused with 401, and a former admin is admitted as a member.
+- **A list written within 5 seconds after the assertion waits** until it has stood for 5 seconds. It may have been put together just before the person was added; a newer list replaces it by then.
+- **A list never raises a role.** A new admin gets the role with their next assertion, which also ends their connections as a member.
+- **A missing or broken file ends nobody.** The last good list stays in use, and a broken file is logged once. A role this version does not know counts as no access.
+- **Without a new assertion for 15 minutes a connection ends, whatever the file says.** Every HTTP request of any tab brings one, so this meets only people who read without doing anything; their page connects again by itself, with the first attempt after at most half a second. Uploads and downloads in progress finish, except a JSON request whose body takes longer than that to arrive; a call that only waits for its answer is cut off.
+
+An ephemeral assertion is not checked against the list, and its connections end at the maximum. Ending is `ctx.connection.endPeers`; anything else that must end somebody's connections can call it too.
 
 ## Service
 
@@ -39,9 +54,9 @@ This form needs no `inject` and answers `undefined` on a Host without this plugi
 
 The role as last verified since the plugin started. Only a verified assertion sets it, and it is never stored.
 
-- **`undefined` means the role is not known**: no request of theirs was verified since the plugin started, or they were forgotten at the bound. It is never a permission. Refuse admin-only actions on it, whatever `lastSeenAtMs` says and whatever role a message recorded. A known role is also the only sign that the person was seen since the Host started; `lastSeenAtMs` is not.
+- **`undefined` means the role is not known**: no request of theirs was verified since the plugin started, or they were forgotten at the bound. It is never a permission. Refuse admin-only actions on it, whatever `lastSeenAtMs` says and whatever role a message recorded. A known role means that a page of theirs made a request since the Host started, not that they were at it.
 - Assertions are ordered by when they were **issued**. The front door reuses one for up to 60 seconds, so an older one can arrive after a role change. Only a strictly newer assertion can raise the role. An older or equally old member assertion still lowers it, until a strictly newer one arrives.
-- **A demoted or removed admin stays `tenant-admin` here until their next request.**
+- **A demoted or removed admin stays `tenant-admin` here until their next request**, although their connections have ended.
 - The order follows the issue times. After the gateway's clock is set back, a promotion can stay invisible: an admin assertion counts only once it is issued later than the newest one seen before. It errs towards the lower role, and ends when the clock catches up or the plugin restarts.
 - The order is forgotten when the plugin reloads and when a person is forgotten at the bound. An admin assertion issued before a demotion and still inside its 60 seconds can then be recorded, and stays until the next request.
 
@@ -53,19 +68,21 @@ It is meant for requests that harness-control makes itself with a role the perso
 
 ### `lastSeenAtMs`
 
-When the person was last seen, in Unix milliseconds on the Host clock, never ahead of it. Two things count as seen, and the later one is reported:
+When the person was last seen, in Unix milliseconds on the Host clock, never ahead of it. Only what the person does counts, not that a page of theirs is open. Two things count as seen, and the later one is reported:
 
-- a verified assertion that is not ephemeral: any HTTP request, or the opening of a WebSocket;
+- **using an open page**: a click, a key, the mouse wheel or a touch. The page's next API call reports how long ago that was, in the header `x-dsh-user-input-age-ms`, and each input is reported once. The time is that of the input, not of the call. The call must carry a verified assertion that is not ephemeral;
 - a message or retry they write, at the moment it is put in a session's queue with their tenant principal. It moves the time only, never the role.
 
 These do not count:
 
-- an open connection and its heartbeat;
+- an open page that nobody touches: its connection, each reconnect (about every 15 minutes, see [open connections](#open-connections)) and the requests it makes by itself. They still refresh the role and those 15 minutes;
+- opening or reloading a page, until the person does something in it, and moving the mouse without a click;
+- a request without the header: from a script, or from a page loaded before the Host had this version;
 - a message whose `source` has a `via`, whatever its value: something else queued it under the person's principal, for example an agent (`via: "agent"`);
 - messages from agents, schedules, goals and webhooks, messages with no principal or a `telegram-user` one, and messages of another organization;
 - the agent taking a queued message, and steering or editing one, before or after a restart, because the log does not say who did it;
 - copies in a fork, and messages loaded from storage;
-- **answering a tool prompt.** The log records the outcome (`approval/decided`), and who gave it only for a Forge write. The request that carries the answer counts like any other request.
+- **answering a tool prompt.** The log records the outcome (`approval/decided`), and who gave it only for a Forge write. The click or key that gives the answer counts like any other.
 
 Someone never seen counts from the start of `last-seen.json`. For everyone, `personSince` from the agent policy file is used instead when it is later: the time they became a member, or their Telegram link or webhook entry was made. So a time does not mean the person was ever here, and linking an absent person lets their agents act for another absence period.
 
@@ -76,9 +93,9 @@ Someone never seen counts from the start of `last-seen.json`. For everyone, `per
 Both are in the key file's directory, `DSH_HOME/.workain`.
 
 - **`last-seen.json`** is written by this plugin: `{ v: 1, ws, since, seen: { "<user id>": <unix ms> } }`, mode 0600. It holds ids and times, no name, role or message. It is replaced in one step (temporary file, then rename). A person causes a write at most once an hour, so a restart loses an hour at most. When it is missing or unusable, that is logged and it is started anew: everyone counts as seen at that moment. That includes a file left empty by a power loss: it is not flushed to disk before the rename.
-- **`agent-policy.json`** is written by harness-control. Only `version` (1) and the optional `personSince: { "<user id>": <unix ms> }` are read, again whenever the file changes. While it is broken the last good map stays in use, and that is logged once for each broken file; a time in the future is ignored.
+- **`agent-policy.json`** is written by harness-control. Only `version` (1), `members: { "<user id>": "admin" | "member" }` ([open connections](#open-connections)) and the optional `personSince: { "<user id>": <unix ms> }` are read, again whenever the file changes. While one of the two is broken its last good version stays in use, and that is logged once for each broken file; a `personSince` in the future is ignored.
 
-A failure of either file never affects admission. A failed write is logged once and tried again at the next lookup, request or message after a minute.
+A failure to read or write either file never affects admission. A failed write is logged once and tried again at the next lookup, request or message after a minute. Requests of a page that nobody touches cause no other write.
 
 At most 10,000 people are remembered, in memory and in the file. At the bound the person seen longest ago is forgotten: their role is unknown until their next request, and their time is that of someone without an entry. A time up to an hour ahead of the clock reads as now. One further ahead is not believed: at the next start, lookup, request or message it is replaced for good, the start of the record by now, a person's own time by the start of the record (since 0.3.3). The person's role stays. The plugin cannot tell whether the recorded time or the clock is wrong; see the limits below. One line is logged with the number of times replaced, and no name or id (since 0.3.4).
 
@@ -91,9 +108,11 @@ None: nothing reaches a model request.
 ## Known Limitations and Deferred Work
 
 - Any process running under the Host's uid can read the key file and mint an assertion (harness-control#2268 design §5 A4). Separate OS users close this.
-- An open WebSocket keeps the role it was admitted with until it closes; revocation push is harness-control#2268 R3. For the same reason `currentRole` learns of a demotion only from the person's next request.
-- Someone who only reads over one unbroken connection is not seen until they write, reload or reconnect.
-- A clock that is briefly wrong and more than an hour behind loses correct times for good, even if only one lookup happens meanwhile. Everyone whose own time is more than an hour ahead of it then counts from the start of the record. If that start is more than an hour ahead too, it moves back to the wrong time, for people without an entry as well. They can count as absent at once, until their next request or message, or while `personSince` is later. It never makes anyone present for longer.
-- "Seen" means a verified request, not a person at the screen: background requests of an open tab count.
+- `currentRole` learns of a demotion only from the person's next request.
+- A process under the Host's uid can change `agent-policy.json`, and with it whose connections end.
+- An input is known to the Host only with the page's next API call. Someone who only scrolls through a page is recorded when it calls the Host again, at the latest when it reconnects, and then with the time of the input. If the page is closed before that, the input is lost.
+- A clock that is briefly wrong and more than an hour behind loses correct times for good, even if only one lookup happens meanwhile. Everyone whose own time is more than an hour ahead of it then counts from the start of the record. If that start is more than an hour ahead too, it moves back to the wrong time, for people without an entry as well. They can count as absent at once, until they next use a page or write a message, or while `personSince` is later. It never makes anyone present for longer.
+- The report comes from the person's own browser. It cannot tell who sits at it, software that drives the browser looks like a person, and someone can send the header themselves. It only ever moves their own time.
+- Someone who opens a page and reads it without a click, key, wheel or touch is not seen, nor is input inside an embedded frame.
 - A plugin that queues a message under a person's own principal without `via` looks exactly like that person writing. `@workain/dsh-regulation-request` 0.1.1 does this with whoever last prompted the source session, so its request counts as them being seen until it sets `via` (workain/dsh-workain-plugins#29).
 - `last-seen.json` and the core's session checkpoints are as open to the Host's uid as the key file. A local process can change or delete them: deleting `last-seen.json` makes everyone present again, and removing a message id from a checkpoint makes that message count as new when someone edits or steers it.

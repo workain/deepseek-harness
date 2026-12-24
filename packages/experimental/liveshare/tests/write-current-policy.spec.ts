@@ -55,7 +55,7 @@ function standInAgent(id: SessionId, cwd: string): Omit<Agent, 'ctx'> {
     model: { current: () => undefined, select: () => {} },
     inbox: {
       nextTurn: [], nextStep: [], clear: unsupported, append: unsupported,
-      prepend: unsupported, replace: unsupported, remove: unsupported, splice: unsupported,
+      prepend: unsupported, replace: unsupported, remove: unsupported, move: unsupported, splice: unsupported,
     },
     send: () => {}, followup: () => {}, steer: () => {}, inject: () => {}, cancel: () => {},
     whenIdle: () => Promise.resolve(),

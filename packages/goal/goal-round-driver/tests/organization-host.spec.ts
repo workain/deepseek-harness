@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => { process.env.WORKAIN_TENANT_ADMISSION = '1' })
 
-import { goalRef, drive, ENDED, host } from './unanswered-fixture.ts'
+import { goalRef, drive, ENDED, host, openCard } from './unanswered-fixture.ts'
 
 describe('a goal on a Host launched for an organization', () => {
   it.each(['question', 'approval'] as const)('is blocked after an unanswered %s', async (kind) => {
@@ -102,5 +102,32 @@ describe('a goal on a Host launched for an organization', () => {
     await goal.agent.whenIdle()
     goal.ctx.goals.resume(goal.agent, goalRef(goal))
     expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+})
+
+describe('a goal round that waits for the card of a Forge write (harness-control#2930)', () => {
+  it('makes the goal wait for the user when the time limit of the card runs out', async () => {
+    const ctx = await host()
+    // As the Forge plugin does it: its own limit, beside the signal of the tool call.
+    const card = await openCard(ctx, () => {
+      const limit = new AbortController()
+      setTimeout(() => { limit.abort(Object.assign(new Error('nobody answered within 30 minutes'), { name: 'TimeoutError' })) }, 5)
+      return AbortSignal.any([new AbortController().signal, limit.signal])
+    })
+    const goal = await drive([card.step, card.step], ctx)
+    expect(await goal.settled()).toEqual({ rounds: 1, code: 'unanswered-request' })
+    expect(card.outcomes).toEqual(['unavailable'])
+  })
+
+  it('goes on when the caller withdraws the card for another reason', async () => {
+    const ctx = await host()
+    const card = await openCard(ctx, () => {
+      const caller = new AbortController()
+      setTimeout(() => { caller.abort(new Error('the plugin was reloaded')) }, 5)
+      return caller.signal
+    })
+    const goal = await drive([card.step], ctx)
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+    expect(card.outcomes).toEqual(['cancelled'])
   })
 })

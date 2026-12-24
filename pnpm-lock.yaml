@@ -12170,6 +12170,12 @@ importers:
       '@deepseek-ai/dsh-workspace':
         specifier: workspace:*
         version: link:../../workspace/workspace
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
+      ws:
+        specifier: ^8.21.3
+        version: 8.21.3
 
   packages/experimental/workain-usage-emitter:
     dependencies:
@@ -17410,6 +17416,9 @@ importers:
       '@deepseek-ai/dsh-win32-process':
         specifier: workspace:*
         version: link:../win32-process
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
       koffi:
         specifier: 3.1.1
         version: 3.1.1

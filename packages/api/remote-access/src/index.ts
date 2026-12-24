@@ -128,6 +128,7 @@ export class RemoteAccessService extends TypertRemoteService {
   /** Policies whose failure was logged since the last `invalidate()`; their later failures stay silent. */
   private readonly reported = new Set<PolicyEntry>()
   private readonly followers = new Set<AccessFollower>()
+  private readonly listeners = new Set<() => void>()
   /** Aborted when this instance unloads; every open snapshot generation ends with it. */
   private readonly lifetime = new AbortController()
 
@@ -179,6 +180,22 @@ export class RemoteAccessService extends TypertRemoteService {
     for (const follower of this.followers) {
       if (key === undefined || canonicalJson(follower.principal) === key) follower.touch()
     }
+    for (const listener of this.listeners) listener()
+  }
+
+  /**
+   * Hear of every `invalidate()` and every policy registration or removal, in the caller's fiber. Host code that
+   * offers something only to the principals `decide()` allows asks it again then.
+   * @param listener - called synchronously, possibly in the middle of the change; it must not throw, and decides later.
+   * @returns disposer removing `listener`.
+   */
+  onInvalidate(listener: () => void): () => void {
+    const listeners = this.listeners
+    const dispose = this.ctx.effect(() => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }, 'remoteAccess.onInvalidate()')
+    return () => { void dispose() }
   }
 
   /**

@@ -380,6 +380,22 @@ describe('RemoteAccessService.decide', () => {
     expect(failures()).toEqual(['binding store unavailable', 'crew store unavailable', 'condition failed', 'explain failed'])
   })
 
+  it('tells its listeners of every change until they leave', async () => {
+    const { ctx, access } = await setup()
+    const [listener, scoped] = [vi.fn(), vi.fn()]
+    const dispose = access.onInvalidate(listener)
+    const fiber = await ctx.plugin({ inject: ['remoteAccess'], apply: (scope: Context) => { scope.remoteAccess.onInvalidate(scoped) } })
+    access.invalidate(GUEST)
+    expect([listener, scoped].map(fn => fn.mock.calls.length)).toEqual([1, 1])
+    const withdraw = access.registerPolicy('test-crew', { bindings: () => [] })
+    withdraw()
+    expect([listener, scoped].map(fn => fn.mock.calls.length)).toEqual([3, 3])
+    dispose()
+    await fiber.dispose()
+    access.invalidate()
+    expect([listener, scoped].map(fn => fn.mock.calls.length)).toEqual([3, 3])
+  })
+
   it('always lets a Peer open its own access snapshot', async () => {
     const { ctx, access } = await setup()
     access.registerPolicy('test-guest', { bindings: () => [] })

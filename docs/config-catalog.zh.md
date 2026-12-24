@@ -224,7 +224,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-gateway`
 
 - `inject`: `typert` · `remoteAccess`
-- `source`: [`packages/api/gateway/src/index.ts:158`](../packages/api/gateway/src/index.ts)
+- `source`: [`packages/api/gateway/src/index.ts:159`](../packages/api/gateway/src/index.ts)
 
 ```ts config-catalog
 /** Gateway transport configuration. */
@@ -500,7 +500,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:97`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:104`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Browser authentication, request limits, and connection recovery configuration. */
@@ -1584,7 +1584,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-experimental-tenancy`
 
 - `inject`: `remoteAccess`
-- `source`: [`packages/experimental/tenancy/src/index.ts:36`](../packages/experimental/tenancy/src/index.ts)
+- `source`: [`packages/experimental/tenancy/src/index.ts:38`](../packages/experimental/tenancy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment policy for tenant separation. */
@@ -1764,7 +1764,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-goal`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/goal/goal/src/index.ts:168`](../packages/goal/goal/src/index.ts)
+- `source`: [`packages/goal/goal/src/index.ts:170`](../packages/goal/goal/src/index.ts)
 
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
@@ -2838,7 +2838,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-plan-mode`
 
 - `inject`: `tools` · `systemPrompt` · `sessionProjections` · `agents`
-- `source`: [`packages/plan/plan-mode/src/index.ts:67`](../packages/plan/plan-mode/src/index.ts)
+- `source`: [`packages/plan/plan-mode/src/index.ts:68`](../packages/plan/plan-mode/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-owned plan guidance. */
@@ -3179,7 +3179,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:80`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:82`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -3632,7 +3632,7 @@ export type PythonEnvironment = 'workspace-dependencies' | 'user'
 
 ## `@deepseek-ai/dsh-spill-local`
 
-- `source`: [`packages/spill/spill-local/src/index.ts:31`](../packages/spill/spill-local/src/index.ts)
+- `source`: [`packages/spill/spill-local/src/index.ts:32`](../packages/spill/spill-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config (all optional — `static Config` supplies the defaults). */
@@ -3640,7 +3640,9 @@ export interface Config {
   /**
    * Root directory for spill files. Omitted uses a lazily-created private
    * (0700) per-process directory under the OS temp dir — the safe default for
-   * a local deployment. Set it to keep spill files under a known location.
+   * a local deployment. Set it to keep spill files under a known location, for
+   * example one that sandboxed commands cannot write. A root that is a symbolic
+   * link when the plugin loads is followed; a link that appears later is refused.
    */
   root?: string
   /**
@@ -3664,7 +3666,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-spill-policy`
 
 - `inject`: `tools`
-- `source`: [`packages/spill/spill-policy/src/index.ts:26`](../packages/spill/spill-policy/src/index.ts)
+- `source`: [`packages/spill/spill-policy/src/index.ts:27`](../packages/spill/spill-policy/src/index.ts)
 
 ```ts config-catalog
 /** Optional result-retention budget. */
@@ -4026,6 +4028,35 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-spawn-in-process -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-subprocess-local -->
+<a id="deepseek-aidsh-subprocess-local"></a>
+
+## `@deepseek-ai/dsh-subprocess-local`
+
+- `source`: [`packages/subprocess/subprocess-local/src/index.ts:76`](../packages/subprocess/subprocess-local/src/index.ts)
+
+```ts config-catalog
+/** Plugin config; every field is optional. */
+export interface Config {
+  /**
+   * Directory for the complete output of commands whose output is shortened.
+   * Omitted uses a private folder per process under the OS temp dir, which
+   * sandboxed commands can write. Each process keeps its files in a private
+   * folder of its own here. A symbolic link in place of the directory, or a
+   * directory other users can change, is refused: commands run, and their
+   * output stays shortened without a stored copy.
+   */
+  outputDirectory?: string
+  /**
+   * Age in days after which output files in `outputDirectory` are deleted, once
+   * at startup. Defaults to `30`; `0` disables it. Without `outputDirectory`
+   * nothing is deleted.
+   */
+  cleanupPeriodDays?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-subprocess-local -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-system-prompt -->
 <a id="deepseek-aidsh-system-prompt"></a>
@@ -5082,6 +5113,85 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-webhook-github -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workain-identity -->
+<a id="deepseek-aidsh-workain-identity"></a>
+
+## `@deepseek-ai/dsh-workain-identity`
+
+- `inject`: `connection`
+- `source`: [`packages/experimental/workain-identity/src/index.ts:100`](../packages/experimental/workain-identity/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration. */
+export interface Config {
+  /** Absolute path of the key file the gateway writes before launch: `DSH_HOME/.workain/identity.key`. */
+  readonly keyFile: string
+  /** How often open connections are compared with the members list, in milliseconds. Default: 1000. */
+  readonly accessCheckMs?: number
+  /**
+   * How long a members list written within this time after an assertion must stand before it counts against that
+   * assertion, in milliseconds. It covers a list put together just before the person was added. Default: 5000.
+   */
+  readonly membersSettleMs?: number
+  /** How long a connection lasts without a new assertion for its person, in milliseconds. Default: 15 minutes. */
+  readonly maxUnconfirmedMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-identity -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workain-org-scope -->
+<a id="deepseek-aidsh-workain-org-scope"></a>
+
+## `@deepseek-ai/dsh-workain-org-scope`
+
+- `inject`: `tenantScope` · `tenantBindings` · `workainIdentity`
+- `source`: [`packages/experimental/workain-org-scope/src/index.ts:90`](../packages/experimental/workain-org-scope/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration. */
+export interface Config {
+  /** Interval of the full rebuild, in ms; must be shorter than tenancy's `scopeMaxAgeMs`. */
+  readonly refreshMs: number
+  /**
+   * Directories of the organization, besides its existing workspaces, under which an admin may create
+   * folders and workspaces (harness-control#2270), e.g. the organization's project directory.
+   */
+  readonly workspaceRoots: string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-org-scope -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workain-usage-emitter -->
+<a id="deepseek-aidsh-workain-usage-emitter"></a>
+
+## `@deepseek-ai/dsh-workain-usage-emitter`
+
+- `inject`: `sessions`
+- `source`: [`packages/experimental/workain-usage-emitter/src/index.ts:37`](../packages/experimental/workain-usage-emitter/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration. */
+export interface Config {
+  /** harness-control base URL (`WORKAIN_HC_URL`); unset or empty keeps the emitter inert. */
+  readonly hcUrl?: string
+  /** The launch key file: `DSH_HOME/.workain/identity.key`. */
+  readonly keyFile: string
+  /** Spool directory: `DSH_HOME/.workain/usage-spool`. */
+  readonly spoolDir: string
+  /** How often buffered records are spooled and the spool is sent, ms. */
+  readonly flushMs: number
+  /** Most records kept in the spool; the oldest are dropped beyond it. */
+  readonly maxSpoolRecords: number
+  /** Oldest spooled record kept, ms. */
+  readonly maxSpoolAgeMs: number
+  /** Most records per request. */
+  readonly batchRecords: number
+  /** Timeout of one request, ms. */
+  readonly requestTimeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-usage-emitter -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workflow-ptc -->
 <a id="deepseek-aidsh-workflow-ptc"></a>
 
@@ -5267,7 +5377,6 @@ export interface Config {
 | `@deepseek-ai/dsh-settings` | `configEditor` · `profileContext` | [`packages/settings/settings/src/index.ts`](../packages/settings/settings/src/index.ts) |
 | `@deepseek-ai/dsh-skill-badge` | `skills` | [`packages/experimental/skill-badge/src/index.ts`](../packages/experimental/skill-badge/src/index.ts) |
 | `@deepseek-ai/dsh-storage` | — | [`packages/storage/storage/src/index.ts`](../packages/storage/storage/src/index.ts) |
-| `@deepseek-ai/dsh-subprocess-local` | — | [`packages/subprocess/subprocess-local/src/index.ts`](../packages/subprocess/subprocess-local/src/index.ts) |
 | `@deepseek-ai/dsh-subprocess-ssh` | `ssh` | [`packages/ssh/subprocess-ssh/src/index.ts`](../packages/ssh/subprocess-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-terminal` | — | [`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts) |
 | `@deepseek-ai/dsh-tool-call-timeout-policy` | `tools` | [`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts) |

@@ -140,6 +140,8 @@ interface PendingRemoteEvent {
   readonly source: TypertRemoteEventInvocation
   readonly frame: RemoteEventInvocationFrame
   readonly deliveries: Set<RemoteEventClient>
+  /** Pages that passed the request on or failed; a change of access does not show it there again. */
+  readonly passed: WeakSet<RemoteEventClient>
   releaseContext: () => void
   releaseSignal: () => void
 }
@@ -245,6 +247,16 @@ export class TypertGatewayService extends Service implements TypertGateway {
     const resolved = config as ResolvedConfig
     ctx.on('internal/service', () => {
       this.srcClaims = undefined
+    })
+    let accessChanged = false
+    ctx.remoteAccess.onInvalidate(() => {
+      if (accessChanged) return
+      accessChanged = true
+      // Decided once the change is complete; several changes at once need one look.
+      queueMicrotask(() => {
+        accessChanged = false
+        this.deliverAfterAccessChange()
+      })
     })
     ctx.inject(['connection'], (connectionCtx) => {
       connectionCtx.connection.rpc.intercept(
@@ -691,6 +703,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
           request: projected.request,
         },
         deliveries: new Set(),
+        passed: new WeakSet(),
         releaseContext,
         releaseSignal: () => {
           for (const signal of signals) signal.removeEventListener('abort', abort)
@@ -719,6 +732,17 @@ export class TypertGatewayService extends Service implements TypertGateway {
     }).kind === 'allow'
   }
 
+  /** Show open requests to the pages whose people may answer them since access changed. */
+  private deliverAfterAccessChange(): void {
+    for (const pending of this.pendingRemoteEvents.values()) {
+      if (pending.source.answerAction === undefined) continue
+      for (const client of this.remoteEventClients.values()) {
+        if (client.signal.aborted || pending.deliveries.has(client) || pending.passed.has(client)) continue
+        if (this.mayAnswer(pending, client)) this.deliverRemoteEvent(pending, client)
+      }
+    }
+  }
+
   private deliverRemoteEvent(pending: PendingRemoteEvent, client: RemoteEventClient): void {
     pending.deliveries.add(client)
     client.deliveries.set(pending.id, pending)
@@ -734,6 +758,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     // from a completed event or a superseded delivery are idempotent no-ops.
     if (pending === undefined || !pending.deliveries.has(client)) return
     this.removeRemoteEventDelivery(pending, client)
+    pending.passed.add(client)
     if (result.outcome.kind === 'result') {
       this.settleRemoteEvent(pending, {
         kind: 'result',

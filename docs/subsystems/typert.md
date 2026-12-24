@@ -535,6 +535,14 @@ registerPolicy<K extends Exclude<keyof PrincipalMap, 'owner'>>(kind: K, policy: 
 invalidate(principal?: Principal): void
 
 /**
+ * Hear of every `invalidate()` and every policy registration or removal, in the caller's fiber. Host code that
+ * offers something only to the principals `decide()` allows asks it again then.
+ * @param listener - called synchronously, possibly in the middle of the change; it must not throw, and decides later.
+ * @returns disposer removing `listener`.
+ */
+onInvalidate(listener: () => void): () => void
+
+/**
  * Decide one access request. The Gateway calls this for browser calls and
  * forwarded events, and Host plugins may call it to apply a principal's
  * access to work they run themselves, with or without a Remote invocation.

@@ -63,7 +63,7 @@ Storage is grouped by the owning session: forked sessions inherit existing locat
 
 ### Failures and recovery
 
-`saveText` rejects only on a real storage failure — permissions, no space left, or a backend that is down. The caller decides how to degrade: the shipped policy treats a rejection as best-effort, logs a warning, and keeps the original inline result, so a spill failure never turns a successful tool call into an error or hides content. If no backend is mounted, there is nothing to save; load `dsh-spill-local` or another backend in the composition.
+`saveText` rejects only on a real storage failure — permissions, no space left, or a backend that is down. The caller decides how to degrade: the shipped policy treats a rejection as best-effort, logs a warning, and keeps the original inline result, so a spill failure never turns a successful tool call into an error or hides content. A backend whose folder was replaced rejects with `SpillRefusedError` instead; the policy then shortens the result without a path. If no backend is mounted, there is nothing to save; load `dsh-spill-local` or another backend in the composition.
 
 -----
 

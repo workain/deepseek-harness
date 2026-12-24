@@ -6,6 +6,7 @@ const OPEN = '('
 const CLOSE = ')'
 const LOCATION = ' Full formatted result stored at: '
 const GUIDANCE_SEPARATOR = '. '
+const UNSTORED = ' The full result could not be stored.'
 const SEPARATOR = '\n\n'
 const EXACT_OMISSION = describeOmitted({ kind: 'exact', count: 0 }, 'bytes')
 const COUNT_OFFSET = EXACT_OMISSION.indexOf('0')
@@ -14,13 +15,14 @@ const COUNT_SUFFIX = EXACT_OMISSION.slice(COUNT_OFFSET + 1)
 /**
  * Format the notice appended to a retained preview, preserving its persisted spelling.
  * @param omitted - bytes omitted by the retention policy.
- * @param ref - saved text locator and retrieval guidance.
+ * @param ref - saved text locator and retrieval guidance; undefined when the backend refused to store the text.
  * @param images - number of whole images omitted alongside text.
  * @returns the complete notice without a leading preview separator.
  */
-export function formatSpillNotice(omitted: Omitted, ref: Pick<SpillRef, 'locator' | 'retrievalHint'>, images = 0): string {
+export function formatSpillNotice(omitted: Omitted, ref: Pick<SpillRef, 'locator' | 'retrievalHint'> | undefined, images = 0): string {
   const imageNotice = images > 0 ? ` Omitted ${images} images.` : ''
-  return `${OPEN}${describeOmitted(omitted, 'bytes')}${imageNotice}${LOCATION}${ref.locator}${GUIDANCE_SEPARATOR}${ref.retrievalHint}${CLOSE}`
+  const stored = ref === undefined ? UNSTORED : `${LOCATION}${ref.locator}${GUIDANCE_SEPARATOR}${ref.retrievalHint}`
+  return `${OPEN}${describeOmitted(omitted, 'bytes')}${imageNotice}${stored}${CLOSE}`
 }
 
 function isOmission(text: string): boolean {
@@ -53,7 +55,10 @@ export function hasSpillNotice(text: string): boolean {
       && isOmission(candidate.slice(OPEN.length, location))) {
       return text.indexOf(GUIDANCE_SEPARATOR, start + location + LOCATION.length) >= 0
     }
-    if (next < 0) return false
+    if (next < 0) {
+      return candidate.startsWith(OPEN) && candidate.endsWith(UNSTORED)
+        && isOmission(candidate.slice(OPEN.length, -UNSTORED.length))
+    }
     start = next + SEPARATOR.length
   }
 }

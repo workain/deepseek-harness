@@ -17,6 +17,7 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { SaveTextSpill, SpillRef } from './types.ts'
 
+export { SpillRefusedError } from './error.ts'
 export { SpillLocator } from './types.ts'
 export type { SaveTextSpill, SpillOwner, SpillRef, SpillSource } from './types.ts'
 
@@ -40,7 +41,9 @@ declare module '@deepseek-ai/cordis' {
  *   name derived from — never equal to — the caller's `suggestedName`.
  * - `saveText` REJECTS on a real storage failure (permissions, ENOSPC, backend
  *   unavailable); the caller decides how to degrade (the spill policy treats a
- *   rejection as best-effort and keeps the inline result).
+ *   rejection as best-effort and keeps the inline result). It rejects with
+ *   {@link SpillRefusedError} when the storage location was replaced; the policy
+ *   then shortens the result without a locator.
  */
 export abstract class SpillStore extends Service {
   constructor(ctx: Context) {

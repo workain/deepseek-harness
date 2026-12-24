@@ -11,12 +11,13 @@
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { SpillRefusedError } from '@deepseek-ai/dsh-spill'
 import type { SaveTextSpill } from '@deepseek-ai/dsh-spill'
 import LocalSpillStore, {
   DEFAULT_ROOT_PREFIX,
@@ -477,6 +478,58 @@ describe('startup cleanup sweep', () => {
     } finally {
       rmSync(fakeTmp, { recursive: true, force: true })
     }
+  })
+
+  describe.skipIf(process.platform === 'win32')('a link or a shared directory in place of its own', () => {
+    let elsewhere: string
+    beforeEach(() => { elsewhere = mkdtempSync(join(tmpdir(), 'dsh-spill-elsewhere-')) })
+    afterEach(() => { rmSync(elsewhere, { recursive: true, force: true }) })
+    const save = async (options: { root: string; refuseRootLink?: boolean }) =>
+      saveTextFile({ sessionId: 'sess-1', suggestedName: 'r.txt', content: 'x', ...options })
+
+    it('writes nothing through a link in place of the session directory', async () => {
+      symlinkSync(elsewhere, sessionDir(root, 'sess-1'), 'dir')
+      await expect(save({ root })).rejects.toBeInstanceOf(SpillRefusedError)
+      expect(readdirSync(elsewhere)).toEqual([])
+    })
+
+    it('writes nothing through a dangling link in place of the session directory', async () => {
+      symlinkSync(join(elsewhere, 'absent'), sessionDir(root, 'sess-1'), 'dir')
+      await expect(save({ root })).rejects.toBeInstanceOf(SpillRefusedError)
+      expect(readdirSync(elsewhere)).toEqual([])
+    })
+
+    it('writes nothing into a session directory others can change', async () => {
+      mkdirSync(sessionDir(root, 'sess-1'))
+      chmodSync(sessionDir(root, 'sess-1'), 0o777)
+      await expect(save({ root })).rejects.toBeInstanceOf(SpillRefusedError)
+      expect(readdirSync(sessionDir(root, 'sess-1'))).toEqual([])
+    })
+
+    it('refuses a link that replaces the root after the plugin loaded', async () => {
+      const configured = join(root, 'configured')
+      const ctx = new Context()
+      const fiber = await ctx.plugin(LocalSpillStore, { root: configured, cleanupPeriodDays: 0 })
+      const input = { owner: { sessionId: SessionId('sess-1') }, source: { kind: 'test' }, suggestedName: 'r.txt', content: 'x' } as unknown as SaveTextSpill
+      const first = await ctx.spillStore.saveText(input)
+      expect(statSync(configured).mode & 0o777).toBe(0o700)
+      expect(statSync(dirname(first.locator)).mode & 0o777).toBe(0o700)
+      rmSync(configured, { recursive: true })
+      symlinkSync(elsewhere, configured, 'dir')
+      await expect(ctx.spillStore.saveText(input)).rejects.toBeInstanceOf(SpillRefusedError)
+      expect(readdirSync(elsewhere)).toEqual([])
+      await fiber.dispose()
+    })
+
+    it('follows a configured root that was a link from the start', async () => {
+      const alias = join(root, 'alias')
+      symlinkSync(elsewhere, alias, 'dir')
+      const ctx = new Context()
+      const fiber = await ctx.plugin(LocalSpillStore, { root: alias, cleanupPeriodDays: 0 })
+      const saved = await ctx.spillStore.saveText({ owner: { sessionId: SessionId('sess-1') }, source: { kind: 'test' }, suggestedName: 'r.txt', content: 'x' } as unknown as SaveTextSpill)
+      expect(readFileSync(saved.locator, 'utf8')).toBe('x')
+      await fiber.dispose()
+    })
   })
 
   it('omits a missing active root', async () => {

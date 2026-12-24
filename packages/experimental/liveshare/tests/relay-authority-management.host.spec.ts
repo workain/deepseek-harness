@@ -63,7 +63,7 @@ async function fixture(mode: 'view' | 'write') {
   const key: Omit<Agent, 'ctx'> = { id: session.id, session, status: 'running', options: {},
     model: { current: () => undefined, select: () => {} },
     inbox: { nextTurn: [], nextStep: [], clear: unsupported, append: unsupported, prepend: unsupported,
-      replace: unsupported, remove: unsupported, splice: unsupported },
+      replace: unsupported, remove: unsupported, move: unsupported, splice: unsupported },
     send: unsupported, followup: unsupported, steer: unsupported, inject: unsupported,
     cancel: vi.fn(), whenIdle: () => Promise.resolve(), runMaintenance: task => task(new AbortController().signal) }
   let scope: Scope | undefined

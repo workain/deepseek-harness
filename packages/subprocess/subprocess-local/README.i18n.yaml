@@ -9,8 +9,8 @@
   en: 5b4986ccda3a5135
   zh: 3aac611780972806
 /deepseek-ai-dsh-subprocess-local/summary:
-  en: ea90a41d1f8feca7
-  zh: a44f4b25ba0bdd48
+  en: e8782b15dafb0945
+  zh: a9c3c5cfd9c64c0f
 /deepseek-ai-dsh-subprocess-local/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,14 +18,17 @@
   en: a26b360a0d1b847a
   zh: c0e1139451e51fc8
 /deepseek-ai-dsh-subprocess-local/use-this-package/mounting-the-provider:
-  en: 7fe1c62a71f22310
-  zh: 25fe64af82c42004
+  en: b6f3ba209490dbd6
+  zh: 8466043694fee107
 /deepseek-ai-dsh-subprocess-local/use-this-package/resolving-executables:
   en: b770dddf2a9c3d1e
   zh: f5cb27e63a589a1b
 /deepseek-ai-dsh-subprocess-local/use-this-package/collecting-output:
-  en: 8dc283e0b25399c9
-  zh: 9c129dce09e36c91
+  en: 4213cd4b3df2253e
+  zh: 1e91694819014033
+/deepseek-ai-dsh-subprocess-local/use-this-package/where-complete-output-is-kept:
+  en: c57df183b70427db
+  zh: cc8093d923df7732
 /deepseek-ai-dsh-subprocess-local/use-this-package/control-transport:
   en: 7f14cd108b614c98
   zh: da54e49e2b1896d2
@@ -45,8 +48,8 @@
   en: e4958ac8e71de757
   zh: 713114f106717f9a
 /deepseek-ai-dsh-subprocess-local/understand-the-implementation/source-map:
-  en: 3d5fd99e4ad1f7af
-  zh: 241490c1052f415c
+  en: f256135f05c63d61
+  zh: 861be52605f0b272
 /deepseek-ai-dsh-subprocess-local/understand-the-implementation/main-flow:
   en: 10941f963395a46f
   zh: 019c16f3d403957b
@@ -63,8 +66,8 @@
   en: e290ccc9b3c92c08
   zh: d75d48f485447a74
 /deepseek-ai-dsh-subprocess-local/known-limitations-and-deferred-work:
-  en: 4b45e4e4ca67af72
-  zh: 5185485974cd3fa0
+  en: 2c04826b610edfcd
+  zh: 1d854d643b3d756a
 /deepseek-ai-dsh-subprocess-local/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

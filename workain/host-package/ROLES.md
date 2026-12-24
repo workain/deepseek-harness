@@ -48,7 +48,7 @@ Plus, ahead of them, each client external those packages declare in `@deepseek-a
 
 `DSH_HOME/.workain/identity.key`, mode 0600, one JSON object: `{"v":1,"ws":<org id>,"hgen":<launch generation>,"key":"<base64url of 32 bytes>"}`. The assertion is `"v1." + b64url(payload) + "." + b64url(HMAC-SHA256(key, ASCII of the b64url payload segment))`, with payload `{uid, username, ws, role: "admin"|"member", iat, exp, hgen}` and `exp = iat + 60`. An optional `ephemeral: true` admits the request the same way, but the person's remembered role and last-seen time stay as they are. The Host refuses 401 on a missing, malformed, wrongly signed, expired, future (`iat` more than 5 s ahead), other-organization or other-generation assertion. The gateway's test vectors are pinned in `workain-identity/tests/assertion.spec.ts` and, for `ephemeral`, `tests/people.spec.ts`.
 
-In the same directory workain-identity writes `last-seen.json` (mode 0600; user ids and times) and reads harness-control's optional `agent-policy.json`. Neither affects admission; see the [package README](../../packages/experimental/workain-identity/README.md#files).
+In the same directory workain-identity writes `last-seen.json` (mode 0600; user ids and times) and reads harness-control's optional `agent-policy.json`. Its `members` end the connections of people who were removed or lowered, see "When access ends"; see also the [package README](../../packages/experimental/workain-identity/README.md#files).
 
 ## AI-analyst agent preset (harness-control#2270 M7)
 
@@ -188,8 +188,21 @@ Census of the plugins in `plugins.json` at their pinned SHAs, plus upstream `sch
 
 **UI-alive run (AC1.3)** must include, as a member: a prompt round-trip, an attachment upload round-trip, and opening the Board.
 
+## When access ends
+
+When somebody is removed from the organization or gets another role, workain-identity ends what they have open (harness-control#2947): every WebSocket in every tab with all its streams, and every HTTP request in progress. Other people's connections and running agent turns go on. Somebody who still has access reconnects by themselves with their current role. The [package README](../../packages/experimental/workain-identity/README.md#open-connections) has the rules.
+
+- **Normally:** about a second after harness-control wrote the new `agent-policy.json`, and at most 6 seconds when the person made a request just before.
+- **When the Host is told nothing:** 15 minutes after the last request that harness-control signed for the person, plus the up to 60 seconds that the front door reuses a signature.
+
+Not covered:
+
+- a file already downloaded or shown, and a download running at the 15 minute maximum, which finishes;
+- what a request had already started, such as an agent turn or a schedule: it goes on under the person's name;
+- people who read through something other than this Host's web entry, for example a linked Telegram chat or a liveshare link; each has its own access rules;
+- a WebSocket that a plugin accepts by itself, without the core's `/api/remote.mux`. Nobody but the owner passes `requestRejection`, so none is open to people today.
+
 ## Not covered by R1
 
 - A process running under the Host's uid can read the key file and mint an assertion for this Host (design §5 A4). Admission stops callers that can reach the loopback port but cannot read `DSH_HOME`.
-- An open WebSocket keeps its Peer, and its role, until it closes. Revocation push is R3.
 - Agent tools run in-process as the Host. They are not subject to these roles (R3).

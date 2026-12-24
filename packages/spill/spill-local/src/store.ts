@@ -8,9 +8,10 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import { mkdir, open } from 'node:fs/promises'
+import { lstat, mkdir, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { SpillRefusedError } from '@deepseek-ai/dsh-spill'
 
 /** Prefix shared by default-root creation and startup discovery. */
 export const DEFAULT_ROOT_PREFIX = 'dsh-spill-'
@@ -90,6 +91,8 @@ export interface SaveTextOptions {
   suggestedName: string
   /** Full text to persist. */
   content: string
+  /** Refuse a symbolic link in place of the root itself. A link in place of the session directory is always refused. */
+  refuseRootLink?: boolean
 }
 
 /** A written spill file. */
@@ -100,18 +103,48 @@ export interface SavedText {
   bytes: number
 }
 
+/** Refuse a symbolic link at `path`; a missing entry is left to the following step. */
+async function refuseLink(path: string): Promise<void> {
+  let stats
+  try {
+    stats = await lstat(path)
+  } catch (error: unknown) {
+    if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) return
+    /* v8 ignore next -- other lstat failures depend on the host's permissions. */
+    throw error
+  }
+  if (stats.isSymbolicLink()) throw new SpillRefusedError(`spill-local: ${path} is a symbolic link; nothing was written there`)
+}
+
+/** Refuse a session directory that another OS user owns or can change. */
+async function refuseShared(path: string): Promise<void> {
+  /* v8 ignore next -- POSIX ownership and mode bits have no Windows equivalent. */
+  if (process.platform === 'win32' || process.geteuid === undefined) return
+  const stats = await lstat(path)
+  if (stats.uid !== process.geteuid() || (stats.mode & 0o022) !== 0) {
+    throw new SpillRefusedError(`spill-local: ${path} is not private to the current user; nothing was written there`)
+  }
+}
+
 /**
  * Write text to a fresh 0600 file below its private session directory.
+ * The directories are checked right before the write; only a root that other
+ * programs cannot change rules out a replacement between the check and the write.
  * @param options The save request.
  * @returns The saved path and UTF-8 byte length.
+ * @throws SpillRefusedError when a directory on the way was replaced by a link or is not private.
  */
 export async function saveTextFile(options: SaveTextOptions): Promise<SavedText> {
   const dir = sessionDir(options.root, options.sessionId)
   const path = join(dir, `${randomBytes(6).toString('hex')}-${encodeSegment(options.suggestedName)}`)
   let handle
   for (;;) {
+    if (options.refuseRootLink === true) await refuseLink(options.root)
+    await refuseLink(dir)
     await mkdir(dir, { recursive: true, mode: 0o700 })
     try {
+      await refuseLink(dir)
+      await refuseShared(dir)
       handle = await open(path, 'wx', 0o600)
       break
     } catch (error: unknown) {
