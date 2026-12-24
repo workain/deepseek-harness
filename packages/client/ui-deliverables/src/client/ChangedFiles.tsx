@@ -36,7 +36,7 @@ function Counts({ added, deleted, t }: { added: number; deleted: number } & Prop
  */
 export function ChangedFiles({ changes, cwd, openReview, t, sessionId, useChangesDiff, loadChangesDiff }: {
   /** The served summary with the sequence of the event that announced it. */
-  changes: Pick<ChangesSummary, 'files' | 'total' | 'added' | 'deleted'> & { seq: number }
+  changes: Pick<ChangesSummary, 'files' | 'total' | 'added' | 'deleted' | 'partial'> & { seq: number }
   cwd: string | undefined
   /** Open the turn's review on the file at an original summary index. */
   openReview: (index: number) => void
@@ -102,6 +102,7 @@ export function ChangedFiles({ changes, cwd, openReview, t, sessionId, useChange
       <span>{t(expanded ? 'changes.collapse' : 'changes.all', { count: String(changes.files.length) })}</span>
       {expanded ? <IconChevronUpOutlineRegular /> : <IconChevronDownOutlineRegular />}
     </button>}
+    {changes.partial === true && <p className={css.partial}>{t('changes.partial')}</p>}
   </div>
 }
 

@@ -1,16 +1,19 @@
 /** Git command bounds, snapshot recovery, and diff failure reporting. */
-import { chmod, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import { GitRunner, blobText, diffTrees, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob } from '../src/git.ts'
 import { TurnRecorder } from '../src/recorder.ts'
+import { SnapshotStore, StorageBudget } from '../src/store.ts'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { git, scratchDir, startTurn, toolCall } from './support.ts'
 
-/** An object directory factory under a scratch root. */
-const objectsIn = (root: string) => () => Promise.resolve(join(root, 'objects'))
+const LIMIT = 1024 * 1024 * 1024
+const remove = (path: string): Promise<void> => rm(path, { recursive: true, force: true })
+/** Snapshots kept under a scratch root. */
+const snapshotsIn = (root: string): SnapshotStore => new SnapshotStore(root, new StorageBudget(LIMIT), remove)
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -74,9 +77,10 @@ describe('snapshots and diffs', () => {
     expect(() => git(cwd, 'merge', 'side')).toThrow()
     expect(git(cwd, 'status', '--porcelain')).toContain('UU f.txt')
     const { git: runnerGit } = await runner()
-    const workspace = await locateGitWorkspace(runnerGit, cwd, objectsIn(await scratchDir('dsh-git-store-', cleanups)), signal)
+    const storage = await scratchDir('dsh-git-store-', cleanups)
+    const workspace = await locateGitWorkspace(runnerGit, cwd, storage, signal)
     expect(workspace?.root).toBe(await realpath(cwd))
-    const tree = await snapshotTree(runnerGit, workspace!, signal)
+    const { tree } = await snapshotTree(runnerGit, workspace!, snapshotsIn(storage), signal)
     expect(tree).toMatch(/^[0-9a-f]{40,64}$/)
     expect(git(cwd, 'status', '--porcelain')).toContain('UU f.txt')
   })
@@ -84,20 +88,23 @@ describe('snapshots and diffs', () => {
   it('fails loudly when the addressed repository cannot be written or diffed', async () => {
     const cwd = await scratchDir('dsh-git-broken-', cleanups)
     const { git: runnerGit } = await runner()
-    const store = objectsIn(await scratchDir('dsh-git-store-', cleanups))
-    expect(await locateGitWorkspace(runnerGit, cwd, store, signal)).toBeNull()
-    const broken = { root: cwd, gitDir: join(cwd, 'missing'), scratch: cwd, env: {}, excludes: [] }
-    await expect(snapshotTree(runnerGit, broken, signal)).rejects.toThrow('git add in')
+    const storage = await scratchDir('dsh-git-store-', cleanups)
+    const store = snapshotsIn(storage)
+    expect(await locateGitWorkspace(runnerGit, cwd, storage, signal)).toBeNull()
+    const broken = { root: cwd, gitDir: join(cwd, 'missing'), objects: join(cwd, 'missing', 'objects'), excludes: [] }
+    await expect(snapshotTree(runnerGit, broken, store, signal)).rejects.toThrow('git add in')
     await expect(ignoredPaths(runnerGit, broken, ['x'], signal)).rejects.toThrow('git check-ignore failed')
     expect(await ignoredPaths(runnerGit, broken, [], signal)).toEqual(new Set())
+    expect(await readdir(storage)).toEqual([])
     git(cwd, 'init', '-q')
-    const workspace = (await locateGitWorkspace(runnerGit, cwd, store, signal))!
-    await expect(diffTrees(runnerGit, workspace, 'a'.repeat(40), 'b'.repeat(40), signal)).rejects.toThrow('git diff-tree failed')
+    const workspace = (await locateGitWorkspace(runnerGit, cwd, storage, signal))!
+    const absent = (letter: string) => ({ tree: letter.repeat(40), stores: [] })
+    await expect(diffTrees(runnerGit, workspace, absent('a'), absent('b'), signal)).rejects.toThrow('git diff-tree failed')
     await writeFile(join(cwd, 'many.txt'), Array.from({ length: 50 }, (_, index) => `line ${index}`).join('\n'))
-    const before = await snapshotTree(runnerGit, workspace, signal)
+    const before = await snapshotTree(runnerGit, workspace, store, signal)
     await writeFile(join(cwd, 'many.txt'), 'gone')
     for (let index = 0; index < 20; index += 1) await writeFile(join(cwd, `file-${index}.txt`), 'x\n')
-    const after = await snapshotTree(runnerGit, workspace, signal)
+    const after = await snapshotTree(runnerGit, workspace, store, signal)
     const { git: tiny } = await runner({ timeoutMs: 30_000, outputMaxBytes: 16 })
     await expect(diffTrees(tiny, workspace, before, after, signal)).rejects.toThrow('exceeded')
     expect((await diffTrees(runnerGit, workspace, before, after, signal)).length).toBe(21)
@@ -114,9 +121,9 @@ describe('repository edge cases', () => {
     await chmod(join(cwd, 'locked.txt'), 0o000)
     cleanups.push(() => chmod(join(cwd, 'locked.txt'), 0o644))
     const { git: runnerGit } = await runner()
-    const store = objectsIn(await scratchDir('dsh-git-store-', cleanups))
-    const workspace = (await locateGitWorkspace(runnerGit, cwd, store, signal))!
-    expect(await snapshotTree(runnerGit, workspace, signal)).toMatch(/^[0-9a-f]{40,64}$/)
+    const storage = await scratchDir('dsh-git-store-', cleanups)
+    const workspace = (await locateGitWorkspace(runnerGit, cwd, storage, signal))!
+    expect((await snapshotTree(runnerGit, workspace, snapshotsIn(storage), signal)).tree).toMatch(/^[0-9a-f]{40,64}$/)
   })
 
   it('refuses an index that exists but cannot be copied instead of starting from an empty one', async () => {
@@ -124,9 +131,10 @@ describe('repository edge cases', () => {
     git(cwd, 'init', '-q', '-b', 'main')
     await mkdir(join(cwd, '.git', 'index'))
     const { git: runnerGit } = await runner()
-    const store = objectsIn(await scratchDir('dsh-git-store-', cleanups))
-    const workspace = (await locateGitWorkspace(runnerGit, cwd, store, signal))!
-    await expect(snapshotTree(runnerGit, workspace, signal)).rejects.toThrow()
+    const storage = await scratchDir('dsh-git-store-', cleanups)
+    const workspace = (await locateGitWorkspace(runnerGit, cwd, storage, signal))!
+    await expect(snapshotTree(runnerGit, workspace, snapshotsIn(storage), signal)).rejects.toThrow('not a regular file')
+    expect(await readdir(storage)).toEqual([])
   })
 
   it('reports a repository git cannot read instead of treating it as absent', async () => {
@@ -136,12 +144,7 @@ describe('repository edge cases', () => {
     const original = await readFile(config, 'utf8')
     await writeFile(config, original.replace(/repositoryformatversion = \d+/, 'repositoryformatversion = 99'))
     const { git: runnerGit } = await runner()
-    const store = objectsIn(await scratchDir('dsh-git-store-', cleanups))
-    await expect(locateGitWorkspace(runnerGit, cwd, store, signal)).rejects.toThrow('git rev-parse failed')
-    await writeFile(config, original)
-    const blocked = join(cwd, 'store-file')
-    await writeFile(blocked, 'not a directory')
-    await expect(locateGitWorkspace(runnerGit, cwd, objectsIn(blocked), signal)).rejects.toThrow()
+    await expect(locateGitWorkspace(runnerGit, cwd, cwd, signal)).rejects.toThrow('git rev-parse failed')
   })
 })
 
@@ -154,12 +157,13 @@ describe('treeBlob and blobText', () => {
     await writeFile(join(cwd, 'a[1].txt'), 'bracket\n')
     await writeFile(join(cwd, 'a1.txt'), 'plain\n')
     const { git: runnerGit } = await runner()
-    const workspace = await locateGitWorkspace(runnerGit, cwd, objectsIn(await scratchDir('dsh-git-store-', cleanups)), signal)
+    const storage = await scratchDir('dsh-git-store-', cleanups)
+    const workspace = await locateGitWorkspace(runnerGit, cwd, storage, signal)
     if (workspace === null) throw new Error('repository not located')
-    const tree = await snapshotTree(runnerGit, workspace, signal)
+    const tree = await snapshotTree(runnerGit, workspace, snapshotsIn(storage), signal)
     const bracket = await treeBlob(runnerGit, workspace, tree, 'a[1].txt', signal)
     expect(bracket).toEqual({ oid: git(cwd, 'hash-object', 'a[1].txt').trim(), size: 8 })
-    expect(await blobText(runnerGit, workspace, bracket!.oid, 64, signal)).toBe('bracket\n')
+    expect(await blobText(runnerGit, workspace, tree, bracket!.oid, 64, signal)).toBe('bracket\n')
     expect(await treeBlob(runnerGit, workspace, tree, 'dir', signal)).toBeNull()
     expect(await treeBlob(runnerGit, workspace, tree, 'missing.txt', signal)).toBeNull()
     expect(await treeBlob(runnerGit, workspace, tree, 'dir/inner.txt', signal)).toMatchObject({ size: 6 })
@@ -175,7 +179,10 @@ describe('TurnRecorder', () => {
     let release!: (runner: GitRunner | null) => void
     const gate = new Promise<GitRunner | null>((resolve) => { release = resolve })
     const tempRoot = await scratchDir('dsh-git-store-', cleanups)
-    const env = { git: gate, tempRoot, maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100, warn: (m: string) => { warnings.push(m) } }
+    const env = {
+      git: gate, storageRoot: tempRoot, budget: new StorageBudget(LIMIT), removeConfined: remove,
+      maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100, warn: (m: string) => { warnings.push(m) },
+    }
     const disposed = new TurnRecorder(session, cwd, env)
     disposed.start(1)
     await new Promise(resolve => setTimeout(resolve, 5))
@@ -199,7 +206,8 @@ describe('TurnRecorder', () => {
     const tempRoot = await scratchDir('dsh-git-store-', cleanups)
     const { ctx, git: runnerGit } = await runner()
     const env = {
-      git: Promise.resolve(runnerGit), tempRoot, maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
+      git: Promise.resolve(runnerGit), storageRoot: tempRoot, budget: new StorageBudget(LIMIT), removeConfined: remove,
+      maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
       warn: (m: string) => { throw new Error(m) },
     }
     const plain = new TurnRecorder(ctx.sessions.create(SessionId('plain'), { meta: { cwd: tempRoot } }), tempRoot, env)
@@ -211,14 +219,14 @@ describe('TurnRecorder', () => {
     const repo = new TurnRecorder(ctx.sessions.create(SessionId('repo'), { meta: { cwd } }), cwd, env)
     repo.start(1)
     await repo.settled()
-    const [objects, ...others] = (await readdir(tempRoot)).filter(entry => entry.startsWith('dsh-workspace-changes-'))
+    const [objects, ...others] = await readdir(tempRoot)
     expect(others).toEqual([])
     expect(objects).toBeDefined()
     await repo.dispose()
     expect(await readdir(tempRoot)).toEqual([])
   })
 
-  it('keeps its own directory out of the snapshots when the temporary root lies inside the work tree', async () => {
+  it('keeps recorder storage out of the snapshots when it lies inside the work tree', async () => {
     const cwd = await scratchDir('dsh-recorder-tmp-in-tree-', cleanups)
     git(cwd, 'init', '-q', '-b', 'main')
     await writeFile(join(cwd, 'tracked.txt'), 'one\n')
@@ -228,7 +236,8 @@ describe('TurnRecorder', () => {
     const { ctx, git: runnerGit } = await runner()
     const session = ctx.sessions.create(SessionId('tmp-in-tree'), { meta: { cwd } })
     const env = {
-      git: Promise.resolve(runnerGit), tempRoot, maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
+      git: Promise.resolve(runnerGit), storageRoot: tempRoot, budget: new StorageBudget(LIMIT), removeConfined: remove,
+      maxFiles: 10, maxFileBytes: 1024, diffTimeoutMs: 100,
       warn: (m: string) => { throw new Error(m) },
     }
     const recorder = new TurnRecorder(session, cwd, env)

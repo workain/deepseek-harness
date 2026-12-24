@@ -9,6 +9,7 @@ import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import * as FsPolicy from '@deepseek-ai/dsh-fs-observation-policy'
 import { ToolCallId, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
@@ -17,7 +18,7 @@ import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as captures from '../src/capture.ts'
 import * as WorkspaceChanges from '../src/index.ts'
-import { changes, endTurn, scratchDir, settle, startTurn } from './support.ts'
+import { changes, endTurn, mountFilePolicy, scratchDir, settle, startTurn } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -53,6 +54,8 @@ async function boot(environment: string) {
   await ctx.plugin(LocalFileSystem, { cwd })
   await ctx.plugin(FsPolicy)
   await ctx.plugin(ToolFs, { applyPatch: true })
+  await ctx.plugin(SessionProjections)
+  await mountFilePolicy(ctx)
   await ctx.plugin(WorkspaceChanges)
   const session = ctx.sessions.create(SessionId('patch-review'), { meta: { cwd } })
   const signal = new AbortController().signal

@@ -596,6 +596,14 @@ describe('ChangedFiles card', () => {
     expect(props.openChangesReview).toHaveBeenCalledExactlyOnceWith({ sessionId: 'child-session', seq: 5, turn: 1 }, 0)
   })
 
+  it.each([en, zh])('says when the list is not complete, and only then', (locale) => {
+    const text = makeTranslate(locale)('changes.partial')
+    const partial = renderCard(undefined, locale, undefined, servedStore({ ...served, partial: true }))
+    expect(partial.view.getByText(text)).toBeTruthy()
+    partial.view.unmount()
+    expect(renderCard(undefined, locale).view.queryByText(text)).toBeNull()
+  })
+
   it.each(['binary', 'oversized'] as const)('keeps the %s status in a single-file header', (flag) => {
     const single = servedStore({ turn: 1, files: [changedFile('asset.bin', 0, 0, { [flag]: true })], total: 1, added: 0, deleted: 0 })
     const { view } = renderCard(new PresentedOpenController(), en, { changes, presented: [] }, single)

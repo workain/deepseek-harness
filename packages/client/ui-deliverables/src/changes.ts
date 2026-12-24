@@ -27,7 +27,7 @@ export const CHANGES_OPEN_ROUTE = CHANGES_OPEN_PATH.slice(1)
 export const CHANGES_REVIEW_ADDRESS = 'dsh-resource://changes-review/session/'
 
 /** The summary fields the route serves; the Host keeps the working directory and snapshot ids to itself. */
-export type ChangesSummary = Pick<WorkspaceChangesSummary, 'turn' | 'files' | 'total' | 'added' | 'deleted'>
+export type ChangesSummary = Pick<WorkspaceChangesSummary, 'turn' | 'files' | 'total' | 'added' | 'deleted' | 'partial'>
 
 /** The comparison the route serves, as the Host computed it. */
 export type ChangesDiff = WorkspaceFileDiff
@@ -64,9 +64,9 @@ export function isChangedFile(value: unknown): value is WorkspaceChangedFile {
  */
 export function isChangesSummary(value: unknown): value is ChangesSummary {
   if (!isRecord(value)) return false
-  const { turn, files, total, added, deleted } = value
+  const { turn, files, total, added, deleted, partial } = value
   return Number.isSafeInteger(turn) && (turn as number) >= 1 && Number.isSafeInteger(total)
-    && Number.isSafeInteger(added) && Number.isSafeInteger(deleted)
+    && Number.isSafeInteger(added) && Number.isSafeInteger(deleted) && (partial === undefined || partial === true)
     && Array.isArray(files) && files.every(isChangedFile)
 }
 

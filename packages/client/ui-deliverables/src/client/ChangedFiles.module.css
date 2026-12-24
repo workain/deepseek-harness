@@ -49,6 +49,8 @@ button.header:disabled { cursor: progress; }
   .row, .toggle { min-height: 44px; }
 }
 
+.partial { margin: 0; padding: 8px 14px 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+
 .preview { max-height: 100%; overflow: hidden; }
 
 .previewPath { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; color: var(--dsw-alias-label-tertiary); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 20px; white-space: nowrap; }

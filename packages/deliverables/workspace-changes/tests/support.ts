@@ -1,14 +1,40 @@
 /** Shared fixtures: temporary git repositories, logged turns, and event readers. */
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { afterAll } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolCallId, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
+import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-fs'
 import type { WorkspaceChangesSummary } from '../src/types.ts'
+
+/** Harness home of this test file, so recorder storage never lands in the developer's own. */
+export const HARNESS_HOME = mkdtempSync(join(tmpdir(), 'dsh-workspace-changes-home-'))
+process.env.DSH_HOME = HARNESS_HOME
+afterAll(() => { rmSync(HARNESS_HOME, { recursive: true, force: true }) })
+
+/** Where the plugin keeps every Session's private directory. */
+export const STORAGE_ROOT = join(HARNESS_HOME, 'cache', 'workspace-changes')
+
+/**
+ * Mount the file policy the plugin requires.
+ * @param ctx - context with `sessionProjections` and `subprocess`.
+ * @param mode - the policy of every Session.
+ * @returns the policy plugin, for a test that takes it away.
+ */
+export async function mountFilePolicy(ctx: Context, mode: 'read-only' | 'workspace-write' | 'danger-full-access' = 'danger-full-access') {
+  const policy = await ctx.plugin(SandboxPolicyService, { mode })
+  await ctx.plugin(LocalSandboxProvider, {})
+  // Without bwrap, so Linux uses its Landlock launcher.
+  ;(ctx.sandbox as LocalSandboxProvider).internals = { probeBwrap: () => false }
+  return policy
+}
 
 let callNumber = 0
 

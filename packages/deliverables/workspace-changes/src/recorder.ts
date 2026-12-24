@@ -1,22 +1,31 @@
 /** Per-Session turn recorder: snapshots, captures around file-tool edits, the turn-end diff, and the records kept until disposal. */
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { captureFile, sameCapture, type Capture } from './capture.ts'
 import { compareText } from './compare.ts'
 import {
-  blobText, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob, type GitRunner, type GitWorkspace,
+  GitTimeoutError, blobText, diffTrees, gitlinkPaths, ignoredPaths, locateGitWorkspace, snapshotTree, treeBlob,
+  type GitRunner, type GitWorkspace,
 } from './git.ts'
 import { canonicalPath, compareDisplay, displayPathOf, durablePathOf, isInside, isTemporaryPath, temporaryRoots, toPosix } from './paths.ts'
+import {
+  SnapshotStore, StorageLimitError, createSessionDirectory, releaseSessionDirectory,
+  type Snapshot, type StorageBudget, type StorageLease,
+} from './store.ts'
 import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff } from './types.ts'
 
 /** Facts shared by every recorder of one plugin instance. */
 export interface RecorderEnvironment {
   /** Resolves to the runner, or null when git is unavailable and no snapshot is taken. */
   git: Promise<GitRunner | null>
-  /** Directory that receives each Session's temporary directory. */
-  tempRoot: string
+  /** Host-owned directory that receives each Session's private directory. */
+  storageRoot: string
+  /** Byte limit shared by every recorder. */
+  budget: StorageBudget
+  /** Removes a directory git was allowed to write to. */
+  removeConfined: (path: string) => Promise<void>
   /** Maximum files carried by one summary. */
   maxFiles: number
   /** Inclusive byte cap on a captured copy and on a snapshot blob read for a comparison. */
@@ -44,12 +53,12 @@ interface Repository {
 }
 
 /** The turn-start snapshot of a located repository. */
-interface Baseline extends Repository { tree: string }
+interface Baseline extends Repository { snapshot: Snapshot }
 
 /** Where one readable side of a listed file's content lives. */
 type ContentSource =
   /** A path in a snapshot tree; absence, size, and text are read from git when asked for. */
-  | { kind: 'snapshot'; repository: Repository; tree: string; path: string }
+  | { kind: 'snapshot'; repository: Repository; snapshot: Snapshot; path: string }
   | Exclude<Capture, { kind: 'oversized' }>
 
 /**
@@ -74,6 +83,8 @@ interface TurnState {
    * captures only; `'failed'` means the repository exists but its snapshot failed, so the turn records nothing.
    */
   baseline: Baseline | null | 'failed'
+  /** True when the repository could not be compared and the summary lists captures only. */
+  partial: boolean
   /** Content of each file-tool-mutated path before the turn's first mutation of it, by canonical absolute path. */
   readonly captures: Map<string, Capture>
   lastToolResultSeq: number
@@ -84,7 +95,7 @@ interface TurnState {
 }
 
 function freshState(turn: number): TurnState {
-  return { turn, baseline: null, captures: new Map(), lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1 }
+  return { turn, baseline: null, partial: false, captures: new Map(), lastToolResultSeq: -1, attemptedAfterSeq: -1, recordedAfterSeq: -1 }
 }
 
 /** A listed file with the sources of its two sides. */
@@ -97,9 +108,9 @@ const OVERSIZED = Symbol('oversized')
  * Serializes one Session's recording work: the turn-start snapshot, the
  * whole-file capture before each file-tool mutation, the turn-end snapshot
  * with its diff, and the appended `workspace/changes` event whose summary and
- * comparisons this recorder keeps. Snapshot objects and captured copies live in
- * a temporary directory owned by the recorder; disposal removes it together
- * with the summaries. Tool execution waits for pending work so a snapshot or
+ * comparisons this recorder keeps. Snapshots and captured copies live in a
+ * private directory of the Host owned by the recorder; disposal removes it
+ * together with the summaries. Tool execution waits for pending work so a snapshot or
  * capture never races a mutation. A working directory outside any repository,
  * or a Host without git, gets no snapshot; its summary lists the files the file
  * tools changed.
@@ -112,8 +123,16 @@ export class TurnRecorder {
   private paths: Paths | undefined
   /** The located repository, reused across turns once found; null keeps retrying each turn. */
   private repository: Repository | null = null
-  /** Temporary directory holding this Session's snapshot objects, scratch indexes, and captured copies. */
-  private scratch: Promise<string> | undefined
+  /** This Session's private directory: `snapshots/`, which git may write into, and `captures/`, which it may not. */
+  private storage: Promise<{ path: string; snapshots: SnapshotStore }> | undefined
+  /** Bytes of the captured copies. */
+  private readonly captured: StorageLease
+  /** Free bytes when a snapshot last exceeded the storage limit; later turns try again only once there are more. */
+  private freeAtLimit = -1
+  /** Set once git ran out of time; a later turn would start the same work from the beginning. */
+  private tooSlow = false
+  /** Set once the lack of snapshots was reported. */
+  private reported = false
   /** Records by the sequence of the event that announced them. */
   private readonly records = new Map<number, TurnRecord>()
   private readonly lifetime = new AbortController()
@@ -122,7 +141,9 @@ export class TurnRecorder {
     private readonly session: Session,
     private readonly cwd: string,
     private readonly env: RecorderEnvironment,
-  ) {}
+  ) {
+    this.captured = env.budget.lease()
+  }
 
   /**
    * Open a turn with fresh per-turn state and queue its baseline snapshot.
@@ -136,9 +157,14 @@ export class TurnRecorder {
         this.paths ??= { cwd: await realpath(this.cwd), home: await canonicalPath(homedir()), temporaryRoots: await temporaryRoots() }
         const repository = await this.locate(this.paths.cwd, signal)
         if (repository === null) return
-        const tree = await snapshotTree(repository.git, repository.workspace, signal)
-        state.baseline = { ...repository, tree }
+        if (this.tooSlow || this.env.budget.free <= this.freeAtLimit) {
+          state.partial = true
+          return
+        }
+        const { snapshots } = await this.storageDir()
+        state.baseline = { ...repository, snapshot: await snapshotTree(repository.git, repository.workspace, snapshots, signal) }
       } catch (error: unknown) {
+        if (await this.withoutSnapshot(state, error)) return
         // A repository whose snapshot failed must not be summarized as if it had none.
         state.baseline = 'failed'
         throw error
@@ -159,7 +185,7 @@ export class TurnRecorder {
       if (paths === undefined) return
       const absolute = await canonicalPath(path)
       if (state.captures.has(absolute)) return
-      const capture = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
+      const capture = await this.capturePath(absolute)
       if (capture !== undefined) state.captures.set(absolute, capture)
     })
   }
@@ -230,21 +256,40 @@ export class TurnRecorder {
       const { hunks, coarse } = compareText(before, after, this.env.diffTimeoutMs)
       return { kind: 'text', path, display, before: before !== null, after: after !== null, hunks, coarse }
     } catch (error: unknown) {
-      // Disposal removes the temporary directory under a running read; the Session is gone either way.
+      // Disposal removes the private directory under a running read; the Session is gone either way.
       if (this.lifetime.signal.aborted) return undefined
       throw error
     }
   }
 
   /**
-   * Abort queued work, forget every record, and remove the temporary directory.
-   * @returns once the temporary directory is gone.
+   * Abort queued work, forget every record, and remove the private directory.
+   * @returns once the directory is gone.
    */
   async dispose(): Promise<void> {
     this.lifetime.abort()
     this.records.clear()
     await this.chain
-    if (this.scratch !== undefined) await rm(await this.scratch, { recursive: true, force: true })
+    if (this.storage === undefined) return
+    try {
+      const { path, snapshots } = await this.storage
+      await this.remove(path)
+      releaseSessionDirectory(path)
+      snapshots.release()
+      this.captured.resize(0)
+    } catch (error: unknown) {
+      // What stays behind keeps counting against the limit.
+      this.env.warn(`workspace-changes: stored data was not removed: ${String(error)}`)
+    }
+  }
+
+  /**
+   * Remove stored data. What a confined command could write is removed confined as well; otherwise only the Host, or
+   * git with the Host's own access, wrote there.
+   */
+  private async remove(path: string): Promise<void> {
+    if ((await this.env.git)?.wroteConfined === true) await this.env.removeConfined(path)
+    else await rm(path, { recursive: true, force: true })
   }
 
   private enqueue(task: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -265,10 +310,39 @@ export class TurnRecorder {
     if (!this.lifetime.signal.aborted) this.env.warn(`workspace-changes: ${String(error)}`)
   }
 
-  /** This Session's temporary directory, created on first use. */
-  private scratchDir(): Promise<string> {
-    this.scratch ??= mkdtemp(join(this.env.tempRoot, 'dsh-workspace-changes-'))
-    return this.scratch
+  /** This Session's private directory, created on first use. */
+  private storageDir(): Promise<{ path: string; snapshots: SnapshotStore }> {
+    this.storage ??= (async () => {
+      const path = await createSessionDirectory(this.env.storageRoot)
+      const directory = join(path, 'snapshots')
+      await mkdir(directory)
+      return { path, snapshots: new SnapshotStore(directory, this.env.budget, target => this.remove(target)) }
+    })()
+    return this.storage
+  }
+
+  /** Copy one file's current content under the shared storage limit. */
+  private async capturePath(absolute: string): Promise<Capture | undefined> {
+    const directory = join((await this.storageDir()).path, 'captures')
+    return captureFile(absolute, directory, this.env.maxFileBytes, bytes => this.captured.resize(this.captured.bytes + bytes))
+  }
+
+  /**
+   * Whether a turn goes on with file-tool edits alone after its snapshot
+   * failed: the storage limit was reached, git ran out of time, or git ran
+   * under a confined policy, which can refuse what a repository's setup needs.
+   * The summary says so.
+   */
+  private async withoutSnapshot(state: TurnState, error: unknown): Promise<boolean> {
+    if (this.lifetime.signal.aborted || this.paths === undefined) return false
+    if (error instanceof StorageLimitError) this.freeAtLimit = this.env.budget.free
+    else if (error instanceof GitTimeoutError) this.tooSlow = true
+    else if ((await this.env.git)?.confined !== true) return false
+    state.baseline = null
+    state.partial = true
+    if (!this.reported) this.env.warn(`workspace-changes: ${String(error)}; only file-tool edits are summarized`)
+    this.reported = true
+    return true
   }
 
   /** The repository enclosing the working directory, located once; null keeps retrying each turn. */
@@ -276,7 +350,7 @@ export class TurnRecorder {
     if (this.repository !== null) return this.repository
     const git = await this.env.git
     if (git === null) return null
-    const workspace = await locateGitWorkspace(git, cwd, () => this.scratchDir(), signal)
+    const workspace = await locateGitWorkspace(git, cwd, this.env.storageRoot, signal)
     if (workspace === null) return null
     this.repository = { git, workspace }
     return this.repository
@@ -289,34 +363,42 @@ export class TurnRecorder {
       case 'file': return readFile(source.file, { encoding: 'utf8', signal })
       case 'snapshot': {
         const { git, workspace } = source.repository
-        const blob = await treeBlob(git, workspace, source.tree, source.path, signal)
+        const blob = await treeBlob(git, workspace, source.snapshot, source.path, signal)
         if (blob === null) return null
         if (blob.size > this.env.maxFileBytes) return OVERSIZED
-        return blobText(git, workspace, blob.oid, this.env.maxFileBytes, signal)
+        return blobText(git, workspace, source.snapshot, blob.oid, this.env.maxFileBytes, signal)
       }
     }
   }
 
   private async record(state: TurnState, signal: AbortSignal): Promise<void> {
     const paths = this.paths
-    const { baseline } = state
-    if (paths === undefined || baseline === 'failed' || state.lastToolResultSeq < 0) return
+    if (paths === undefined || state.baseline === 'failed' || state.lastToolResultSeq < 0) return
     state.attemptedAfterSeq = state.lastToolResultSeq
+    let after: Snapshot | undefined
+    if (state.baseline !== null) {
+      try {
+        const { git, workspace } = state.baseline
+        after = await snapshotTree(git, workspace, (await this.storageDir()).snapshots, signal)
+      } catch (error: unknown) {
+        if (!await this.withoutSnapshot(state, error)) throw error
+      }
+    }
+    const { baseline } = state
     // Without a snapshot the working directory itself bounds the workspace.
     const root = baseline?.workspace.root ?? paths.cwd
     const listed = new Map<string, Listed>()
     let snapshot: WorkspaceChangesSummary['snapshot']
-    if (baseline !== null) {
-      const after = await snapshotTree(baseline.git, baseline.workspace, signal)
-      snapshot = { before: baseline.tree, after }
+    if (baseline !== null && after !== undefined) {
+      snapshot = { before: baseline.snapshot.tree, after: after.tree }
       const repository: Repository = { git: baseline.git, workspace: baseline.workspace }
-      for (const entry of await diffTrees(baseline.git, baseline.workspace, baseline.tree, after, signal)) {
+      for (const entry of await diffTrees(baseline.git, baseline.workspace, baseline.snapshot, after, signal)) {
         const absolute = resolve(root, entry.path)
         listed.set(absolute, {
           file: changedFile(paths, root, absolute, entry),
           sources: entry.binary ? { refusal: 'binary' } : {
-            before: { kind: 'snapshot', repository, tree: baseline.tree, path: entry.oldPath ?? entry.path },
-            after: { kind: 'snapshot', repository, tree: after, path: entry.path },
+            before: { kind: 'snapshot', repository, snapshot: baseline.snapshot, path: entry.oldPath ?? entry.path },
+            after: { kind: 'snapshot', repository, snapshot: after, path: entry.path },
           },
         })
       }
@@ -341,9 +423,9 @@ export class TurnRecorder {
         : !isTemporaryPath(absolute, paths.temporaryRoots)
       if (!uncovered) continue
       const before = state.captures.get(absolute) as Capture
-      const after = await captureFile(absolute, join(await this.scratchDir(), 'captures'), this.env.maxFileBytes)
-      if (after === undefined || sameCapture(before, after)) continue
-      listed.set(absolute, await this.compared(paths, root, absolute, before, after))
+      const current = await this.capturePath(absolute)
+      if (current === undefined || sameCapture(before, current)) continue
+      listed.set(absolute, await this.compared(paths, root, absolute, before, current))
     }
     const sorted = [...listed.values()].sort((a, b) => compareDisplay(a.file, b.file))
     // An empty list after an earlier in-turn record supersedes that record.
@@ -359,6 +441,7 @@ export class TurnRecorder {
         added: sorted.reduce((sum, entry) => sum + entry.file.added, 0),
         deleted: sorted.reduce((sum, entry) => sum + entry.file.deleted, 0),
         ...snapshot === undefined ? {} : { snapshot },
+        ...state.partial ? { partial: true as const } : {},
       },
       sources: kept.map(entry => entry.sources),
     })

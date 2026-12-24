@@ -30,6 +30,12 @@
       "path": "../../util/home-paths"
     },
     {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
       "path": "../../fs/fs"
     }
   ]
