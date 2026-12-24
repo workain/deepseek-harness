@@ -98,6 +98,12 @@ export class SessionManager {
    * holder, because it can arrive from a replaced or already-dropped Session.
    */
   private readonly engagedSessions = new Set<SessionId>()
+  /**
+   * Blank Sessions New Session may reuse here: created or forked by this page,
+   * or present in its first list. Host events and later lists also carry blanks
+   * another page is preparing.
+   */
+  private readonly reusableBlanks = new Set<SessionId>()
   private disposed = false
   /** Per-session projection value stores, retained independently of instance arrival (the
    *  title-snapshot precedent, generalized): push frames land here whether or not the Session
@@ -206,6 +212,7 @@ export class SessionManager {
     this.listMutations = null
     this.listInflight = null
     this.engagedSessions.clear()
+    this.reusableBlanks.clear()
     const reads = [...this.projectionInflight.values()]
     for (const { controller } of reads) controller.abort()
     this.projectionInflight.clear()
@@ -408,6 +415,9 @@ export class SessionManager {
           const baseline: SessionSummary[] = this.listPhase === 'pending'
             ? [...result.value.items]
             : mergeOrderedBaseline(established, result.value.items, summary => summary.sessionId)
+          if (this.listPhase === 'pending') {
+            for (const s of baseline) if (s.blank) this.reusableBlanks.add(s.sessionId)
+          }
           // A removal supersedes running observed in the pull, including after re-addition.
           const removedSincePull = new Set<SessionId>()
           for (const mutation of mutations) {
@@ -581,6 +591,7 @@ export class SessionManager {
   /** Apply immediately and retain for replay when a list response is in flight. */
   private recordMutation(mutation: SessionListMutation): void {
     if (this.disposed) return
+    if (mutation.kind === 'placeholder') this.reusableBlanks.add(mutation.summary.sessionId)
     this.listMutations?.push(mutation)
     this.summaries = applyMutation(this.summaries, mutation)
     this.notifier.markDirty()
@@ -758,10 +769,12 @@ export class SessionManager {
       const title = projectionStore?.get('title')
       const projectionValues = projectionStore?.values()
       const metadata = projectionValues?.sessionListMetadata
+      // Cached list hints can precede a history opening or control update.
+      const blank = this.effectiveBlank(summary) && metadata?.blank !== false
       return {
         ...summary,
-        // Cached list hints can precede a history opening or control update.
-        blank: this.effectiveBlank(summary) && metadata?.blank !== false,
+        blank,
+        ...(blank && !this.reusableBlanks.has(summary.sessionId) ? { startedElsewhere: true } : {}),
         updatedAt: Math.max(summary.updatedAt, metadata?.lastPromptAt ?? 0),
         ...(typeof title === 'string' && title !== '' ? { title } : {}),
         ...(projectionValues === undefined ? {} : { projectionValues }),
@@ -772,7 +785,7 @@ export class SessionManager {
       const prev = this.entryCache.get(entry.sessionId)
       if (
         prev !== undefined && prev.updatedAt === entry.updatedAt && prev.running === entry.running
-        && prev.blank === entry.blank
+        && prev.blank === entry.blank && prev.startedElsewhere === entry.startedElsewhere
         && prev.parentSessionId === entry.parentSessionId && prev.cwd === entry.cwd
         && prev.origin === entry.origin && prev.title === entry.title && prev.depth === entry.depth
         && prev.formatStatus === entry.formatStatus

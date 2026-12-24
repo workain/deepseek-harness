@@ -1629,3 +1629,55 @@ describe('Session summary projection replacement', () => {
     expect(entry?.title).toBe('fresh')
   })
 })
+
+describe('blank Sessions started elsewhere', () => {
+  const mark = (manager: SessionManager, id: SessionId) =>
+    manager.getListSnapshot().items.find(item => item.sessionId === id)?.startedElsewhere
+
+  it('marks a blank announced after the first list, not one the first list held', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1, { blank: true })] }))
+    await manager.refreshList()
+    manager.handleSessionAdded(summary(S1, { blank: true }))
+    manager.handleSessionAdded(summary(S2, { blank: true }))
+    expect([mark(manager, S1), mark(manager, S2)]).toEqual([undefined, true])
+  })
+
+  it('keeps the mark when a later list carries the Session', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    remote.session.list.mockResolvedValueOnce(ok({ items: [] }))
+    await manager.refreshList()
+    remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1, { blank: true })] }))
+    await manager.refreshList()
+    expect(mark(manager, S1)).toBe(true)
+  })
+
+  it('does not mark an own Session whose event arrives before the create response', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    remote.session.list.mockResolvedValueOnce(ok({ items: [] }))
+    await manager.refreshList()
+    remote.session.create.mockImplementationOnce(() => {
+      manager.handleSessionAdded(summary(S1, { blank: true }))
+      return Promise.resolve(ok({ sessionId: S1 }))
+    })
+    await manager.create()
+    expect(mark(manager, S1)).toBeUndefined()
+  })
+
+  it('shows the Session as an ordinary row from its first turn on', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    onTestFinished(() => manager.dispose())
+    remote.session.list.mockResolvedValueOnce(ok({ items: [] }))
+    await manager.refreshList()
+    manager.handleSessionAdded(summary(S1, { blank: true }))
+    expect(manager.getListSnapshot().items[0]).toMatchObject({ blank: true, startedElsewhere: true })
+    manager.handleSessionStatus(S1, true)
+    expect(manager.getListSnapshot().items[0]).toMatchObject({ blank: false, running: true })
+    expect(mark(manager, S1)).toBeUndefined()
+    manager.handleSessionStatus(S1, false)
+    expect(manager.getListSnapshot().items[0]).toMatchObject({ blank: false, running: false })
+  })
+})

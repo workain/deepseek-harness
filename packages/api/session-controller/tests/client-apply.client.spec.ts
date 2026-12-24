@@ -53,7 +53,8 @@ describe('Session Controller Client apply', () => {
 
     await emit(mock, 'api-session/added', { agentAvailable: true, sessionId: sid('session-1'), updatedAt: 1, running: false, blank: true })
     await vi.waitFor(() => {
-      expect(sessions.list.getSnapshot().byId[sid('session-1')]).toMatchObject({ running: false, updatedAt: 1 })
+      expect(sessions.list.getSnapshot().byId[sid('session-1')])
+        .toMatchObject({ running: false, updatedAt: 1, blank: true, startedElsewhere: true })
     })
 
     await emit(mock, 'api-session/status', sid('session-1'), true)

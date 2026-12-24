@@ -55,6 +55,12 @@ export const TENANT_GLOBAL_ROLE: RemoteAccessRole<'global'> = {
  * Workspace owning the blank Session it had just created, and the picker fell back to "Choose
  * workspace" after each pick (harness-control#2270). liveshare's viewer session role carries the
  * same action for the same reason.
+ *
+ * `event:api-session/added` carries the Session's whole list row (`SessionSummary`: parent, folder, title and
+ * the other list projections), so it belongs only to those who may also list the Session. Without it an open
+ * page never learned of a Session made elsewhere: `workspace/follow` named its id, but the sidebar draws no
+ * row without the summary (harness-control#2934). A rule that hides Sessions from some members has to cover
+ * this event too.
  */
 export const TENANT_SESSION_READ_ROLE: RemoteAccessRole<'session'> = {
   name: 'tenancy:session-read',
@@ -74,6 +80,7 @@ export const TENANT_SESSION_READ_ROLE: RemoteAccessRole<'session'> = {
     'session/wait',
     'workspace/follow',
     'event:api-session/activity',
+    'event:api-session/added',
     'event:api-session/status',
   ],
 }
