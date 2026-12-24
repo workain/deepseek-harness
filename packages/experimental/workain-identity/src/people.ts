@@ -10,7 +10,9 @@
  * The two facts have different sources and lifetimes, and neither ever stands in for the other:
  * - the **role** comes from verified assertions alone and lives in memory alone, so it is unknown until the
  *   person's first request after a start;
- * - **last seen** also moves when the person writes a message, and is kept in a file, so it survives a restart.
+ * - **last seen** moves only when the person does something: they use an open page, which its next request reports,
+ *   or they write a message. A request by itself does not count, because an open page also makes requests when
+ *   nobody is there. It is kept in a file, so it survives a restart.
  *
  * @module @deepseek-ai/dsh-workain-identity/src/people
  */
@@ -46,6 +48,7 @@ interface Verified {
 }
 
 interface Entry {
+  /** The start of the record for someone who was admitted, but has not been seen doing anything. */
   readonly lastSeenAtMs: number
   /** The time the file holds for this person, when it holds one. */
   savedAtMs: number | undefined
@@ -61,7 +64,7 @@ export interface PeopleLogger {
 
 /** The people of one organization; see the module comment. */
 export class People {
-  /** Ordered by last sighting, oldest first: every sighting re-inserts its entry. */
+  /** Of two people seen at the same time, the one seen first comes first: every sighting re-inserts its entry. */
   private readonly entries = new Map<string, Entry>()
   /** When the record was started; see {@link lastSeenAtMs} for someone without an entry. */
   private since: number
@@ -123,15 +126,23 @@ export class People {
    * The front door reuses an assertion within its lifetime, so one issued before a role change can arrive after
    * one issued since. Only a strictly newer assertion can raise the role; any other can only lower it.
    *
+   * The last-seen time becomes that of the reported input, and never an earlier one than is known. Without a report
+   * it stays as it is.
+   *
    * An ephemeral assertion says nothing about the person, so it leaves role and time as they are.
    * @param assertion - the verified assertion.
+   * @param inputAgeMs - how long ago the person used the page that made the request, when the request says so.
    */
-  verified(assertion: VerifiedAssertion): void {
+  verified(assertion: VerifiedAssertion, inputAgeMs?: number): void {
     if (assertion.ephemeral === true || assertion.organizationId !== this.organizationId) return
     const subjectId = String(assertion.userId)
-    const previous = this.entries.get(subjectId)?.verified
+    const now = this.clock()
+    const entry = this.entries.get(subjectId)
+    const previous = entry?.verified
     const newer = previous === undefined || assertion.issuedAt > previous.issuedAt
-    this.see(subjectId, this.now(), {
+    const inputAtMs = inputAgeMs === undefined ? undefined : now - inputAgeMs
+    const known = Math.min(entry?.lastSeenAtMs ?? this.since, now)
+    this.record(subjectId, inputAtMs !== undefined && inputAtMs >= known ? inputAtMs : undefined, {
       role: newer || assertion.role === 'member' ? assertion.role : previous.role,
       issuedAt: newer ? assertion.issuedAt : previous.issuedAt,
     })
@@ -144,7 +155,7 @@ export class People {
    */
   wrote(person: PersonRef, timeMs: number): void {
     if (person.tenantId !== this.organizationId || !SUBJECT_ID.test(person.subjectId)) return
-    this.see(person.subjectId, timeMs, this.entries.get(person.subjectId)?.verified)
+    this.record(person.subjectId, timeMs, this.entries.get(person.subjectId)?.verified)
   }
 
   /**
@@ -189,7 +200,7 @@ export class People {
       if (restarted) this.since = now
       const ahead = [...this.entries.values()].filter(entry => believed(entry.lastSeenAtMs, now) === undefined).length
       if (restarted || ahead > 0) this.reportReplaced(ahead, restarted)
-      // Sorted again, so that a corrected person is the first to be forgotten at the bound.
+      // Sorted, so that the last one is the newest.
       const corrected = [...this.entries]
         .map(([id, entry]): [string, Entry] =>
           [id, believed(entry.lastSeenAtMs, now) === undefined ? { ...entry, lastSeenAtMs: this.since } : entry])
@@ -207,19 +218,25 @@ export class People {
     this.logger.warn(`workain-identity: the Host clock is more than an hour behind the last-seen record; ${restarted ? 'the record starts again now, and ' : ''}times replaced by the start of the record: ${people}`)
   }
 
-  private see(subjectId: string, timeMs: number, verified: Verified | undefined): void {
+  /** Record a role, and a sighting unless `timeMs` is `undefined`. */
+  private record(subjectId: string, timeMs: number | undefined, verified: Verified | undefined): void {
     const now = this.clock()
-    const savedAtMs = this.entries.get(subjectId)?.savedAtMs
-    this.entries.delete(subjectId)
-    if (this.entries.size >= this.limit) {
-      const oldest = this.entries.keys().next()
-      if (!oldest.done) this.entries.delete(oldest.value)
-    }
-    this.entries.set(subjectId, { lastSeenAtMs: timeMs, savedAtMs, verified })
-    this.newestMs = Math.max(this.newestMs, timeMs)
+    const previous = this.entries.get(subjectId)
+    if (previous === undefined && this.entries.size >= this.limit) this.forgetOldest()
+    if (timeMs !== undefined) this.entries.delete(subjectId)
+    const lastSeenAtMs = timeMs ?? previous?.lastSeenAtMs ?? this.since
+    const savedAtMs = previous?.savedAtMs
+    this.entries.set(subjectId, { lastSeenAtMs, savedAtMs, verified })
+    this.newestMs = Math.max(this.newestMs, lastSeenAtMs)
     // The distance, not the difference: after the clock is set back the stored time is ahead of this one.
-    const due = savedAtMs === undefined || Math.abs(timeMs - savedAtMs) >= SAVE_INTERVAL_MS
+    const due = timeMs !== undefined && (savedAtMs === undefined || Math.abs(timeMs - savedAtMs) >= SAVE_INTERVAL_MS)
     if (due || this.failedAtMs !== undefined) this.save(now)
+  }
+
+  /** Make room for one more person; somebody is remembered, because the limit is at least 1. */
+  private forgetOldest(): void {
+    const [subjectId] = [...this.entries].reduce((oldest, entry) => entry[1].lastSeenAtMs < oldest[1].lastSeenAtMs ? entry : oldest)
+    this.entries.delete(subjectId)
   }
 
   /**

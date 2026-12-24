@@ -288,3 +288,12 @@ jobs:
           gh release create "dsh-host-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease \
             --title "dsh Host $VERSION" --notes-file notes.md \
             "dsh-host-$VERSION-linux-x64.tar.gz" "dsh-host-$VERSION-linux-x64.tar.gz.sha256" BUILD-MANIFEST.json
+
+      # Pre-build only (harness-control#2947): this commit lives under a tag, on no branch. The suite skips itself
+      # without built bundles, so a skipped run counts as a failure here.
+      - name: Built-library test of the web client connection
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run --config vitest.e2e.config.ts --retry=0 --reporter=default --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/built-lib.json" packages/api/remotes/tests/built-lib.e2e.ts
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("passed",r.numPassedTests,"of",r.numTotalTests);process.exit(r.numTotalTests>0&&r.numPassedTests===r.numTotalTests?0:1)' "$RUNNER_TEMP/built-lib.json"

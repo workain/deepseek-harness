@@ -17,6 +17,7 @@ import { ConnectionRecoveryConfigSchema, resolveConnectionConfig, type Connectio
 
 export type {
   PeerAdmission,
+  AdmittedPeer,
   ConnectionAdmission,
   ConnectionFetchMethod,
   ConnectionFetchHandler,
@@ -34,6 +35,7 @@ export type {
   ConnectionRpcResult,
   ConnectionRequestBodyMode,
   ConnectionTrustRequest,
+  EndPeersOptions,
   PeerPrincipalResolver,
   ClientRequest,
   HostConnectionHandle,
@@ -161,7 +163,8 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
           res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
           return
         }
-        await webCtx.waterfall('connection/request', req, res, () => bridge(req, res, fetchHandler, admission.peer, maxRequestBodyBytes))
+        await connection.whileInProgress(admission.peer, req, res, () =>
+          webCtx.waterfall('connection/request', req, res, () => bridge(req, res, fetchHandler, admission.peer, maxRequestBodyBytes)))
       },
     }
     webCtx.effect(() => webCtx.webServer.register(route), 'client-connection: /api route')
