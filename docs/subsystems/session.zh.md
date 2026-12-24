@@ -1298,6 +1298,27 @@ A Session became visible or its Agent was created or disposed. Consumers upsert 
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 
+<a id="api-sessionadmit-directory--waterfall"></a>
+
+#### `api-session/admit-directory` — waterfall
+
+Decide whether a Session may be created in a directory, before that directory is made. A policy answers `admit` or `refuse` for a directory it can judge and otherwise returns `next()`. A throwing listener creates nothing. Without any answer, creation goes ahead, except on a Host launched for tenants.
+
+```ts cordis-catalog
+/**
+ * Decide whether a Session may be created in a directory, before that directory is made.
+ * A policy answers `admit` or `refuse` for a directory it can judge and otherwise returns `next()`. A throwing
+ * listener creates nothing. Without any answer, creation goes ahead, except on a Host launched for tenants.
+ * @mode waterfall
+ * @param target - resolved directory of the new Session, and the Host's own default directory.
+ * @param next - the next policy; the innermost one has no answer.
+ * @returns the decision, or undefined when no policy has one.
+ */
+'api-session/admit-directory'( target: SessionDirectoryTarget, next: () => Promise<SessionDirectoryDecision | undefined>, ): Promise<SessionDirectoryDecision | undefined>
+```
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
 <a id="api-sessionerror--emit"></a>
 
 #### `api-session/error` — emit

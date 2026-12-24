@@ -28,6 +28,7 @@ import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
+import { admitSessionDirectory } from './directory-admission.ts'
 import {
   ApiSessionAgentController,
   ApiSessionCwdConflict,
@@ -141,6 +142,7 @@ export class SessionCommandController {
     const cwd = workspace?.path ?? request.cwd ?? this.defaultCwd
     let created: ApiSessionCreated
     try {
+      await admitSessionDirectory(this.ctx, { cwd, defaultCwd: this.defaultCwd })
       created = await this.agents.createSession({
         ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
         cwd,

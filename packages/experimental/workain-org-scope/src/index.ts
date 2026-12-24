@@ -49,8 +49,11 @@ import {
   ORG_MEMBER_PLUGIN_ROLE,
   ORG_MEMBER_PLUGIN_SESSION_ROLE,
   ORG_MEMBER_SESSION_ROLE,
+  ORG_SCHEDULE_WRITE_ROLE,
 } from './roles.ts'
-import { fileCallContained, pathAdmitted, type Realpath } from './files.ts'
+import { fileCallContained, pathAdmitted, workspaceFolder, type Realpath } from './files.ts'
+import { SCHEDULE_WORKSPACE_REQUIRED, scheduleCallAllowed } from './schedule-calls.ts'
+import { guardSessionFolders } from './session-folders.ts'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
 export {
@@ -69,9 +72,12 @@ export {
   ORG_MEMBER_FILES_ROLE,
   ORG_MEMBER_PLUGIN_SESSION_ROLE,
   ORG_MEMBER_SESSION_ROLE,
+  ORG_SCHEDULE_WRITE_ROLE,
   ORG_TENANT_UI_REFUSED,
 } from './roles.ts'
-export { containedIn, fileCallContained, hostTarget, pathAdmitted, type Realpath } from './files.ts'
+export { containedIn, fileCallContained, hostTarget, isRealSpelling, pathAdmitted, workspaceFolder, type Realpath } from './files.ts'
+export { SCHEDULE_WORKSPACE_REQUIRED, scheduleCallAllowed } from './schedule-calls.ts'
+export { guardSessionFolders } from './session-folders.ts'
 export { CORE_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience, type RouteGrantMap } from './routes.ts'
 export {
   collectRouteGrants, MANIFEST_FIELD, parseRouteDeclaration, RESERVED_NAMESPACES,
@@ -105,6 +111,7 @@ export const Config: z<Config> = z.object({
  * @param workspaceIds - workspaces in the caller's scope.
  * @param admitPath - whether a Host path is inside the organization's roots (see `pathAdmitted`).
  * @param startRoot - where a browse with no path starts for this admin (`directoryPickerStart`).
+ * @param sessionFolder - whether a scheduled task may open sessions in a folder (`schedule-calls.ts`).
  * @returns for a member, the daily-use plugin roles; for an admin, those plus the Host-admin, admin
  *   plugin and full-rights roles; nothing for any other role.
  */
@@ -116,6 +123,7 @@ export function orgBindings(
   workspaceIds: readonly string[] = [],
   admitPath: (path: unknown) => boolean = () => false,
   startRoot: () => string | undefined = () => undefined,
+  sessionFolder: (path: unknown) => boolean = () => false,
 ): readonly RemoteAccessBinding[] {
   const admin = hasRole(principal, 'tenant-admin')
   if (!admin && !hasRole(principal, 'tenant-member')) return []
@@ -123,6 +131,15 @@ export function orgBindings(
   const sessions = sessionIds.map(id => ({ kind: 'session', id: id as SessionId } as const))
   const bindings: RemoteAccessBinding[] = [
     { role: ORG_MEMBER_PLUGIN_ROLE, resource: { kind: 'global' } },
+    // harness-control#2906: a scheduled task opens sessions only in a workspace of the organization.
+    {
+      role: ORG_SCHEDULE_WRITE_ROLE,
+      resource: { kind: 'global' },
+      condition: ({ action, args }: { readonly action: string; readonly args?: Readonly<Record<string, unknown>> }) =>
+        scheduleCallAllowed(action, args, sessionFolder)
+          ? { kind: 'allow' as const }
+          : { kind: 'deny' as const, reason: SCHEDULE_WORKSPACE_REQUIRED },
+    },
     ...sessions.map(resource => ({ role: ORG_MEMBER_PLUGIN_SESSION_ROLE, resource })),
     ...sessions.map(resource => ({ role: ORG_MEMBER_SESSION_ROLE, resource })),
     // harness-control#2270: file reads only inside the session's own workspace root (files.ts).
@@ -248,8 +265,17 @@ export function apply(ctx: Context, config: Config): void {
     principal => orgBindings(
       principal, store.sessionIds(principal.tenantId), sessionId => fileRootOf(ctx, sessionId), undefined,
       store.workspaceIds(principal.tenantId), admitFor(principal.tenantId), () => startFor(principal.tenantId),
+      path => workspaceFolder(path, workspaceRootsOf(ctx, store.workspaceIds(principal.tenantId)), forbidden),
     ),
   ), 'workain-org-scope: organization role bindings')
+  // harness-control#2906: before the early return below, so that a Host without an organization id refuses as well.
+  // Every workspace of this Host is the organization's, so the registry answers, not the projection built from it.
+  guardSessionFolders(
+    ctx,
+    () => ctx.workainIdentity.organizationId === undefined
+      ? undefined : ctx.get('workspaceRegistry')?.list().map(workspace => workspace.path),
+    forbidden,
+  )
   // harness-control#2270: an admin's browse with no path starts at its first admitted root, not at the
   // Host account's home (which it may not list). Everyone else keeps the default.
   ctx.provide('directoryPickerStart', {

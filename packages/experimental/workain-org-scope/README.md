@@ -5,6 +5,7 @@ Organization scope and Host administration for a Host that serves one organizati
 - Feeds `ctx.tenantScope` with every session and workspace this Host holds: at boot, when a session is created, when the workspace domain commits a change (taken from the `domain/changed` snapshot, because `workspaceRegistry.list()` is updated only after that event), and every `refreshMs`. No control-plane call is made. A failed rebuild keeps the previous projection, which expires on tenancy's clock and then refuses.
 - Contributes the organization roles through `ctx.tenantBindings`: daily-use plugin actions (`schedule/*` except `deleteInactive`, `extendedSchedules/invoke`, `betterWorkspaceTitles/read`) for members and admins; `workain:org-admin-host` (plugins, settings, credentials, dynamic plugins) and `schedule/deleteInactive` for admins. `tests/census.spec.ts` fails when one of the Host-admin namespaces gains an action that is neither granted nor refused in `src/roles.ts`.
 - Registers the exact-route admission (`connection.fetch.registerAdmission`): core Fetch routes from `src/routes.ts`, and each mounted plugin's routes from its own `package.json` `dsh.workainRoutes` (or, for packages that cannot carry it, the vetted overlay in `src/vetted-routes.ts`; harness-control#2443 S7), open to members or admins; every other exact route stays owner-only, which means refused for every person. `/api/file` (files and images in chat) additionally needs a `path` inside one of the organization's workspaces, checked by `pathAdmitted` in `src/files.ts`; no Host's home is ever served (harness-control#2905). Format and validation: `workain/host-package/ROLES.md`, "Route grants declared by plugins".
+- Limits the folders of new sessions (harness-control#2906). A person, member or admin, who creates or edits a scheduled task that opens new sessions names exactly a workspace of the organization (`src/schedule-calls.ts`). Before any session is created, `src/session-folders.ts` answers the session controller's `api-session/admit-directory` event: a workspace of the organization or the Host's own default folder. After a refusal it pauses the scheduled tasks that name the folder.
 
 Mounted only by `workain/host-package/roles.patch.yml`; see [ROLES.md](../../../workain/host-package/ROLES.md).
 
@@ -21,6 +22,7 @@ None: nothing reaches a model request.
 ## Known Limitations and Deferred Work
 
 - Board and Forge carry every write in one `.mutate` route, granted whole to members; Forge's grant is interim for its owner (`workain/forge`).
+- A folder inside a workspace, a link and a forge working tree are not workspaces, so no new session opens there by path. Sessions that already exist keep their folder.
 - `extendedSchedules/invoke` is granted, but the plugin itself refuses non-owner callers until `workain/dsh-automation-plugins` changes.
 - `/api/file` serves nothing outside the organization's workspaces, so an image an agent saved elsewhere, for example in a temporary folder, does not show in chat. A path with a `..` segment is refused even when it leads back into a workspace.
 - Dynamic-plugin actions are admin-only until harness-control#2268 R3 (F9).
