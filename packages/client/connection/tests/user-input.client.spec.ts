@@ -79,7 +79,9 @@ describe('ctx.connection.rpc in a served page', () => {
     vi.stubGlobal('fetch', answer)
     const ctx = new Context()
     await ctx.plugin({ inject: [], apply: (inner: Context) => { installConnection(inner, options) } })
-    const { rpc } = ctx.get('connection') as ConnectionHandle
+    const handle = ctx.get('connection') as ConnectionHandle | undefined
+    if (handle === undefined) throw new Error('ctx.connection not provided')
+    const { rpc } = handle
     return { ctx, page, reports, call: () => rpc.call('/api', 'session/list', {}), answerWith: (value: number) => { status = value } }
   }
 
