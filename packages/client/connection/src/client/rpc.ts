@@ -7,6 +7,7 @@ import {
 } from '../rpc.ts'
 import type { ClientConnectionRpc, ConnectionRpcResult } from '../rpc.ts'
 import { randomUuid } from './random-uuid.ts'
+import { USER_INPUT_AGE_HEADER, type UserInput } from './user-input.ts'
 
 const CHANNEL_PATTERN = /^\/[A-Za-z0-9._~-]+$/
 const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
@@ -29,9 +30,10 @@ export type RpcStreamOpen = (
  * Create the browser-backed generic RPC caller.
  * @param doFetch - transport override; defaults to the page's global fetch.
  * @param openStream - optional worker-local Gateway stream carrier.
+ * @param userInput - the page's last input, reported with the next call; omitted outside a served page.
  * @returns caller that owns request correlation and response-envelope validation.
  */
-export function createWebConnectionRpc(doFetch?: RpcFetch, openStream?: RpcStreamOpen): ClientConnectionRpc {
+export function createWebConnectionRpc(doFetch?: RpcFetch, openStream?: RpcStreamOpen, userInput?: UserInput): ClientConnectionRpc {
   const send: RpcFetch = doFetch ?? ((input, init) => globalThis.fetch(input, init))
   return {
     async call(channel, endpoint, payload, signal) {
@@ -46,11 +48,15 @@ export function createWebConnectionRpc(doFetch?: RpcFetch, openStream?: RpcStrea
       // The channel key is absolute; a page posts the document-relative form, and
       // a carrier that resolves against the Host root accepts the same form.
       const route = `${channel}/${endpoint}`.slice(1)
+      const input = userInput?.()
       const response = await send(
         route,
         {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: {
+            'content-type': 'application/json',
+            ...input === undefined ? {} : { [USER_INPUT_AGE_HEADER]: String(input.ageMs) },
+          },
           body: JSON.stringify(message),
           ...signal === undefined ? {} : { signal },
         },
@@ -58,6 +64,7 @@ export function createWebConnectionRpc(doFetch?: RpcFetch, openStream?: RpcStrea
       if (!response.ok) {
         throw new Error(`transport failure for ${channel}/${endpoint}: HTTP ${response.status}`)
       }
+      input?.reported()
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
       const full = mediaType === 'multipart/form-data'
         ? await parseBinaryResponse(response)

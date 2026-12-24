@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
-import type { PeerPrincipalResolver } from '@deepseek-ai/dsh-client-connection'
+import type { AdmittedPeer, EndPeersOptions, PeerPrincipalResolver } from '@deepseek-ai/dsh-client-connection'
 import SessionStore, { SessionId, type Session, type UserMessage } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, vi } from 'vitest'
@@ -57,7 +57,7 @@ interface Inbox {
 }
 
 /** Start the Host on `dir`; starting a second one on the same `dir` is a restart. */
-export async function host(dir: string) {
+export async function host(dir: string, config: Partial<identityPlugin.Config> = {}) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   const logged: string[] = []
@@ -67,10 +67,21 @@ export async function host(dir: string) {
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   let resolver: PeerPrincipalResolver | undefined
+  /** Keys of the Peers in the connection stand-in, and what was ended. */
+  const peers = new Map<string, AdmittedPeer>()
+  const ended: { readonly peerKey: string; readonly transfers: EndPeersOptions['transfers'] }[] = []
   ctx.provide('connection', {
     registerPrincipalResolver: (value: PeerPrincipalResolver) => { resolver = value; return () => {} },
+    endPeers: (matches: (peer: AdmittedPeer) => boolean, { transfers }: EndPeersOptions) => {
+      const found = [...peers.values()].filter(matches)
+      for (const { peerKey } of found) {
+        peers.delete(peerKey)
+        ended.push({ peerKey, transfers })
+      }
+      return found.length
+    },
   } as never)
-  await ctx.plugin(identityPlugin, { keyFile: join(dir, 'identity.key') })
+  await ctx.plugin(identityPlugin, { keyFile: join(dir, 'identity.key'), ...config })
 
   // The core's own queue, by path because the package does not export it.
   const source = join(import.meta.dirname, '../../../core/agent-loop/src/inbox.ts')
@@ -85,7 +96,16 @@ export async function host(dir: string) {
     ctx,
     logged,
     identity: ctx.get('workainIdentity')!,
-    request: (assertion?: string) => resolver!({ headers: assertion === undefined ? {} : { 'x-workain-assertion': assertion } }),
+    ended,
+    /** A request from a page the person has just used; pass `null` for one the page made by itself. */
+    request: (assertion?: string, inputAgeMs: number | string | null = 0) => {
+      const answer = resolver!({ headers: {
+        ...assertion === undefined ? {} : { 'x-workain-assertion': assertion },
+        ...inputAgeMs === null ? {} : { 'x-dsh-user-input-age-ms': String(inputAgeMs) },
+      } })
+      if ('peerKey' in answer) peers.set(answer.peerKey, answer)
+      return answer
+    },
     session(id: string, seed?: Session) {
       const session = ctx.sessions.create(SessionId(id), seed === undefined ? {} : { seed: seed.snapshotEvents() })
       return { session, inbox: inboxOf(session) }

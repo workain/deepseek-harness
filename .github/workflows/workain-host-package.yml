@@ -266,25 +266,16 @@ jobs:
           retention-days: 90
           compression-level: 0
 
-      - name: Publish GitHub prerelease
-        if: ${{ github.event_name == 'push' || inputs.publish_release }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
+      # Pre-build only: no release is published. GitHub refuses one for a commit with a changed workflow file.
+      # Pre-build only (harness-control#2947): this commit lives under a tag, on no branch. The suite skips itself
+      # without built bundles, so a skipped run counts as a failure here.
+      - name: Built-library test of the web client connection
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/out"
-          {
-            echo "dsh Host package \`$VERSION\`, built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} from \`$SOURCE_SHA\`."
-            echo
-            echo "Install on a box with harness-control's \`deploy/install-dsh-host-build.sh\`; launcher:"
-            echo "\`<install dir>/node_modules/@deepseek-ai/dsh/lib/bin.js\`. Not published to npm."
-            echo
-            echo '```json'
-            node -e 'const m=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(JSON.stringify({version:m.version,source:m.source,toolchain:m.toolchain,bundled_plugins:m.bundled_plugins.map(p=>({name:p.name,version:p.version,source:p.source,sha256:p.sha256})),pending_plugins:m.pending_plugins,external_plugins:m.external_plugins},null,2))' < BUILD-MANIFEST.json
-            echo '```'
-          } > notes.md
-          gh release create "dsh-host-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease \
-            --title "dsh Host $VERSION" --notes-file notes.md \
-            "dsh-host-$VERSION-linux-x64.tar.gz" "dsh-host-$VERSION-linux-x64.tar.gz.sha256" BUILD-MANIFEST.json
+          T=packages/api/remotes/tests/built-lib.e2e.ts
+          # Three client bundles are built as client.browser.js since 2026-10-12; the test still asks for client.js and skips.
+          sed -i -E 's#(client/connection|api/gateway|typert/registry)/lib/client\.js#\1/lib/client.browser.js#' "$T"
+          [ "$(grep -c 'lib/client.browser.js' "$T")" = 6 ]
+          pnpm exec vitest run --config vitest.e2e.config.ts --retry=0 --reporter=default --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/built-lib.json" "$T"
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("passed",r.numPassedTests,"of",r.numTotalTests);process.exit(r.numTotalTests>0&&r.numPassedTests===r.numTotalTests?0:1)' "$RUNNER_TEMP/built-lib.json"

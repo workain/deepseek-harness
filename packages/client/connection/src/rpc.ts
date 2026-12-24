@@ -147,6 +147,22 @@ export type PeerPrincipalResolver = (request: ConnectionTrustRequest) =>
   | { readonly principal: Principal; readonly peerKey: string }
   | { readonly rejection: 401 | 403 }
 
+/** One Peer admitted through a {@link PeerPrincipalResolver}, as {@link HostConnectionHandle.endPeers} offers it. */
+export interface AdmittedPeer {
+  readonly principal: Principal
+  /** The key the resolver gave it. */
+  readonly peerKey: string
+}
+
+/** What {@link HostConnectionHandle.endPeers} does with HTTP requests in progress. */
+export interface EndPeersOptions {
+  /**
+   * A request in progress is cut off, as if its browser had gone away. `finish` spares one that is still sending
+   * its body or already receiving its answer; one that only waits for an answer is cut off either way.
+   */
+  readonly transfers: 'end' | 'finish'
+}
+
 /** Socket admission claims API ownership until its carrier calls release, including failed upgrades. */
 export type ConnectionAdmission =
   | {
@@ -319,6 +335,19 @@ export interface HostConnectionHandle {
    * @returns disposer removing it.
    */
   registerPrincipalResolver(resolver: PeerPrincipalResolver): () => void
+
+  /**
+   * End Peers that were admitted through the principal resolver: their streams stop, their WebSockets close in
+   * every tab, and their HTTP requests in progress are cut off. Work they started, such as an agent turn, goes on.
+   *
+   * It does not refuse anybody. The next request is resolved again and gets a new Peer when the resolver admits it,
+   * so a caller who still has access reconnects, and the resolver must refuse one who has not.
+   * The owner's and in-process Peers are never offered.
+   * @param matches - whether to end one Peer.
+   * @param options - what happens to HTTP requests in progress.
+   * @returns how many Peers were ended; their cleanup may still be running.
+   */
+  endPeers(matches: (peer: AdmittedPeer) => boolean, options: EndPeersOptions): number
 
   /**
    * Create an independent in-process Peer, disposed with the Context that read `ctx.connection`.
