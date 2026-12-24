@@ -5217,7 +5217,6 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Decide whether a Session may be created in a directory, before that directory is made.',
     description: 'Decide whether a Session may be created in a directory, before that directory is made. A policy answers `admit` or `refuse` for a directory it can judge and otherwise returns `next()`. A throwing listener creates nothing. Without any answer, creation goes ahead, except on a Host launched for tenants.',
     parameters: [{ name: 'target', description: 'resolved directory of the new Session, and the Host\'s own default directory.' }, { name: 'next', description: 'the next policy; the innermost one has no answer.' }],
-    returns: 'the decision, or undefined when no policy has one.',
   },
   {
     name: 'api-session/error',

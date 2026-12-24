@@ -32,7 +32,7 @@ export type HostRunFailure = 'host.folderRefused' | 'host.runError' | 'host.exec
 
 /** Creation keeps a failed draft and never creates or activates its destination Session. */
 export type TaskCreateOutcome = { readonly created: ScheduleCatalogEntry }
-  | { readonly failed: 'host.createError' | 'host.notFuture' | 'host.invalidRule' }
+  | { readonly failed: 'host.workspaceRequired' | 'host.createError' | 'host.notFuture' | 'host.invalidRule' }
 
 /** Target-based mutations supplied by the owning plugin's Remote wiring. */
 export interface HostTaskActions {
