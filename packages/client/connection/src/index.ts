@@ -12,7 +12,7 @@ import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
 import { assertTrustedAuthority } from './api-request-trust.ts'
 import { BrowserAuth } from './browser-auth.ts'
 import { HostConnectionService } from './rpc-host.ts'
-import { launchRequiresTenantAdmission } from './tenant-admission.ts'
+import { launchRequiresTenantAdmission } from '@deepseek-ai/dsh-launch-environment'
 import { ConnectionRecoveryConfigSchema, resolveConnectionConfig, type ConnectionRecoveryConfig } from './recovery-config.ts'
 
 export type {
@@ -59,7 +59,7 @@ export { HostConnectionService } from './rpc-host.ts'
 
 export { API_PATH } from './api-path.ts'
 
-export { TENANT_ADMISSION_ENV, launchRequiresTenantAdmission, tenantAdmissionRequired } from './tenant-admission.ts'
+export { TENANT_ADMISSION_ENV, launchRequiresTenantAdmission, tenantAdmissionRequired } from '@deepseek-ai/dsh-launch-environment'
 
 /** Stable Cordis plugin name. */
 export const name = 'client-connection'

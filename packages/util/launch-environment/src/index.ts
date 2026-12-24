@@ -8,6 +8,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 
+export { TENANT_ADMISSION_ENV, launchRequiresTenantAdmission, tenantAdmissionRequired } from './tenant-admission.ts'
+
 /**
  * Which layer supplied a value, from most to least trusted: the environment
  * this process inherited, the invoking directory's `.env`, the Harness home's

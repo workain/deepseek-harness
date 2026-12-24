@@ -27,8 +27,11 @@
   en: 628a5bdd956e206c
   zh: 172be9a9748d65ce
 /deepseek-ai-dsh-permission-presets/use-this-package/session-defaults:
-  en: a7077315c4898bf0
-  zh: 3e5f530bb4a8ffa8
+  en: d888e3ce40d0f7c7
+  zh: 1adab3db1ed52948
+/deepseek-ai-dsh-permission-presets/use-this-package/hosts-launched-for-an-organization:
+  en: bb18a7f398a82a8c
+  zh: 07208bf38ff6db97
 /deepseek-ai-dsh-permission-presets/understand-the-implementation:
   en: f5c37bc882b3f0d1
   zh: 8203bea78976aefc
@@ -42,8 +45,8 @@
   en: 76deeb5fbcdf7525
   zh: e96ad7e107947c23
 /deepseek-ai-dsh-permission-presets/understand-the-implementation/session-pinning-and-blank-reuse:
-  en: 88a6095e3e4a8ec8
-  zh: 150ab4dc54292c77
+  en: 9140a252d872fcbe
+  zh: 925ce7a3c0a1420f
 /deepseek-ai-dsh-permission-presets/understand-the-implementation/catalog-projection-and-optional-command:
   en: 341f80202edd66a3
   zh: bd8ebb9d011b547f

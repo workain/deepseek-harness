@@ -88,6 +88,8 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 Owns the deployment's configured permission presets, the fixed Auto integration hook, and their write path. Requires a confining `ctx.shell` executor and `ctx.approval`; unmatched knob values are reported as CUSTOM_PRESET, not an error.
 
+On a Host that belongs to an organization every preset with the `danger-full-access` sandbox is withheld, Auto included: it is neither listed nor accepted, a configured default that names one is replaced by the Host's starting preset, and a stored session that has one is switched to `workspace-write` when its Agent is created.
+
 ```ts cordis-catalog
 /**
  * Read the complete process-level catalog exposed to current-session UI.
@@ -97,7 +99,8 @@ Owns the deployment's configured permission presets, the fixed Auto integration 
 
 /**
  * Publish the fixed current-session Auto preset for the calling
- * integration's effect lifetime.
+ * integration's effect lifetime. Auto runs with the `danger-full-access`
+ * sandbox, so on a Host without full access nothing is published.
  * @param admit - synchronous gate run before live Auto selection or restore.
  * @returns the async effect disposer that removes Auto.
  */

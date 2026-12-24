@@ -70,6 +70,7 @@ The snapshot is built on one separation: the launcher owns which files exist, an
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `createLaunchEnvironmentSnapshot`, `launchEnvironmentOf`, and the `ctx.launchEnvironment` slot |
+| [`src/tenant-admission.ts`](src/tenant-admission.ts) | The marker of a Host launched for an organization, read once per process |
 
 ### How the snapshot stays frozen
 

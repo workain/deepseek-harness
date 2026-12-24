@@ -5,10 +5,12 @@
  * While a launch carries it, no request is admitted as the Host owner: admission needs a registered
  * principal resolver (the identity plugin), and without one every request is refused 401.
  *
- * The marker is LATCHED when this module is first evaluated, which is at Host boot when the
- * Connection plugin is loaded. Nothing that runs later can take it back: deleting the variable
- * (for example through an environment-editing plugin) and reloading Connection keeps the latched
- * value, because the module is evaluated once per process. A configuration cannot turn it off.
+ * The same marker keeps full access away from every session of such a Host (harness-control#2908).
+ *
+ * The marker is LATCHED when this module is first evaluated, which is at Host boot. Nothing that
+ * runs later can take it back: deleting the variable (for example through an environment-editing
+ * plugin) and reloading a plugin keeps the latched value, because the module is evaluated once per
+ * process. A configuration cannot turn it off.
  *
  * @module
  */

@@ -54,7 +54,9 @@ describe('permission settings store', () => {
       { id: 'read-only', label: 'Read Only' }, { id: 'workspace-write', label: 'Workspace' },
     ] })
     expect(resolveDefault({ ...view('read-only'), value: {} }).currentValue).toBe('read-only')
-    expect(() => resolveDefault(view('missing'))).toThrow('does not advertise')
+    // A stored default the Host does not offer, as on an organization's Host: the row shows the one that applies.
+    expect(resolveDefault(view('danger-full-access')).currentValue).toBe('read-only')
+    expect(() => permissionDefaultOf(view('missing'), { ...catalog, defaultPreset: 'missing' })).toThrow('does not advertise')
   })
 
   it('loads and writes defaultPreset with optimistic concurrency', async () => {

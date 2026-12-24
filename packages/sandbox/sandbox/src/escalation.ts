@@ -18,6 +18,7 @@
 
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { admittedSandboxMode, fullAccessAvailable } from './full-access.ts'
 import { escalationDisplayReason } from './locales.ts'
 import type { SandboxMode } from './index.ts'
 
@@ -26,7 +27,7 @@ import type { SandboxMode } from './index.ts'
  * - `SANDBOX_ESCALATION_INVALID_ARGUMENT` — the escalation fields are unpaired, the justification is blank, or the
  *   target is not strictly wider than the call's effective mode; the model corrects the request.
  * - `SANDBOX_ESCALATION_UNAVAILABLE` — the composition cannot ask for approval: no sandboxing executor, no approval
- *   service, no calling Agent, or no approval channel.
+ *   service, no calling Agent, or no approval channel; or this Host does not allow the target mode at all.
  * - `SANDBOX_ESCALATION_REJECTED` — the user declined the escalation; the operation stays denied.
  * - `SANDBOX_ESCALATION_CANCELLED` — the approval request ended without a decision while the call itself was not cancelled.
  */
@@ -72,9 +73,12 @@ export const WIDER_MODES: Record<string, readonly SandboxMode[]> = {
  * whenever the mounted capability confines: cutting the enum down to the modes
  * wider than the composition's DEFAULT would strand a session whose effective
  * mode sits below it (a `danger-full-access` default would advertise nothing
- * while a narrower-switched session stays confined with no lever).
+ * while a narrower-switched session stays confined with no lever). A Host
+ * without full access does not advertise it.
  */
-export const ESCALATION_TARGETS: readonly SandboxMode[] = ['workspace-write', 'danger-full-access']
+export const ESCALATION_TARGETS: readonly SandboxMode[] = fullAccessAvailable()
+  ? ['workspace-write', 'danger-full-access']
+  : ['workspace-write']
 
 /**
  * Validate the escalation argument pairing a tool schema cannot express:
@@ -216,6 +220,13 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
     throw new SandboxEscalationError(
       `sandbox escalation to "${mode}" is not strictly wider than this call's current "${effectiveMode}" mode`,
       'SANDBOX_ESCALATION_INVALID_ARGUMENT',
+    )
+  }
+  // Decided before anybody is asked: no approval can grant a mode this Host does not have.
+  if (admittedSandboxMode(mode as SandboxMode) !== mode) {
+    throw new SandboxEscalationError(
+      `sandbox escalation to "${mode}" is not available: this Host belongs to an organization and runs nothing outside the file sandbox. Do not retry; work inside the workspace.`,
+      'SANDBOX_ESCALATION_UNAVAILABLE',
     )
   }
   if (approval.approver === undefined) {
