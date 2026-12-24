@@ -29,7 +29,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import * as WorkainIdentity from '@deepseek-ai/dsh-workain-identity'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { WebSocket } from '../../../api/gateway/node_modules/ws/wrapper.mjs'
+import WebSocket from 'ws'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
 import * as OrgScope from '../src/index.ts'
 
