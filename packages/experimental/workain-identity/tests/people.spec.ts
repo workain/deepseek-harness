@@ -39,7 +39,7 @@ describe('workainIdentity.currentRole', () => {
     clock(T0 + 10)
     request(at('member', T0 + 10))
     clock(T0 + 20)
-    // The older assertion is still valid, but admits a member only (harness-control#2947); it also counts as a sighting.
+    // The older assertion is still valid, but admits a member only (harness-control#2947); its page was just used, which counts.
     expect(request(at('admin', T0))).toHaveProperty('principal.roles', ['tenant-member'])
     expect(identity.currentRole(ANNA)).toBe('tenant-member')
     expect(identity.lastSeenAtMs(ANNA)).toBe((T0 + 20) * 1000)
@@ -234,13 +234,13 @@ describe('the bound', () => {
 
   it('forgets the person seen longest ago, in memory and in the file, and then their role is unknown', () => {
     const { memory, known, stored } = people(3)
-    for (const id of [1, 2, 3]) memory.verified(seen(id))
+    for (const id of [1, 2, 3]) memory.verified(seen(id), 0)
     // Seeing someone already remembered costs nobody their place, not even for a moment.
-    memory.verified(seen(2))
+    memory.verified(seen(2), 0)
     expect(known([1, 2, 3])).toEqual([1, 2, 3])
-    memory.verified(seen(1))
+    memory.verified(seen(1), 0)
     expect(known([1, 2, 3])).toEqual([1, 2, 3])
-    memory.verified(seen(4))
+    memory.verified(seen(4), 0)
     expect(known([1, 2, 3, 4])).toEqual([1, 2, 4])
     expect(stored()).toEqual([1, 2, 4])
   })
@@ -259,8 +259,14 @@ describe('the bound', () => {
     const times = (memory: People) => [1, 2, 3].map(id => memory.lastSeenAtMs({ tenantId: '3', subjectId: String(id) }))
     expect(times(load(2))).toEqual([3000, 0, 2000])
     const full = load(3)
-    full.verified(seen(4))
+    full.verified(seen(4), 0)
     expect(times(full)).toEqual([3000, 0, 2000])
+    // By time, not by order of arrival: an input can be reported long after it was made.
+    const late = load(3)
+    late.verified(seen(4), T0 * 1000 - 1500)
+    late.verified(seen(5), 0)
+    expect(times(late)).toEqual([3000, 0, 2000])
+    expect(late.currentRole({ tenantId: '3', subjectId: '4' })).toBeUndefined()
   })
 
   it('forgets first the person whose time was ahead of the clock and is replaced', () => {
@@ -268,11 +274,11 @@ describe('the bound', () => {
     const file = { read: () => ({ unusable: 'missing' }), write() {} }
     const memory = new People('3', file, { info() {}, warn() {} }, () => undefined, () => now, 2)
     now += 5000
-    memory.verified(seen(1))
+    memory.verified(seen(1), 0)
     now += 9 * 24 * 3600 * 1000
-    memory.verified(seen(2))
+    memory.verified(seen(2), 0)
     now = T0 * 1000 + 6000
-    memory.verified(seen(3))
+    memory.verified(seen(3), 0)
     const known = [1, 2, 3].filter(id => memory.currentRole({ tenantId: '3', subjectId: String(id) }) !== undefined)
     expect(known).toEqual([1, 3])
   })

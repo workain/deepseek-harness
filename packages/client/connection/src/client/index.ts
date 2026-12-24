@@ -14,6 +14,7 @@ import type { ClientConnectionRpc } from '../rpc.ts'
 import { resolveConnectionConfig } from '../recovery-config.ts'
 import type { ConnectionInteractions } from '../connect-protocol.ts'
 import { openConnectionWebSocket, type ConnectionWebSocket, type ConnectionWebSocketFactory } from './socket.ts'
+import { watchUserInput, type UserInput, type UserInputTarget } from './user-input.ts'
 
 export type { ConnectionInteractions } from '../connect-protocol.ts'
 export type { ConnectionWebSocket, ConnectionWebSocketFactory } from './socket.ts'
@@ -220,6 +221,15 @@ function watchBrowserNetwork(controller: ConnectionController): () => void {
   }
 }
 
+/** Watch the served page for input. A page with its own HTTP transport is left alone: it may call another origin. */
+function pageUserInput(ctx: Context, transport: ClientTransportHooks | undefined): UserInput | undefined {
+  const page = (globalThis as { readonly window?: UserInputTarget }).window
+  if (page === undefined || transport?.fetch !== undefined) return undefined
+  const watching = new AbortController()
+  ctx.effect(() => () => { watching.abort() }, 'connection: user input')
+  return watchUserInput(page, watching.signal)
+}
+
 /**
  * Install one Context-owned Connection service from explicit composition inputs.
  * @param ctx - client Cordis context.
@@ -230,7 +240,7 @@ export function installConnection(ctx: Context, options: ConnectionInstallOption
   const transport = options.transport
   const recovery = options.recovery ?? {}
   const interactions = options.interactions ?? (pageLocation === undefined ? 'none' : 'answer')
-  const rpc = transport?.rpc ?? createWebConnectionRpc(transport?.fetch, transport?.openStream)
+  const rpc = transport?.rpc ?? createWebConnectionRpc(transport?.fetch, transport?.openStream, pageUserInput(ctx, transport))
   let generationSource: ConnectionGenerationSource | undefined
   let owner: ConnectionOwner | undefined
   let generationId = 0

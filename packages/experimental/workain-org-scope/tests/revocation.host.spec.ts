@@ -20,6 +20,8 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
+import { createWebConnectionRpc } from '@deepseek-ai/dsh-client-connection/src/client/rpc.ts'
+import { watchUserInput } from '@deepseek-ai/dsh-client-connection/src/client/user-input.ts'
 import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
 import * as Tenancy from '@deepseek-ai/dsh-experimental-tenancy'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
@@ -131,6 +133,12 @@ async function boot(identity: Partial<WorkainIdentity.Config> = {}) {
     expect(ctx.tenantScope.allowsSession(String(ORGANIZATION), SESSION)).toBe(true)
   })
   const { port } = ctx.webServer
+  /** Paths of the API requests that were admitted. From then on, ending their Peer cuts them off. */
+  const admitted: (string | undefined)[] = []
+  ctx.on('connection/request', (request, _response, next) => {
+    admitted.push(request.url)
+    return next()
+  })
   const session = ctx.sessions.get(SESSION)!
 
   /** What harness-control signs for this person now, or `ageSeconds` ago. */
@@ -178,7 +186,10 @@ async function boot(identity: Partial<WorkainIdentity.Config> = {}) {
     return { received, state }
   }
   const write = (title: string) => { session.append('session/title', { title } as never) }
-  return { port, session, model, publish, sign, envelope, call, tab, write }
+  const personOf = (person: Person) => ({ tenantId: String(ORGANIZATION), subjectId: String(PEOPLE[person]) })
+  const lastSeenAtMs = (person: Person) => ctx.workainIdentity.lastSeenAtMs(personOf(person))
+  const currentRole = (person: Person) => ctx.workainIdentity.currentRole(personOf(person))
+  return { port, admitted, lastSeenAtMs, currentRole, session, model, publish, sign, envelope, call, tab, write }
 }
 
 type Tab = Awaited<ReturnType<Awaited<ReturnType<typeof boot>>['tab']>>
@@ -245,6 +256,9 @@ describe('a person removed from the organization', () => {
       request.on('error', () => { resolve('cut off') })
       request.write(body.slice(0, 10))
     })
+    await vi.waitFor(() => {
+      expect([...host.admitted].sort()).toEqual(['/api/session/list', '/api/session/prompt', '/api/session/wait', '/api/session/wait'])
+    }, { timeout: 10_000 })
     await host.publish({ anna: 'admin', vera: 'member' })
     expect(await Promise.all([boris, uploading])).toEqual(['cut off', 'cut off'])
     host.model.answer.resolve(undefined)
@@ -288,5 +302,45 @@ describe('a Host that is told nothing', () => {
     host.write('written after')
     await vi.waitFor(() => { expect(got(after, 'written after')).toBe(true) })
     expect(got(before, 'written after')).toBe(false)
+  })
+
+  it('does not take a page that nobody touches for the person, and does once they use it', async () => {
+    const host = await boot({ accessCheckMs: 50, maxUnconfirmedMs: 1500 })
+    // The web client's own caller; only the browser's window and the front door are stood in for.
+    let use = (): void => {}
+    const input = watchUserInput({
+      addEventListener: (type, listener) => { if (type === 'keydown') use = () => { listener({ isTrusted: true }) } },
+    }, new AbortController().signal)
+    let role: Role = 'admin'
+    const page = createWebConnectionRpc((path, init) => fetch(`http://127.0.0.1:${host.port}/${String(path)}`, {
+      ...init, headers: { ...init.headers as Record<string, string>, 'x-workain-assertion': host.sign('anna', role) },
+    }), undefined, input)
+    const reload = async () => { expect(await page.call('/api', 'session/list', { args: {} })).toMatchObject({ ok: true }) }
+
+    const start = host.lastSeenAtMs('anna')
+    for (let round = 0; round < 3; round += 1) {
+      const tab = await host.tab(host.sign('anna', role))
+      await reload()
+      await closed([tab], performance.now())
+      expect(host.lastSeenAtMs('anna')).toBe(start)
+    }
+    expect(host.currentRole('anna')).toBe('tenant-admin')
+    // The next reconnect still brings the new role.
+    role = 'member'
+    await host.tab(host.sign('anna', role))
+    expect(host.currentRole('anna')).toBe('tenant-member')
+    expect(host.lastSeenAtMs('anna')).toBe(start)
+
+    const usedAtMs = Date.now()
+    use()
+    await reload()
+    const seen = host.lastSeenAtMs('anna')!
+    // The report is in whole milliseconds, and the request takes some to arrive.
+    expect(seen).toBeGreaterThanOrEqual(usedAtMs - 1)
+    expect(seen).toBeLessThanOrEqual(Date.now())
+    // The same input is not reported again.
+    await host.tab(host.sign('anna', role))
+    await reload()
+    expect(host.lastSeenAtMs('anna')).toBe(seen)
   })
 })

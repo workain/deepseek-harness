@@ -5,6 +5,8 @@ import {
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { describe, expect, it } from 'vitest'
+import { USER_INPUT_AGE_HEADER as CLIENT_HEADER } from '@deepseek-ai/dsh-client-connection/src/client/user-input.ts'
+import { USER_INPUT_AGE_HEADER } from '../src/index.ts'
 import { MAX_POLICY_BYTES } from '../src/policy-file.ts'
 import { ANNA, at, BORIS, clock, DAY, home, host, HOUR, T0 } from './host.ts'
 
@@ -179,6 +181,65 @@ describe('a message moves last seen', () => {
     // The fork inherits the queue; taking the copy there is no sighting either.
     expect(inboxOf(fork).claim('next-turn', 1)).toHaveLength(1)
     expect(identity.lastSeenAtMs(ANNA)).toBe(T0 * MS)
+  })
+})
+
+describe('a request moves last seen only when somebody used the page', () => {
+  it('leaves an open page that nobody touches where it was, however often it reconnects, and still refreshes the role', async () => {
+    const files = home()
+    const { identity, request, ended } = await host(files.dir)
+    request(at('admin', T0))
+    const before = readFileSync(files.seenFile, 'utf8')
+    for (let time = T0 + 900; time <= T0 + 8 * DAY; time += 6 * HOUR) {
+      clock(time)
+      // The WebSocket and what the page reloads after it.
+      for (let i = 0; i < 3; i += 1) expect(request(at('member', time), null)).toHaveProperty('peerKey', '3:7:member')
+    }
+    expect(identity.lastSeenAtMs(ANNA)).toBe(T0 * MS)
+    expect(identity.currentRole(ANNA)).toBe('tenant-member')
+    expect(ended).toEqual([{ peerKey: '3:7:admin', transfers: 'end' }])
+    expect(readFileSync(files.seenFile, 'utf8')).toBe(before)
+  })
+
+  it('knows the role of someone whose page was never used, who still counts from the start of the record', async () => {
+    const files = home()
+    const { identity, request } = await host(files.dir)
+    clock(T0 + DAY)
+    request(at('member', T0 + DAY), null)
+    expect(identity.currentRole(ANNA)).toBe('tenant-member')
+    expect(identity.lastSeenAtMs(ANNA)).toBe(T0 * MS)
+    expect(stored(files.seenFile).seen).toEqual({})
+    // Their first input is stored at once.
+    request(at('member', T0 + DAY), 0)
+    expect(stored(files.seenFile).seen).toEqual({ 7: (T0 + DAY) * MS })
+  })
+
+  it('takes the time of the input, not of the request, and never goes back', async () => {
+    const { identity, request, session } = await host(home().dir)
+    clock(T0 + DAY)
+    request(at('member', T0 + DAY), 600 * MS)
+    expect(identity.lastSeenAtMs(ANNA)).toBe((T0 + DAY - 600) * MS)
+    // Another tab reports an older input, and one from before the record.
+    for (const age of [HOUR * MS, 99 * DAY * MS]) {
+      request(at('member', T0 + DAY), age)
+      expect(identity.lastSeenAtMs(ANNA)).toBe((T0 + DAY - 600) * MS)
+    }
+    session('s').inbox.append('next-turn', message())
+    request(at('member', T0 + DAY), 5 * MS)
+    expect(identity.lastSeenAtMs(ANNA)).toBe((T0 + DAY) * MS)
+    request(at('member', T0 + DAY, { uid: 8 }), 99 * DAY * MS)
+    expect(identity.lastSeenAtMs(BORIS)).toBe(T0 * MS)
+  })
+
+  it.each(['', '-1', '1.5', '1e3', 'NaN', '0, 0', '9'.repeat(16)])('ignores the report %j, and admits the request', async (report) => {
+    const { identity, request } = await host(home().dir)
+    clock(T0 + DAY)
+    expect(request(at('member', T0 + DAY), report)).toHaveProperty('peerKey', '3:7:member')
+    expect(identity.lastSeenAtMs(ANNA)).toBe(T0 * MS)
+  })
+
+  it('reads the header the web client sends', () => {
+    expect(USER_INPUT_AGE_HEADER).toBe(CLIENT_HEADER)
   })
 })
 

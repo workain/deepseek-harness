@@ -97,8 +97,12 @@ export async function host(dir: string, config: Partial<identityPlugin.Config> =
     logged,
     identity: ctx.get('workainIdentity')!,
     ended,
-    request: (assertion?: string) => {
-      const answer = resolver!({ headers: assertion === undefined ? {} : { 'x-workain-assertion': assertion } })
+    /** A request from a page the person has just used; pass `null` for one the page made by itself. */
+    request: (assertion?: string, inputAgeMs: number | string | null = 0) => {
+      const answer = resolver!({ headers: {
+        ...assertion === undefined ? {} : { 'x-workain-assertion': assertion },
+        ...inputAgeMs === null ? {} : { 'x-dsh-user-input-age-ms': String(inputAgeMs) },
+      } })
       if ('peerKey' in answer) peers.set(answer.peerKey, answer)
       return answer
     },

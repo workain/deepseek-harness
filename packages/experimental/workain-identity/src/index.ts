@@ -58,6 +58,13 @@ export { MAX_REMEMBERED_PEOPLE, type CurrentRole, type PersonRef } from './peopl
 /** The header the front door sets from the gateway's answer; the proxy strips any client copy. */
 export const ASSERTION_HEADER = 'x-workain-assertion'
 
+/**
+ * The header in which the web client reports how long ago its page was used: `USER_INPUT_AGE_HEADER` in
+ * `client/connection/src/client/user-input.ts`. Repeated here, so that a core without it cannot stop this plugin
+ * from loading. The page sets it, so it is what the person's own browser says, and it only ever moves their own time.
+ */
+export const USER_INPUT_AGE_HEADER = 'x-dsh-user-input-age-ms'
+
 /** What this Host knows about the organization it serves. */
 export interface WorkainIdentity {
   /**
@@ -77,10 +84,11 @@ export interface WorkainIdentity {
    */
   currentRole(person: PersonRef): CurrentRole | undefined
   /**
-   * When this person last made a request, opened a WebSocket or wrote a message, in Unix milliseconds on the Host
-   * clock. Survives a restart, up to an hour behind. Someone never seen counts from the start of the record, and
-   * nobody counts from before harness-control added or linked them. So a time does not mean the person was ever
-   * here, that they were seen since the Host started, or that they have a role.
+   * When this person last used an open page or wrote a message, in Unix milliseconds on the Host clock. An open page
+   * that nobody touches does not count, whatever requests it makes. Survives a restart, up to an hour behind.
+   * Someone never seen counts from the start of the record, and nobody counts from before harness-control added or
+   * linked them. So a time does not mean the person was ever here, that they were seen since the Host started, or
+   * that they have a role.
    *
    * `undefined` for a person of another organization, and for everyone when the key file is unusable.
    * @param person - the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.
@@ -154,7 +162,8 @@ function header(headers: ConnectionTrustRequest['headers'], name: string): strin
  * @param hostKey - this launch's key, or `undefined` to refuse every request.
  * @param nowSeconds - clock, in Unix seconds.
  * @param onRefusal - observer of each refusal's cause, for logging.
- * @param onVerified - observer of each admitted assertion, with the role it was admitted with.
+ * @param onVerified - observer of each admitted assertion, with the role it was admitted with and how long ago the
+ *   request says its page was used, in milliseconds.
  * @param decide - the role to admit a verified assertion with, or `undefined` to refuse it.
  * @returns the resolver to register.
  */
@@ -162,7 +171,7 @@ export function createResolver(
   hostKey: HostKey | undefined,
   nowSeconds: () => number,
   onRefusal: (cause: string) => void = () => {},
-  onVerified: (assertion: VerifiedAssertion) => void = () => {},
+  onVerified: (assertion: VerifiedAssertion, inputAgeMs: number | undefined) => void = () => {},
   decide: (assertion: VerifiedAssertion) => VerifiedAssertion['role'] | undefined = assertion => assertion.role,
 ): PeerPrincipalResolver {
   return (request) => {
@@ -188,11 +197,17 @@ export function createResolver(
       roles: tenantRolesOf(assertion.role),
       displayName: assertion.username,
     }
-    onVerified(assertion)
+    onVerified(assertion, inputAgeOf(request))
     // The role is part of the Peer key, so a role change admits the next request as a new Peer
     // instead of reusing one whose access snapshot was computed for the old role.
     return { principal, peerKey: peerKeyOf(principal, role) }
   }
+}
+
+/** The reported age of the last input; anything but a plain number of milliseconds reads as no report. */
+function inputAgeOf(request: ConnectionTrustRequest): number | undefined {
+  const value = header(request.headers, USER_INPUT_AGE_HEADER)
+  return value !== undefined && /^\d{1,15}$/.test(value) ? Number(value) : undefined
 }
 
 /** The Peer key of one person in one role. */
@@ -236,7 +251,7 @@ export function apply(ctx: Context, config: Config): void {
     const access = hostKey === undefined ? undefined : watchAccess(scope, config as ResolvedConfig, hostKey.organizationId)
     const resolver = createResolver(hostKey, () => Math.floor(Date.now() / 1000), (cause) => {
       scope.logger.debug(`workain-identity: refused a request (${cause})`)
-    }, (assertion) => { people?.verified(assertion) }, access && (assertion => access.admit(assertion)))
+    }, (assertion, inputAgeMs) => { people?.verified(assertion, inputAgeMs) }, access && (assertion => access.admit(assertion)))
     scope.effect(() => scope.connection.registerPrincipalResolver(resolver), 'workain-identity: principal resolver')
   })
 }
