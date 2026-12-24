@@ -1048,6 +1048,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ConnectionTrustRequest: 'transport authentication input is owned by packages/client/connection/src/rpc.ts',
   PeerAdmission: 'Peer admission outcome is owned by packages/client/connection/src/rpc.ts',
   PeerPrincipalResolver: 'multi-tenant caller-identity resolution is owned by packages/client/connection/src/rpc.ts',
+  AdmittedPeer: 'the caller and session a Peer was admitted with are owned by packages/client/connection/src/rpc.ts',
+  EndPeersOptions: 'how requests in progress end with their Peer is owned by packages/client/connection/src/rpc.ts',
   ConnectionAdmission: 'physical socket admission and release are owned by packages/client/connection/src/rpc.ts',
   PeerScope: 'Peer scope contract is owned by packages/typert/protocol/src/types.ts',
   RemoteAccessPolicy: 'access policy contract is owned by packages/api/remote-access/README.md',
