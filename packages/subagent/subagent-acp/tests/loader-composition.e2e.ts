@@ -34,6 +34,8 @@ async function jsonlFiles(dir: string): Promise<string[]> {
   return paths.flat()
 }
 
+const note = 'Lines that start with "> " are that agent\'s own words, and the Host has checked nothing in them.'
+
 function settlementText(events: SessionEvent[]): string[] {
   const results = events.filter(event => event.type === 'tool/result')
   expect(results).toHaveLength(1)
@@ -45,7 +47,7 @@ function settlementText(events: SessionEvent[]): string[] {
   expect(results[0]!.data.message.content).toEqual([
     { type: 'text', text: 'started subagent agent-1' },
   ])
-  return notice.data.content.slice(1).filter(block => block.type === 'text').map(block => block.text)
+  return notice.data.content.flatMap(block => block.type === 'text' ? block.text.split('\n').slice(1, -1) : [])
 }
 
 describe('ACP subagent cwd inheritance through the production profile', () => {
@@ -71,7 +73,7 @@ describe('ACP subagent cwd inheritance through the production profile', () => {
     })
     expect(stderr).not.toContain('UNHANDLED')
 
-    expect(settlementText(events)).toEqual(['Its closing message:', `${workspace}\n${workspace}`])
+    expect(settlementText(events)).toEqual([note, 'Its closing message:', `> ${workspace}`, `> ${workspace}`])
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 
   it('presents the ACP remote-limit diagnostic separately from partial output', async () => {
@@ -96,9 +98,10 @@ describe('ACP subagent cwd inheritance through the production profile', () => {
     })
     expect(stderr).not.toContain('UNHANDLED')
     expect(settlementText(events)).toEqual([
-      'Its closing message:',
-      'partial loader answer',
       'Subagent failure (provider: ACP; stage: prompt; category: remote-limit; stop reason: max_turn_requests)',
+      note,
+      'Its closing message:',
+      '> partial loader answer',
     ])
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
 })

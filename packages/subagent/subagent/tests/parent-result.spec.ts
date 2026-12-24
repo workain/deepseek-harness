@@ -9,6 +9,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import * as Control from '@deepseek-ai/dsh-tool-subagent-control'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MARK_EXPLANATION } from '../src/agent-words.ts'
 import SubagentRuntime from '../src/index.ts'
 import { mountLocalActivations } from './local-activation.ts'
 
@@ -66,7 +67,9 @@ it('delivers structured output to the parent when the child has send_message', a
     await parent.whenIdle()
     expect(adapter.requests[0]!.tools?.some(tool => tool.name === 'send_message')).toBe(true)
     const notices = adapter.requests[1]!.messages.filter(message => message.role === 'user')
-    expect(notices.flatMap(message => message.content)).toContainEqual({ type: 'text', text: 'Structured result: {"answer":42}' })
+    expect(notices.flatMap(message => message.content)).toContainEqual({
+      type: 'text', text: expect.stringContaining(`${MARK_EXPLANATION}\nIt left no closing message.\nStructured result:\n> {"answer":42}\n`) as string,
+    })
     expect(JSON.stringify(notices)).not.toContain('Its closing message:')
   } finally {
     await activation.dispose()

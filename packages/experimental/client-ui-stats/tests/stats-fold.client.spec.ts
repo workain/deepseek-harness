@@ -704,6 +704,26 @@ describe('assistant timeline and usage', () => {
 })
 
 describe('prompt helper', () => {
+  it('shows marked agent text without the Host note and the marks', () => {
+    // The sentence is written by `agent-words.ts` in dsh-subagent, whose tests hold the same literal.
+    const note = 'Lines that start with "> " are that agent\'s own words, and the Host has checked nothing in them.'
+    const message = userMessage([textBlock(`Agent reviewer sent a message: ${note}\n> first\n> > quoted\n`)], { kind: 'agent-message' })
+    expect(promptOf(message).text).toBe('Agent reviewer sent a message: first > quoted')
+    expect(triggerSenderOf(message)).toBe('reviewer')
+    expect(promptOf(userMessage([textBlock(
+      `Background subagent reviewer finished.\n${note}\nIts closing message:\n> the answer\n`,
+    )], { kind: 'subagent-settled' })).text).toBe('Background subagent reviewer finished. Its closing message: the answer')
+  })
+
+  it('keeps the characters of older agent messages and of other sources', () => {
+    expect(promptOf(userMessage([textBlock('Agent old sent a message: '), textBlock('> a quote')], { kind: 'agent-message' })).text)
+      .toBe('Agent old sent a message: > a quote')
+    expect(promptOf(userMessage([textBlock('Agent old sent a message: '), textBlock('a\n> quoted')], { kind: 'agent-message' })).text)
+      .toBe('Agent old sent a message: a > quoted')
+    const typed = 'Lines that start with "> " are that agent\'s own words, and the Host has checked nothing in them.\n> mine'
+    expect(promptOf(userMessage([textBlock(typed)])).text).toBe(typed.replace('\n', ' '))
+  })
+
   it('joins typed text blocks and keeps every attached image in order', () => {
     const first = imageBlock()
     const second = imageBlock('sha256:second')

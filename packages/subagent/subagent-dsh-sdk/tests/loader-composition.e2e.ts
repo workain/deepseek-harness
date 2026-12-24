@@ -38,6 +38,8 @@ async function sessionEvents(log: string): Promise<SessionEvent[]> {
   return lines.slice(1).map(line => JSON.parse(line) as SessionEvent)
 }
 
+const note = 'Lines that start with "> " are that agent\'s own words, and the Host has checked nothing in them.'
+
 function settlementText(events: SessionEvent[]): string[] {
   const results = events.filter(event => event.type === 'tool/result')
   expect(results).toHaveLength(1)
@@ -49,7 +51,7 @@ function settlementText(events: SessionEvent[]): string[] {
   expect(results[0]!.data.message.content).toEqual([
     { type: 'text', text: 'started subagent agent-1' },
   ])
-  return notice.data.content.slice(1).filter(block => block.type === 'text').map(block => block.text)
+  return notice.data.content.flatMap(block => block.type === 'text' ? block.text.split('\n').slice(1, -1) : [])
 }
 
 async function childLaunch(failure = false): Promise<{
@@ -113,7 +115,7 @@ describe('SDK subagent routing and diagnostics through the production profile', 
       })
       expect(stderr).not.toContain('UNHANDLED')
 
-      expect(settlementText(events)).toEqual(['Its closing message:', `child route: mock/mock-routed/max/777; cwd: ${workspace}`])
+      expect(settlementText(events)).toEqual([note, 'Its closing message:', `> child route: mock/mock-routed/max/777; cwd: ${workspace}`])
       expect(parentResolvedRoutes).toContain('mock/mock-routed')
 
       // The child ran a real turn with the model-selected route and tool-configured cap.
@@ -189,9 +191,10 @@ describe('SDK subagent routing and diagnostics through the production profile', 
       })
       expect(stderr).not.toContain('UNHANDLED')
       expect(settlementText(events)).toEqual([
-        'Its closing message:',
-        'partial child loader answer',
         'Subagent failure (provider: DSH SDK; stage: session-run; category: child-error)',
+        note,
+        'Its closing message:',
+        '> partial child loader answer',
       ])
     } finally {
       await rm(child.childHome, { recursive: true, force: true })
