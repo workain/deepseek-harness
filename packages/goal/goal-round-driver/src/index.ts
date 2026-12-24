@@ -8,10 +8,13 @@ import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { GoalMessageSource, GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
+import { launchRequiresTenantAdmission } from '@deepseek-ai/dsh-launch-environment'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
+import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
+import type {} from '@deepseek-ai/dsh-user-approval'
 import { renderGoalRoundPrompt } from './prompt.ts'
 
 export { renderGoalRoundPrompt } from './prompt.ts'
@@ -44,6 +47,27 @@ interface DriverState {
   requested: boolean
   run: Promise<void> | undefined
   stopping: boolean
+  /** Whether the open turn asked a person for something nobody could give. */
+  unanswered: boolean
+  /** The goal whose latest turn ended that way; it gets no further round. */
+  waiting: GoalRef | undefined
+}
+
+/**
+ * Whether an event records a request that ended because nobody can answer it:
+ * a question or a plan review, called directly or from `run_code`, or an
+ * approval. A tool that is refused for another reason does not count.
+ */
+function isUnansweredRequest(event: SessionEvent): boolean {
+  switch (event.type) {
+    case 'tool/result':
+    case 'tool/ptc-dispatch':
+      return event.data.error?.name === 'UserQuestionError' && event.data.error.code === 'NO_PROVIDER'
+    case 'approval/decided':
+      return event.data.outcome === 'unavailable'
+    default:
+      return false
+  }
 }
 
 /** Whether a source identifies an automatic, positive-numbered goal round. */
@@ -91,6 +115,8 @@ export function apply(ctx: Context): void {
       requested: false,
       run: undefined,
       stopping: false,
+      unanswered: false,
+      waiting: undefined,
     }
     states.set(agent, state)
     return state
@@ -171,6 +197,16 @@ export function apply(ctx: Context): void {
 
     const goal = currentGoal(state)
     if (!drivable(goal)) return
+    // A round cannot bring the answer. Blocked rather than paused: once the
+    // user has written, the model itself may resume the goal.
+    // Any change of the goal since then, such as a resume, has a new revision.
+    if (state.waiting?.id === goal.id && state.waiting.revision === goal.revision) {
+      ctx.goals.block(agent, goalRef(goal), {
+        code: 'unanswered-request',
+        message: 'The last turn needed an answer or an approval that nobody can give on this Host. Answer in the chat and ask to continue the goal.',
+      })
+      return
+    }
     // A round started while descendants progress would only wait for them.
     // Every goal mutation requests a checkpoint, so passing the recheck
     // proves this goal view is still current.
@@ -342,13 +378,24 @@ export function apply(ctx: Context): void {
       const agent = ctx.agents.get(session.id)
       if (agent === undefined || agent.session !== session) return
       const state = stateFor(agent)
+      if (launchRequiresTenantAdmission() && isUnansweredRequest(event)) state.unanswered = true
       switch (event.type) {
+        case 'turn/start':
+          state.unanswered = false
+          state.waiting = undefined
+          return
         case 'user/message':
+          // The user wrote while the turn was still running, so the next round can go on from that.
+          if (event.data.source.kind === 'user') state.unanswered = false
           if (state.attempt !== undefined && event.data.id === state.attempt.messageId) {
             state.attempt.phase = 'admitted'
           }
           return
         case 'turn/end':
+          if (state.unanswered) {
+            const goal = currentGoal(state)
+            if (drivable(goal)) state.waiting = goalRef(goal)
+          }
           if (event.data.reason.kind === 'max-tokens') {
             disarm(state)
             return

@@ -1,0 +1,68 @@
+/**
+ * On a Host launched for an organization a goal starts no round after a request nobody could answer
+ * (harness-control#2908). The marker is set before any import below is evaluated.
+ */
+import { describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => { process.env.WORKAIN_TENANT_ADMISSION = '1' })
+
+import { goalRef, drive, ENDED } from './unanswered-fixture.ts'
+
+describe('a goal on a Host launched for an organization', () => {
+  it.each(['question', 'approval'] as const)('is blocked after an unanswered %s', async (kind) => {
+    const goal = await drive([session => ENDED[kind](session)])
+    expect(await goal.settled()).toEqual({ rounds: 1, code: 'unanswered-request' })
+  })
+
+  it.each([
+    ['a request somebody refused', (session: Parameters<typeof ENDED.approval>[0]) => ENDED.approval(session, 'rejected')],
+    ['a question somebody dismissed', (session: Parameters<typeof ENDED.approval>[0]) => ENDED.question(session, 'ASK_CANCELLED')],
+    ['a refusal no answer could lift', ENDED.refusal],
+  ])('goes on after %s', async (_name, step) => {
+    const goal = await drive([(session) => { step(session) }])
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+
+  it('goes on when the user writes before the turn ends', async () => {
+    const goal = await drive([(session, agent) => {
+      ENDED.question(session)
+      ENDED.answered(session, agent)
+    }])
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+
+  it('goes on after somebody resumes it, and stops again at the next unanswered request', async () => {
+    const goal = await drive([session => ENDED.question(session), session => ENDED.question(session)])
+    expect(await goal.settled()).toEqual({ rounds: 1, code: 'unanswered-request' })
+    goal.ctx.goals.resume(goal.agent, goalRef(goal))
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'unanswered-request' })
+  })
+
+  it('does not stop again for a request of an earlier round', async () => {
+    const goal = await drive([session => ENDED.question(session)])
+    await goal.settled()
+    goal.ctx.goals.resume(goal.agent, goalRef(goal))
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+
+  it('goes on after a turn the user started in the meantime', async () => {
+    const goal = await drive([(session, agent) => {
+      ENDED.question(session)
+      ENDED.answeredNext(session, agent)
+    }])
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+
+  it('goes on when somebody pauses it before it is blocked and resumes it later', async () => {
+    const goal = await drive([session => ENDED.question(session)])
+    const stop = goal.ctx.on('agent/status', ({ status }) => {
+      if (status !== 'idle') return
+      stop()
+      goal.ctx.goals.pause(goal.agent, goalRef(goal))
+    })
+    await vi.waitFor(() => { expect(goal.ctx.goals.get(goal.agent)?.phase).toBe('paused') })
+    await goal.agent.whenIdle()
+    goal.ctx.goals.resume(goal.agent, goalRef(goal))
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+})

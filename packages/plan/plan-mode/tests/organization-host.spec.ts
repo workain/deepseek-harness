@@ -33,7 +33,7 @@ it('sends the user to the plan mode switch, and leaves plan mode only when a per
   expect(result.content).toEqual([{
     type: 'text',
     text: 'Error: the plan was not reviewed. Nobody can answer such requests on this Host. Do not present the plan with this tool again. '
-      + 'Write the plan in your chat text, ask the user to switch plan mode off on the page, end your turn and wait. '
+      + 'Write the plan in your chat text, ask for an organization admin to switch plan mode off on the page, end your turn and wait. '
       + 'This is not a yes, and a yes in the chat does not leave plan mode: only that switch does. '
       + 'If you are working on a goal, its automatic next round is not an answer: do not ask again there, '
       + 'and report the goal as blocked by this as soon as update_goal accepts it.',
