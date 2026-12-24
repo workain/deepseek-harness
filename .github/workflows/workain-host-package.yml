@@ -266,6 +266,15 @@ jobs:
           retention-days: 90
           compression-level: 0
 
+      # The suite skips itself when a bundle it needs is missing, also when a bundle was only renamed. After a
+      # full build nothing may be missing, so a skipped test counts as a failure here.
+      - name: Built-library test of the web client connection
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run --config vitest.e2e.config.ts --retry=0 --reporter=default --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/built-lib.json" packages/api/remotes/tests/built-lib.e2e.ts
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("passed",r.numPassedTests,"of",r.numTotalTests);process.exit(r.numTotalTests>0&&r.numPassedTests===r.numTotalTests?0:1)' "$RUNNER_TEMP/built-lib.json"
+
       - name: Publish GitHub prerelease
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
         env:
