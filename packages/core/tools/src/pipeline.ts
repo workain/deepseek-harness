@@ -4,6 +4,7 @@ import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { unansweredRequestGuidance } from '@deepseek-ai/dsh-launch-environment'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { assertNever, deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -473,7 +474,7 @@ export class ToolExecutionPipeline {
         approvalCancelled: true,
       }
       case 'unavailable': return {
-        decision: approvalDenial(`tool "${exec.name}" requires approval, but no approval channel is available`, APPROVAL_UNAVAILABLE),
+        decision: approvalDenial(`tool "${exec.name}" requires approval, but no approval channel is available${unansweredRequestGuidance('approval')}`, APPROVAL_UNAVAILABLE),
         approvalCancelled: false,
       }
       default: return assertNever(outcome, 'ApprovalOutcome')

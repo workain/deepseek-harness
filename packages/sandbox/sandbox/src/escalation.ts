@@ -17,6 +17,7 @@
  */
 
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import { unansweredRequestGuidance } from '@deepseek-ai/dsh-launch-environment'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { admittedSandboxMode, fullAccessAvailable } from './full-access.ts'
 import { escalationDisplayReason } from './locales.ts'
@@ -266,7 +267,7 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
       throw new SandboxEscalationError(`approval for escalating to "${mode}" was cancelled`, 'SANDBOX_ESCALATION_CANCELLED')
     case 'unavailable':
       throw new SandboxEscalationError(
-        `sandbox escalation to "${mode}" requires approval, but no approval channel is available`,
+        `sandbox escalation to "${mode}" requires approval, but no approval channel is available${unansweredRequestGuidance('approval')}`,
         'SANDBOX_ESCALATION_UNAVAILABLE',
       )
     default: return assertNever(outcome, 'EscalationOutcome')
