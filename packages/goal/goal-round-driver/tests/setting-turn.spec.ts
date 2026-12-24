@@ -149,6 +149,16 @@ describe('a goal round names', () => {
     expect(await ctx.goals.attribution(agent, ctx.goals.get(agent)!)).toEqual({ setBy: by('alice', 'bob') })
   })
 
+  it('those who set it before it was blocked, and the person who resumed it', async () => {
+    const { ctx, create } = await start({ drive: false })
+    const agent = await create()
+    let ref: GoalRef = as(ctx, 'alice').goals.create(agent, { objective: 'Finish' })
+    ref = as(ctx, 'carol').goals.edit(agent, ref, { objective: 'Finish all' })
+    ref = ctx.goals.block(agent, ref, { code: 'unanswered-request', message: 'Nobody can answer.' })
+    as(ctx, 'bob').goals.resume(agent, ref)
+    expect(await ctx.goals.attribution(agent, ctx.goals.get(agent)!)).toEqual({ setBy: by('alice', 'carol', 'bob') })
+  })
+
   it('nobody when the owner or code inside the process set it', async () => {
     const { ctx, create } = await start()
     const agent = await create()
