@@ -3630,7 +3630,7 @@ export type PythonEnvironment = 'workspace-dependencies' | 'user'
 
 ## `@deepseek-ai/dsh-spill-local`
 
-- `source`: [`packages/spill/spill-local/src/index.ts:31`](../packages/spill/spill-local/src/index.ts)
+- `source`: [`packages/spill/spill-local/src/index.ts:32`](../packages/spill/spill-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config (all optional — `static Config` supplies the defaults). */
@@ -3638,7 +3638,9 @@ export interface Config {
   /**
    * Root directory for spill files. Omitted uses a lazily-created private
    * (0700) per-process directory under the OS temp dir — the safe default for
-   * a local deployment. Set it to keep spill files under a known location.
+   * a local deployment. Set it to keep spill files under a known location, for
+   * example one that sandboxed commands cannot write. A root that is a symbolic
+   * link when the plugin loads is followed; a link that appears later is refused.
    */
   root?: string
   /**
@@ -3662,7 +3664,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-spill-policy`
 
 - `inject`: `tools`
-- `source`: [`packages/spill/spill-policy/src/index.ts:26`](../packages/spill/spill-policy/src/index.ts)
+- `source`: [`packages/spill/spill-policy/src/index.ts:27`](../packages/spill/spill-policy/src/index.ts)
 
 ```ts config-catalog
 /** Optional result-retention budget. */
@@ -4024,6 +4026,35 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-spawn-in-process -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-subprocess-local -->
+<a id="deepseek-aidsh-subprocess-local"></a>
+
+## `@deepseek-ai/dsh-subprocess-local`
+
+- `source`: [`packages/subprocess/subprocess-local/src/index.ts:76`](../packages/subprocess/subprocess-local/src/index.ts)
+
+```ts config-catalog
+/** Plugin config; every field is optional. */
+export interface Config {
+  /**
+   * Directory for the complete output of commands whose output is shortened.
+   * Omitted uses a private folder per process under the OS temp dir, which
+   * sandboxed commands can write. Each process keeps its files in a private
+   * folder of its own here. A symbolic link in place of the directory, or a
+   * directory other users can change, is refused: commands run, and their
+   * output stays shortened without a stored copy.
+   */
+  outputDirectory?: string
+  /**
+   * Age in days after which output files in `outputDirectory` are deleted, once
+   * at startup. Defaults to `30`; `0` disables it. Without `outputDirectory`
+   * nothing is deleted.
+   */
+  cleanupPeriodDays?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-subprocess-local -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-system-prompt -->
 <a id="deepseek-aidsh-system-prompt"></a>
@@ -5344,7 +5375,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-settings` | `configEditor` · `profileContext` | [`packages/settings/settings/src/index.ts`](../packages/settings/settings/src/index.ts) |
 | `@deepseek-ai/dsh-skill-badge` | `skills` | [`packages/experimental/skill-badge/src/index.ts`](../packages/experimental/skill-badge/src/index.ts) |
 | `@deepseek-ai/dsh-storage` | — | [`packages/storage/storage/src/index.ts`](../packages/storage/storage/src/index.ts) |
-| `@deepseek-ai/dsh-subprocess-local` | — | [`packages/subprocess/subprocess-local/src/index.ts`](../packages/subprocess/subprocess-local/src/index.ts) |
 | `@deepseek-ai/dsh-subprocess-ssh` | `ssh` | [`packages/ssh/subprocess-ssh/src/index.ts`](../packages/ssh/subprocess-ssh/src/index.ts) |
 | `@deepseek-ai/dsh-terminal` | — | [`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts) |
 | `@deepseek-ai/dsh-tool-call-timeout-policy` | `tools` | [`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts) |

@@ -81,6 +81,16 @@ describe('roles overlay against harness-control\'s launcher scan', () => {
     expect(names.filter(name => !tree.has(name))).toEqual([])
   })
 
+  it('keeps complete output in the Host\'s own folder, on the base bundle\'s rows (hc#2975)', () => {
+    const base = readFileSync(`${PACKAGES}bundle/base/cordis.patch.yml`, 'utf8')
+    const overlay = load(text, { schema: entryListSchema }) as { id?: string; config?: Record<string, unknown> }[]
+    for (const [id, field] of [['subprocess', 'outputDirectory'], ['spill-local', 'root']] as const) {
+      expect(rows(load(base, { schema: entryListSchema })).filter(row => row.id === id)).toHaveLength(1)
+      const [row] = overlay.filter(entry => entry.id === id)
+      expect(JSON.stringify(row?.config?.[field])).toContain("dshHomePath('cache', ")
+    }
+  })
+
   it('mounts none of the packages released on their own (harness-control#2443 S6)', () => {
     // Their own bundle patches mount them, under these ids; an overlay row too would mount them twice.
     // S6b: the organization-admin plugin and the UI kit its client requires.

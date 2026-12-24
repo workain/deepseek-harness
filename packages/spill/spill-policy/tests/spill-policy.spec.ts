@@ -25,7 +25,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { PostToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
+import { SpillLocator, SpillRefusedError, SpillStore } from '@deepseek-ai/dsh-spill'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
 import * as SpillPolicy from '@deepseek-ai/dsh-spill-policy'
 import NodeRuntime, { type Config as NodeRuntimeConfig } from '@deepseek-ai/dsh-ptc-runtime-node'
@@ -65,11 +65,13 @@ const testToolSignal = new AbortController().signal
 class StubStore extends SpillStore {
   saves: SaveTextSpill[] = []
   fail = false
+  refuse = false
   /** Per-save hang hook: each call awaits the returned promise before completing. */
   gate: (() => Promise<void>) | undefined
 
   async saveText(input: SaveTextSpill): Promise<SpillRef> {
     if (this.fail) throw new Error('disk full')
+    if (this.refuse) throw new SpillRefusedError('the folder was replaced')
     await this.gate?.()
     this.saves.push(input)
     return {
@@ -513,6 +515,20 @@ describe('best-effort fallback', () => {
     expect(textOf(result.content)).toBe('x'.repeat(1000))
     expect(result.isError).toBe(false)
     expect(warn).toHaveBeenCalled()
+  })
+
+  it('shortens the result without a path when the backend refuses its folder', async () => {
+    const { ctx, spill } = await setup({ maxInlineTokens: 60 })
+    spill!.refuse = true
+    const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    ctx.tools.register(textTool('big', 'x'.repeat(1000)))
+    const result = await executeToolFixture(ctx, exec('big'))
+    const text = textOf(result.content)
+    expect(text.length).toBeLessThan(400)
+    expect(text).toMatch(/\(Omitted \d+ bytes\. The full result could not be stored\.\)$/)
+    expect(result.isError).toBe(false)
+    expect(error).toHaveBeenCalledOnce()
+    expect(error.mock.calls[0]![0]).toContain('the folder was replaced')
   })
 
   it('keeps the original result when no spill backend is loaded', async () => {
