@@ -52,6 +52,8 @@ HTTPS cookie 名称与签名 audience 包含 `https:` scheme，因此即使 host
 
 以任意值（包括空值）设置 `WORKAIN_TENANT_ADMISSION` 环境变量启动的 Host 是多租户 Host。Connection 在启动时首次加载其模块时锁定该变量一次，之后从环境中删除它并重新加载 Connection 不会改变结果。此类启动从不接纳 owner：在没有注册 principal resolver 时（例如身份插件已安装但未运行），`admit()`、`admitIndex()`、`authorizeIndex()`、启动令牌交换和 `/connect` 都返回 401，而不接受 owner cookie。注册 resolver 后由它单独决定，`/connect` 仍返回 401，因此永远不会创建 owner API Peer。未设置该变量的启动保持单 owner 准入。
 
+`ctx.connection.endPeers(matches, { transfers })` 结束经 principal resolver 准入的 Peer，例如某人失去访问权限时：其流停止，所有标签页中的 WebSocket 关闭，进行中的 HTTP 请求被切断，效果与浏览器离开相同。这些 Peer 已启动的工作（例如 agent turn）继续运行。`transfers: 'finish'` 会放过仍在发送请求体或已开始接收响应的请求。该调用不拒绝任何人：下一个请求会重新解析，因此仍有访问权限的调用方会重新连接，而 resolver 必须拒绝已失去权限的调用方。
+
 通过认证的共享 HTTP 请求在传输请求体之前经过 `connection/request` waterfall。监听器可以拒绝新请求，或等待 `next()` 直到响应完成；释放所属 fiber 会移除准入行为。Desktop 使用此扩展点，在已批准的安装期间锁住新的 API 工作，而不取消已接纳的工作。客户端断开会中止处理函数的信号；桥接器停止写入 socket，并排空剩余响应块。WebSocket 流仍由 API Gateway 负责。
 
 <a id="connection-generation"></a>

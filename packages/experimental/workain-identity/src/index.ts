@@ -32,10 +32,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionTrustRequest, PeerPrincipalResolver } from '@deepseek-ai/dsh-client-connection'
 import { tenantIdentityKey, type TenantPrincipal, type TenantRole } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import z from '@deepseek-ai/schemastery'
+import { Access } from './access.ts'
 import { parseHostKey, verifyAssertion, type HostKey, type VerifiedAssertion } from './assertion.ts'
 import { LAST_SEEN_FILE, lastSeenFile } from './last-seen-file.ts'
-import { personSinceReader, POLICY_FILE } from './person-since.ts'
+import { membersReader } from './members.ts'
+import { personSinceReader } from './person-since.ts'
 import { People, type CurrentRole, type PersonRef } from './people.ts'
+import { POLICY_FILE } from './policy-file.ts'
 import { observeWrittenMessages } from './written-messages.ts'
 
 export {
@@ -97,10 +100,28 @@ declare module '@deepseek-ai/cordis' {
 export interface Config {
   /** Absolute path of the key file the gateway writes before launch: `DSH_HOME/.workain/identity.key`. */
   readonly keyFile: string
+  /** How often open connections are compared with the members list, in milliseconds. Default: 1000. */
+  readonly accessCheckMs?: number
+  /**
+   * How long a members list written within this time after an assertion must stand before it counts against that
+   * assertion, in milliseconds. It covers a list put together just before the person was added. Default: 5000.
+   */
+  readonly membersSettleMs?: number
+  /** How long a connection lasts without a new assertion for its person, in milliseconds. Default: 15 minutes. */
+  readonly maxUnconfirmedMs?: number
 }
+
+/** The configuration after the schema supplied every default. */
+type ResolvedConfig = Required<Config>
+
+/** Longest delay Node's timers take. */
+const MAX_TIMER_MS = 2_147_483_647
 
 export const Config: z<Config> = z.object({
   keyFile: z.string().required(),
+  accessCheckMs: z.natural().min(1).max(MAX_TIMER_MS).default(1000),
+  membersSettleMs: z.natural().default(5000),
+  maxUnconfirmedMs: z.natural().min(1).default(15 * 60 * 1000),
 })
 
 /**
@@ -133,7 +154,8 @@ function header(headers: ConnectionTrustRequest['headers'], name: string): strin
  * @param hostKey - this launch's key, or `undefined` to refuse every request.
  * @param nowSeconds - clock, in Unix seconds.
  * @param onRefusal - observer of each refusal's cause, for logging.
- * @param onVerified - observer of each verified assertion.
+ * @param onVerified - observer of each admitted assertion, with the role it was admitted with.
+ * @param decide - the role to admit a verified assertion with, or `undefined` to refuse it.
  * @returns the resolver to register.
  */
 export function createResolver(
@@ -141,6 +163,7 @@ export function createResolver(
   nowSeconds: () => number,
   onRefusal: (cause: string) => void = () => {},
   onVerified: (assertion: VerifiedAssertion) => void = () => {},
+  decide: (assertion: VerifiedAssertion) => VerifiedAssertion['role'] | undefined = assertion => assertion.role,
 ): PeerPrincipalResolver {
   return (request) => {
     if (hostKey === undefined) {
@@ -152,7 +175,12 @@ export function createResolver(
       onRefusal(result.refusal)
       return { rejection: 401 }
     }
-    const { assertion } = result
+    const role = decide(result.assertion)
+    if (role === undefined) {
+      onRefusal('no-longer-a-member')
+      return { rejection: 401 }
+    }
+    const assertion = { ...result.assertion, role }
     const principal: TenantPrincipal = {
       kind: 'tenant',
       tenantId: assertion.organizationId,
@@ -163,8 +191,13 @@ export function createResolver(
     onVerified(assertion)
     // The role is part of the Peer key, so a role change admits the next request as a new Peer
     // instead of reusing one whose access snapshot was computed for the old role.
-    return { principal, peerKey: `${tenantIdentityKey(principal)}:${assertion.role}` }
+    return { principal, peerKey: peerKeyOf(principal, role) }
   }
+}
+
+/** The Peer key of one person in one role. */
+function peerKeyOf(person: PersonRef, role: VerifiedAssertion['role']): string {
+  return `${tenantIdentityKey(person)}:${role}`
 }
 
 /** Read the key file; `undefined` with a logged cause when it is missing or invalid. */
@@ -200,11 +233,34 @@ export function apply(ctx: Context, config: Config): void {
   } satisfies WorkainIdentity))
   if (people !== undefined) observeWrittenMessages(ctx, (author, timeMs) => { people.wrote(author, timeMs) })
   ctx.inject(['connection'], (scope) => {
+    const access = hostKey === undefined ? undefined : watchAccess(scope, config as ResolvedConfig, hostKey.organizationId)
     const resolver = createResolver(hostKey, () => Math.floor(Date.now() / 1000), (cause) => {
       scope.logger.debug(`workain-identity: refused a request (${cause})`)
-    }, (assertion) => { people?.verified(assertion) })
+    }, (assertion) => { people?.verified(assertion) }, access && (assertion => access.admit(assertion)))
     scope.effect(() => scope.connection.registerPrincipalResolver(resolver), 'workain-identity: principal resolver')
   })
+}
+
+/** End the connections of people who lost access or got another role, for as long as `scope` lives. */
+function watchAccess(scope: Context, config: ResolvedConfig, organizationId: string): Access {
+  const access = new Access(
+    membersReader(join(dirname(config.keyFile), POLICY_FILE), (cause) => {
+      scope.logger.warn(`workain-identity: the agent policy file is ${cause}; the last good members list stays in use`)
+    }),
+    (subjectId, role) => peerKeyOf({ tenantId: organizationId, subjectId }, role),
+    (peerKeys, cause) => {
+      const ended = scope.connection.endPeers(({ peerKey }) => peerKeys.has(peerKey), { transfers: cause === 'changed' ? 'end' : 'finish' })
+      if (ended > 0) scope.logger.info(`workain-identity: ended the connections of ${ended} admitted caller(s) (${cause})`)
+    },
+    { settleMs: config.membersSettleMs, maxUnconfirmedMs: config.maxUnconfirmedMs },
+    { now: () => Date.now(), elapsed: () => performance.now() },
+  )
+  scope.effect(() => {
+    const timer = setInterval(() => { access.check() }, config.accessCheckMs)
+    timer.unref()
+    return () => { clearInterval(timer) }
+  }, 'workain-identity: access check')
+  return access
 }
 
 export const name = 'workain-identity'

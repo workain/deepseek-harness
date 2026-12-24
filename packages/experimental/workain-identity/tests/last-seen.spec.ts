@@ -5,7 +5,7 @@ import {
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { describe, expect, it } from 'vitest'
-import { MAX_POLICY_BYTES } from '../src/person-since.ts'
+import { MAX_POLICY_BYTES } from '../src/policy-file.ts'
 import { ANNA, at, BORIS, clock, DAY, home, host, HOUR, T0 } from './host.ts'
 
 const MS = 1000
@@ -250,7 +250,7 @@ describe('last-seen.json', () => {
     ['missing', undefined, 'missing'],
     ['torn', '{"v":1,"ws":"3","since":17', 'not JSON'],
     ['of another shape', '{"v":1,"ws":"3","since":1,"seen":{"7":"yesterday"}}', 'not a last-seen record'],
-    ['of another organization', `{"v":1,"ws":"4","since":1,"seen":{"7":1}}`, 'of another organization'],
+    ['of another organization', '{"v":1,"ws":"4","since":1,"seen":{"7":1}}', 'of another organization'],
     ['started far in the future', `{"v":1,"ws":"3","since":${(T0 + 9 * DAY) * MS},"seen":{}}`, 'ahead of the clock'],
   ])('that is %s is logged and started anew, so nobody counts as absent, also after another restart', async (_case, text, cause) => {
     const files = home()

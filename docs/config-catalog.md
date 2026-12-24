@@ -222,7 +222,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-gateway`
 
 - `inject`: `typert` · `remoteAccess`
-- `source`: [`packages/api/gateway/src/index.ts:158`](../packages/api/gateway/src/index.ts)
+- `source`: [`packages/api/gateway/src/index.ts:159`](../packages/api/gateway/src/index.ts)
 
 ```ts config-catalog
 /** Gateway transport configuration. */
@@ -498,7 +498,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:97`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:104`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Browser authentication, request limits, and connection recovery configuration. */
@@ -1582,7 +1582,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-experimental-tenancy`
 
 - `inject`: `remoteAccess`
-- `source`: [`packages/experimental/tenancy/src/index.ts:36`](../packages/experimental/tenancy/src/index.ts)
+- `source`: [`packages/experimental/tenancy/src/index.ts:38`](../packages/experimental/tenancy/src/index.ts)
 
 ```ts config-catalog
 /** Deployment policy for tenant separation. */
@@ -1762,7 +1762,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-goal`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/goal/goal/src/index.ts:168`](../packages/goal/goal/src/index.ts)
+- `source`: [`packages/goal/goal/src/index.ts:170`](../packages/goal/goal/src/index.ts)
 
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
@@ -2836,7 +2836,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-plan-mode`
 
 - `inject`: `tools` · `systemPrompt` · `sessionProjections` · `agents`
-- `source`: [`packages/plan/plan-mode/src/index.ts:67`](../packages/plan/plan-mode/src/index.ts)
+- `source`: [`packages/plan/plan-mode/src/index.ts:68`](../packages/plan/plan-mode/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-owned plan guidance. */
@@ -3177,7 +3177,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:80`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:82`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -5079,6 +5079,85 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-webhook-github -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workain-identity -->
+<a id="deepseek-aidsh-workain-identity"></a>
+
+## `@deepseek-ai/dsh-workain-identity`
+
+- `inject`: `connection`
+- `source`: [`packages/experimental/workain-identity/src/index.ts:100`](../packages/experimental/workain-identity/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration. */
+export interface Config {
+  /** Absolute path of the key file the gateway writes before launch: `DSH_HOME/.workain/identity.key`. */
+  readonly keyFile: string
+  /** How often open connections are compared with the members list, in milliseconds. Default: 1000. */
+  readonly accessCheckMs?: number
+  /**
+   * How long a members list written within this time after an assertion must stand before it counts against that
+   * assertion, in milliseconds. It covers a list put together just before the person was added. Default: 5000.
+   */
+  readonly membersSettleMs?: number
+  /** How long a connection lasts without a new assertion for its person, in milliseconds. Default: 15 minutes. */
+  readonly maxUnconfirmedMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-identity -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workain-org-scope -->
+<a id="deepseek-aidsh-workain-org-scope"></a>
+
+## `@deepseek-ai/dsh-workain-org-scope`
+
+- `inject`: `tenantScope` · `tenantBindings` · `workainIdentity`
+- `source`: [`packages/experimental/workain-org-scope/src/index.ts:90`](../packages/experimental/workain-org-scope/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration. */
+export interface Config {
+  /** Interval of the full rebuild, in ms; must be shorter than tenancy's `scopeMaxAgeMs`. */
+  readonly refreshMs: number
+  /**
+   * Directories of the organization, besides its existing workspaces, under which an admin may create
+   * folders and workspaces (harness-control#2270), e.g. the organization's project directory.
+   */
+  readonly workspaceRoots: string[]
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-org-scope -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workain-usage-emitter -->
+<a id="deepseek-aidsh-workain-usage-emitter"></a>
+
+## `@deepseek-ai/dsh-workain-usage-emitter`
+
+- `inject`: `sessions`
+- `source`: [`packages/experimental/workain-usage-emitter/src/index.ts:37`](../packages/experimental/workain-usage-emitter/src/index.ts)
+
+```ts config-catalog
+/** Deployment configuration. */
+export interface Config {
+  /** harness-control base URL (`WORKAIN_HC_URL`); unset or empty keeps the emitter inert. */
+  readonly hcUrl?: string
+  /** The launch key file: `DSH_HOME/.workain/identity.key`. */
+  readonly keyFile: string
+  /** Spool directory: `DSH_HOME/.workain/usage-spool`. */
+  readonly spoolDir: string
+  /** How often buffered records are spooled and the spool is sent, ms. */
+  readonly flushMs: number
+  /** Most records kept in the spool; the oldest are dropped beyond it. */
+  readonly maxSpoolRecords: number
+  /** Oldest spooled record kept, ms. */
+  readonly maxSpoolAgeMs: number
+  /** Most records per request. */
+  readonly batchRecords: number
+  /** Timeout of one request, ms. */
+  readonly requestTimeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-usage-emitter -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-workflow-ptc -->
 <a id="deepseek-aidsh-workflow-ptc"></a>
