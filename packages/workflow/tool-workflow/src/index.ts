@@ -17,6 +17,7 @@ import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { agentWordsOnOneLine, escapeJsonLineEnds } from '@deepseek-ai/dsh-subagent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JobId, JobOutcome, JobToolCall } from '@deepseek-ai/dsh-jobs'
 import type { Session, SessionEventMap } from '@deepseek-ai/dsh-session'
@@ -214,7 +215,8 @@ function stopReasonError(result: WorkflowResult): string | undefined {
  * run carries the rendered return value as the job's result; a
  * cancelled run leaves the detail to the registry's kill-reason merge (the
  * cancel reason it forwarded is the same string); an errored run fails with
- * the script's failure message.
+ * the script's failure message, on one line: it can quote a member agent, and
+ * the completion notice shows it to the owner as a user-role message.
  */
 function jobOutcomeOf(result: WorkflowResult, name: string, maxChars: number): JobOutcome {
   switch (result.stopReason) {
@@ -227,7 +229,7 @@ function jobOutcomeOf(result: WorkflowResult, name: string, maxChars: number): J
     case 'cancelled':
       return { status: 'killed' }
     case 'error':
-      return { status: 'failed', detail: result.error ?? 'unknown error' }
+      return { status: 'failed', detail: agentWordsOnOneLine(result.error ?? 'unknown error') }
     /* v8 ignore start -- defensive: WorkflowStopReason is a closed union, exhaustive by construction; a future variant fails here loudly */
     default:
       return { status: 'failed', detail: `workflow run ended abnormally (${String(result.stopReason satisfies never)})` }
@@ -238,7 +240,7 @@ function jobOutcomeOf(result: WorkflowResult, name: string, maxChars: number): J
 /** Render the run's outcome text: the meta name, agent count, and the JSON value (capped). */
 function renderResult(name: string, agentsStarted: number, value: JsonValue, maxChars: number): string {
   // The engine returns JSON data (null for a valueless script), so stringify never yields undefined.
-  const rendered = JSON.stringify(value, null, 2)
+  const rendered = escapeJsonLineEnds(JSON.stringify(value, null, 2))
   const clipped = rendered.length > maxChars
     ? `${rendered.slice(0, maxChars)}\n… [truncated: ${rendered.length - maxChars} more characters]`
     : rendered

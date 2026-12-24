@@ -80,7 +80,7 @@ export * from './out-of-process.ts'
 export { AssistantOutputFold, finalAssistantOutput } from './assistant-output.ts'
 export { SubagentRunId } from './types.ts'
 export { ROOT_AGENT_NAME } from './names.ts'
-export { agentWordsOnOneLine } from './agent-words.ts'
+export { agentWordsOnOneLine, escapeJsonLineEnds } from './agent-words.ts'
 export type {
   ContinuableCreateRequest,
   ContinuableCreateSpec,

@@ -35,14 +35,23 @@ export function agentWordsOnOneLine(text: string): string {
 }
 
 /**
- * Mark a JSON value written by another agent, on one line. JSON itself leaves
- * U+0085, U+2028, and U+2029 unescaped; escaping them keeps the JSON parseable.
+ * Escape the line endings that JSON itself leaves as they are: U+0085, U+2028,
+ * and U+2029. Outside its strings JSON never contains them.
+ * @param json - serialized JSON whose strings another agent may have written.
+ * @returns JSON that parses to the same value.
+ */
+export function escapeJsonLineEnds(json: string): string {
+  return json.replace(/[\u0085\u2028\u2029]/gu, end =>
+    `\\u${end.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/**
+ * Mark a JSON value written by another agent, on one line.
  * @param value - JSON-compatible value whose author is not the Host.
  * @returns `> ` followed by JSON that parses to the same value.
  */
 export function markAgentJson(value: unknown): string {
-  return MARK + JSON.stringify(value).replace(/[\u0085\u2028\u2029]/gu, end =>
-    `\\u${end.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return MARK + escapeJsonLineEnds(JSON.stringify(value))
 }
 
 /**
