@@ -1,5 +1,6 @@
 /** Host registry and HTTP adapter for generic Connection RPC channels. */
 
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { PeerId, PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
@@ -16,6 +17,8 @@ import { API_PATH } from './api-path.ts'
 import type { BrowserAuth } from './browser-auth.ts'
 import { Peer } from './peer.ts'
 import type {
+  AdmittedPeer,
+  EndPeersOptions,
   PeerAdmission,
   ConnectionAdmission,
   ConnectionIndexRequest,
@@ -43,6 +46,12 @@ const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
 interface PeerRecord {
   readonly peer: Peer
   ownsSocket: boolean
+}
+
+/** One HTTP request a Peer is being served; see {@link HostConnectionService.whileInProgress}. */
+interface RequestInProgress {
+  readonly request: Pick<IncomingMessage, 'complete'>
+  readonly response: Pick<ServerResponse, 'headersSent' | 'destroy'>
 }
 
 interface ConnectionRpcInterceptor {
@@ -84,6 +93,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
   private principalResolver: PeerPrincipalResolver | undefined
   /** One Peer per resolved caller key, so a caller's streams and interactions stay one Peer. */
   private readonly tenantPeers = new Map<string, Peer>()
+  /** HTTP requests being served, by Peer; an entry leaves the set when its request settles. */
+  private readonly inProgress = new Map<PeerScope, Set<RequestInProgress>>()
   /**
    * This launch is a multi-tenant Host (harness-control#2443 N1): a principal resolver is required,
    * and no request is ever admitted as the owner. Without one registered -- the identity plugin is
@@ -222,6 +233,44 @@ export class HostConnectionService extends Service implements HostConnectionHand
       }
     }, 'client-connection: principal resolver')
     return () => { void dispose() }
+  }
+
+  endPeers(matches: (peer: AdmittedPeer) => boolean, options: EndPeersOptions): number {
+    const ended = [...this.tenantPeers].filter(([peerKey, peer]) => matches({ principal: peer.principal, peerKey }))
+    for (const [peerKey, peer] of ended) {
+      // Removed first: admission returns whatever is in the map, and a disposed Peer there would lock its caller out.
+      this.tenantPeers.delete(peerKey)
+      for (const { request, response } of this.inProgress.get(peer) ?? []) {
+        const transferring = !request.complete || response.headersSent
+        if (options.transfers === 'end' || !transferring) response.destroy()
+      }
+      peer.dispose().catch((error: unknown) => {
+        this.owner.logger.warn('client-connection: cleaning up an ended Peer failed')
+        this.owner.logger.warn(error)
+      })
+    }
+    return ended.length
+  }
+
+  /**
+   * Serve one admitted HTTP request, so that {@link endPeers} can cut it off.
+   * @param peer - the Peer the request was admitted as.
+   * @param request - the request.
+   * @param response - its response; destroyed when the Peer is ended.
+   * @param serve - answers the request.
+   */
+  async whileInProgress(
+    peer: PeerScope, request: RequestInProgress['request'], response: RequestInProgress['response'], serve: () => Promise<void>,
+  ): Promise<void> {
+    const entry: RequestInProgress = { request, response }
+    const entries = this.inProgress.get(peer) ?? new Set()
+    this.inProgress.set(peer, entries.add(entry))
+    try {
+      await serve()
+    } finally {
+      entries.delete(entry)
+      if (entries.size === 0) this.inProgress.delete(peer)
+    }
   }
 
   /** Create one in-process Peer owned by the Context that read this service. */
@@ -422,7 +471,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
           res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
           return
         }
-        await bridge(req, res, fetchHandler, admission.peer)
+        await this.whileInProgress(admission.peer, req, res, () => bridge(req, res, fetchHandler, admission.peer))
       },
     }
     return owner.effect(
