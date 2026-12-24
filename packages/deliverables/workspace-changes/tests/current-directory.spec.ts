@@ -12,6 +12,7 @@ import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import * as StrReplaceEditor from '@deepseek-ai/dsh-tool-str-replace-editor'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as WorkspaceChanges from '../src/index.ts'
+import { mountFilePolicy } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -33,6 +34,7 @@ it.each(['write', 'edit', 'str_replace_editor'] as const)('captures the resolved
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(ToolFs)
   await ctx.plugin(StrReplaceEditor)
+  await mountFilePolicy(ctx)
   await ctx.plugin(WorkspaceChanges)
   const args = name === 'write'
     ? { file_path: 'witness.txt', content: 'after\n' }
@@ -72,6 +74,7 @@ it('delegates filesystem intents without a recorded tool actor and preserves a r
   cleanups.push(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(LocalSubprocessRuntime)
+  await mountFilePolicy(ctx)
   await ctx.plugin(WorkspaceChanges)
   const target = await ctx.fs.resolve('witness.txt')
   const bare = vi.fn(() => undefined)

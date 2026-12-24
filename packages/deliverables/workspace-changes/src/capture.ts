@@ -5,7 +5,8 @@
  * survive later edits without depending on git.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, open, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, mkdir, open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Bytes git inspects for a NUL byte before treating content as binary. */
@@ -15,7 +16,7 @@ const BINARY_PROBE_BYTES = 8000
 export type Capture =
   /** No file at the path. */
   | { kind: 'absent' }
-  /** A regular file larger than the configured cap; its content is not stored. */
+  /** A regular file larger than the configured cap, or one the storage limit has no room for; its content is not stored. */
   | { kind: 'oversized' }
   /** A stored copy, named by the SHA-1 of its bytes. */
   | { kind: 'file'; file: string; binary: boolean }
@@ -32,13 +33,17 @@ function isMissing(error: unknown): boolean {
  * @param absolute - canonical absolute path of the file.
  * @param directory - directory holding content-addressed copies; created when missing.
  * @param maxBytes - inclusive byte cap on a stored copy.
+ * @param reserve - claims storage for a new copy; a refusal leaves the file unread, like one beyond the cap.
  * @returns the capture, or undefined for a path that is neither absent nor a regular file.
  * @throws when the path cannot be opened or read for a reason other than absence, or the copy cannot be written.
  */
-export async function captureFile(absolute: string, directory: string, maxBytes: number): Promise<Capture | undefined> {
+export async function captureFile(
+  absolute: string, directory: string, maxBytes: number, reserve: (bytes: number) => boolean = () => true,
+): Promise<Capture | undefined> {
   let handle
   try {
-    handle = await open(absolute, 'r')
+    // Without waiting, so the type check below also decides about a pipe. Windows does not define the flag.
+    handle = await open(absolute, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
   } catch (error: unknown) {
     /* v8 ignore next -- an unopenable present file needs permissions the tests cannot revoke on every host. */
     if (!isMissing(error)) throw error
@@ -61,11 +66,12 @@ export async function captureFile(absolute: string, directory: string, maxBytes:
   }
   const file = join(directory, createHash('sha1').update(bytes).digest('hex'))
   await mkdir(directory, { recursive: true })
-  // Identical content across paths and turns shares one copy; `wx` keeps an existing copy as is.
-  await writeFile(file, bytes, { flag: 'wx' }).catch((error: unknown) => {
-    /* v8 ignore next -- a copy that cannot be written needs a directory the tests cannot make unwritable on every host. */
-    if ((error as { code?: unknown }).code !== 'EEXIST') throw error
-  })
+  // Identical content across paths and turns shares one copy.
+  const stored = await access(file).then(() => true, () => false)
+  if (!stored) {
+    if (!reserve(bytes.length)) return { kind: 'oversized' }
+    await writeFile(file, bytes, { flag: 'wx' })
+  }
   return { kind: 'file', file, binary: bytes.subarray(0, BINARY_PROBE_BYTES).includes(0) }
 }
 

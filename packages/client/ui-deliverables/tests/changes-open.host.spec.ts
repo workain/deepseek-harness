@@ -168,6 +168,13 @@ describe('changed files native open route', () => {
     expect(opener).not.toHaveBeenCalled()
   })
 
+  it('serves the mark of an incomplete list', async () => {
+    const { read, data } = await fixture()
+    expect(await (await read()).json()).not.toHaveProperty('partial')
+    data.partial = true
+    expect(await (await read()).json()).toMatchObject({ turn: 1, partial: true })
+  })
+
   it('refuses opening without a desktop or a verified Host mapping and reports launcher failures', async () => {
     const { ctx, open, opener } = await fixture()
     const desktop = vi.spyOn(ctx.sessionController, 'workspaceDesktop').mockReturnValue({ name: 'desktop', available: false, fileManager: null })
@@ -194,6 +201,8 @@ describe('changed files native open route', () => {
     expect(isChangedFile([])).toBe(false)
     expect(isChangesSummary({ turn: 1, total: 0, added: 0, deleted: 0, files: [] })).toBe(true)
     expect(isChangesSummary({ turn: 1, total: 1, added: 1, deleted: 0, files: [{ path: 'a', display: 'a', added: 1, deleted: 0 }] })).toBe(true)
+    expect(isChangesSummary({ turn: 1, total: 0, added: 0, deleted: 0, files: [], partial: true })).toBe(true)
+    expect(isChangesSummary({ turn: 1, total: 0, added: 0, deleted: 0, files: [], partial: 'yes' })).toBe(false)
     expect(isChangesSummary({ turn: '1', total: 0, added: 0, deleted: 0, files: [] })).toBe(false)
     expect(isChangesSummary({ turn: 0, total: 0, added: 0, deleted: 0, files: [] })).toBe(false)
     expect(isChangesSummary({ turn: 1, total: 1.5, added: 0, deleted: 0, files: [] })).toBe(false)

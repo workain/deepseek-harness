@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import SessionStore, { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as WorkspaceChanges from '../src/index.ts'
-import { changes, endTurn, git, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
+import { STORAGE_ROOT, changes, endTurn, git, mountFilePolicy, mutate, scratchDir, settle, startTurn, toolCall } from './support.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -24,8 +25,10 @@ async function boot(config: Partial<WorkspaceChanges.Config> = {}) {
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjections)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(LocalFileSystem)
+  await mountFilePolicy(ctx)
   const fiber = await ctx.plugin(WorkspaceChanges, config as WorkspaceChanges.Config)
   return { ctx, fiber }
 }
@@ -101,7 +104,7 @@ describe('workspace-changes in a repository', () => {
     expect(git(cwd, 'status', '--porcelain').split('\n').filter(Boolean).sort()).toEqual([
       ' M a.txt', ' M b.txt', '?? bin.dat', '?? new.txt', '?? sub/', '?? u.txt',
     ])
-    // Snapshot objects live in the recorder's temporary directory; the repository's own store is untouched.
+    // Snapshot objects live in the recorder's private directory; the repository's own store is untouched.
     expect(looseObjects(cwd)).toBe(repositoryObjects)
     // Summaries are served by session and event sequence only while the Session lives.
     const seq = events[0]!.seq
@@ -325,6 +328,8 @@ describe('workspace-changes in a repository', () => {
     await ctx.plugin(SessionStore)
     await ctx.plugin(LocalSubprocessRuntime)
     await ctx.plugin(LocalFileSystem)
+    await ctx.plugin(SessionProjections)
+    await mountFilePolicy(ctx)
     await expect(ctx.plugin(WorkspaceChanges, { maxFiles: 0 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer maxFiles')
     await expect(ctx.plugin(WorkspaceChanges, { diffTimeoutMs: 1.5 } as WorkspaceChanges.Config)).rejects.toThrow('positive integer diffTimeoutMs')
   })
@@ -375,18 +380,7 @@ describe('workspace-changes without a repository', () => {
 
   it('lists oversized and binary captured files without counts and serves no lines for them', async () => {
     const cwd = await scratchDir('dsh-workspace-changes-bounds-', cleanups)
-    // The recorder places its temporary directory under the platform temp root; point that root at a scratch directory.
-    const tempRoot = await scratchDir('dsh-workspace-changes-temp-', cleanups)
-    // POSIX reads TMPDIR, Windows reads TMP then TEMP.
-    const previous = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP }
-    for (const name of ['TMPDIR', 'TMP', 'TEMP'] as const) process.env[name] = tempRoot
-    cleanups.push(async () => {
-      for (const name of ['TMPDIR', 'TMP', 'TEMP'] as const) {
-        if (previous[name] === undefined) Reflect.deleteProperty(process.env, name); else process.env[name] = previous[name]
-      }
-    })
-    // Other tooling may create its own directories under the redirected temp root; only the recorder's count.
-    const recorderDirs = async (): Promise<string[]> => (await readdir(tempRoot)).filter(name => name.startsWith('dsh-workspace-changes-'))
+    const recorderDirs = (): Promise<string[]> => readdir(STORAGE_ROOT)
     await writeFile(join(cwd, 'grows.txt'), 'small\n')
     await writeFile(join(cwd, 'huge.txt'), 'a'.repeat(20))
     await writeFile(join(cwd, 'mixed.dat'), Uint8Array.of(65, 0, 66))
@@ -421,11 +415,11 @@ describe('workspace-changes without a repository', () => {
       expect(await ctx.workspaceChanges.diff(session.id, seq, index, signal)).toMatchObject({ kind: 'oversized', path: recorded!.files[index]!.path })
     }
     expect(await ctx.workspaceChanges.diff(session.id, seq, 4, signal)).toMatchObject({ kind: 'text', before: false, after: true, hunks: [{ lines: ['+x'] }] })
-    // Every copy lives under the Session's temporary directory and goes with it.
+    // Every copy lives under the Session's private directory and goes with it.
     const [scratch, ...others] = await recorderDirs()
     expect(others).toEqual([])
     expect(scratch).toBeDefined()
-    expect((await readdir(join(tempRoot, scratch as string, 'captures'))).length).toBeGreaterThan(0)
+    expect((await readdir(join(STORAGE_ROOT, scratch as string, 'captures'))).length).toBeGreaterThan(0)
     ctx.emit('session/disposed', session)
     await vi.waitFor(async () => { expect(await recorderDirs()).toEqual([]) })
   })

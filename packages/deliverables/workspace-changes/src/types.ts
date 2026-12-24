@@ -17,7 +17,10 @@ export interface WorkspaceChangedFile {
   deleted: number
   /** Present when git reported the file as binary, or when a captured side holds a NUL byte. */
   binary?: true
-  /** Present when a captured side exceeded the plugin's `maxFileBytes`; the file is listed without counts or comparison. */
+  /**
+   * Present when a captured side exceeded the plugin's `maxFileBytes` or no longer fit into `maxStoredBytes`; the file
+   * is listed without counts or comparison.
+   */
   oversized?: true
 }
 
@@ -37,6 +40,8 @@ export interface WorkspaceChangesSummary {
   deleted: number
   /** Git tree ids of the turn-start and turn-end snapshots; absent when no snapshot was taken. */
   snapshot?: { before: string; after: string }
+  /** Present when the repository could not be compared, so only files changed with the file tools are listed. */
+  partial?: true
 }
 
 /** One unified-diff hunk with three context lines; every line keeps its `+`, `-`, or space prefix. */

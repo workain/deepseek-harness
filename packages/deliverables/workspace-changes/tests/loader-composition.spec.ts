@@ -1,6 +1,6 @@
 /**
  * REAL-composition proof: the shipped YAML rows (session store, local
- * subprocess runtime, workspace-changes) boot through the vendored Loader and
+ * subprocess runtime, file policy, workspace-changes) boot through the vendored Loader and
  * a logged turn ends with its recorded changes.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -12,6 +12,9 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import LocalSandboxProvider from '@deepseek-ai/dsh-sandbox-local'
+import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as WorkspaceChangesPlugin from '@deepseek-ai/dsh-workspace-changes'
@@ -35,6 +38,10 @@ describe('real Loader composition', () => {
       "- name: '@deepseek-ai/dsh-session'",
       "- name: '@deepseek-ai/dsh-subprocess-local'",
       "- name: '@deepseek-ai/dsh-fs-local'",
+      "- name: '@deepseek-ai/dsh-session-projection'",
+      "- name: '@deepseek-ai/dsh-sandbox-local'",
+      "- name: '@deepseek-ai/dsh-sandbox-policy'",
+      '  config: { mode: danger-full-access }',
       "- name: '@deepseek-ai/dsh-workspace-changes'",
       '',
     ].join('\n'))
@@ -46,6 +53,9 @@ describe('real Loader composition', () => {
       ['@deepseek-ai/dsh-session', SessionStore],
       ['@deepseek-ai/dsh-subprocess-local', LocalSubprocessRuntime],
       ['@deepseek-ai/dsh-fs-local', LocalFileSystem],
+      ['@deepseek-ai/dsh-session-projection', SessionProjections],
+      ['@deepseek-ai/dsh-sandbox-local', LocalSandboxProvider],
+      ['@deepseek-ai/dsh-sandbox-policy', SandboxPolicyService],
       ['@deepseek-ai/dsh-workspace-changes', WorkspaceChangesPlugin],
     ])
     context.loader.internal = {
