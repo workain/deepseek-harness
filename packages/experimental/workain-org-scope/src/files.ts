@@ -1,5 +1,6 @@
 /**
- * Workspace-root containment for the file-reading actions a tenant may call (harness-control#2270).
+ * Workspace-root containment for the file-reading actions and the file route a tenant may call
+ * (harness-control#2270, #2905).
  *
  * ## Why this exists
  *
@@ -136,7 +137,8 @@ export function containedIn(root: string, path: unknown, realpath: Realpath = na
 
 /**
  * Whether an absolute Host path may be used to browse, create a folder or register a workspace
- * (harness-control#2270). It must resolve inside one of `roots`, and:
+ * (harness-control#2270), or be read through `/api/file` (harness-control#2905). It must resolve
+ * inside one of `roots`, and:
  * - be neither inside nor above any of `forbidden` (this Host's `DSH_HOME`: a workspace there, or
  *   around it, would expose its key file to the organization's file reads);
  * - not be inside ANY Host's home, recognised by its `.workain/identity.key` (`isHostHome`). On a

@@ -21,6 +21,9 @@ export type { FetchRouteGrant, RouteAudience, RouteGrantMap } from './route-gran
 
 const READ = ['GET', 'HEAD'] as const
 
+/** The route that serves the file named by its `path` query parameter (chat images and files). */
+const FILE_ROUTE = '/api/file'
+
 /**
  * Exact routes registered by core Host packages, shipped with the build. Every other grant is declared
  * by the plugin that owns the route (`route-grants.ts`), or for packages that cannot declare it, by the
@@ -47,10 +50,13 @@ export const CORE_ROUTE_GRANTS: RouteGrantMap = {
  * @param tenantId - the organization this Host serves.
  * @param nowMs - clock for the projection's freshness.
  * @param pluginGrants - the grants of the mounted plugins (`collectRouteGrants`), read per request.
+ * @param admitFile - whether a Host path lies in one of the organization's workspaces (`pathAdmitted`);
+ *   without it no file is served. Decides `/api/file` for members and admins alike.
  * @returns the admission to register with `connection.fetch.registerAdmission()`.
  */
 export function createFetchAdmission(
   facts: TenantScopeFacts, tenantId: string, nowMs: () => number, pluginGrants: () => RouteGrantMap,
+  admitFile: (path: unknown) => boolean = () => false,
 ): ConnectionFetchAdmission {
   return ({ path, method, url, peer }) => {
     const principal = tenantOf(peer.principal)
@@ -64,6 +70,13 @@ export function createFetchAdmission(
     if (grant === undefined || !grant.methods.includes(method)) return false
     const admin = hasRole(principal, 'tenant-admin')
     if (grant.audience === 'admin' ? !admin : !admin && !hasRole(principal, 'tenant-member')) return false
+    // The handler opens any absolute path the Host user can read, so the path is decided here, on the value
+    // the handler reads. It takes the first `path`; a request naming several is refused. Its redirect to
+    // the versioned URL is a new request and is decided again.
+    if (path === FILE_ROUTE) {
+      const paths = url.searchParams.getAll('path')
+      if (paths.length !== 1 || !admitFile(paths[0])) return false
+    }
     const sessionId = url.searchParams.get('sessionId')
     return sessionId === null || facts.allowsSession(tenantId, sessionId)
   }

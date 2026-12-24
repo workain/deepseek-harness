@@ -239,6 +239,10 @@ export function apply(ctx: Context, config: Config): void {
   const forbidden = forbiddenRootsOf(resolveDshHome())
   const rootsOf = (tenant: string): string[] => [...config.workspaceRoots, ...workspaceRootsOf(ctx, store.workspaceIds(tenant))]
   const admitFor = (tenant: string) => (path: unknown): boolean => pathAdmitted(path, rootsOf(tenant), forbidden)
+  // Files shown in chat (`/api/file`): only the workspaces themselves. `config.workspaceRoots` is where an
+  // admin may create workspaces, not something people read through, so it is left out here.
+  const admitFile = (tenant: string) => (path: unknown): boolean =>
+    pathAdmitted(path, workspaceRootsOf(ctx, store.workspaceIds(tenant)), forbidden)
   const startFor = (tenant: string): string | undefined => rootsOf(tenant).find(admitFor(tenant))
   ctx.effect(() => ctx.tenantBindings.register(
     principal => orgBindings(
@@ -280,7 +284,7 @@ export function apply(ctx: Context, config: Config): void {
   )
   ctx.inject(['connection'], (scope) => {
     scope.effect(() => scope.connection.fetch.registerAdmission(
-      createFetchAdmission(store, tenantId, () => Date.now(), pluginGrants),
+      createFetchAdmission(store, tenantId, () => Date.now(), pluginGrants, admitFile(tenantId)),
     ), 'workain-org-scope: exact-route admission')
   })
 
