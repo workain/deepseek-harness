@@ -221,13 +221,16 @@ function watchBrowserNetwork(controller: ConnectionController): () => void {
   }
 }
 
-/** Watch the served page for input. A page with its own HTTP transport is left alone: it may call another origin. */
+/**
+ * Watch the served page for input. A page with its own HTTP transport is left alone: it may call another origin.
+ * So is a `window` without events, which a script can provide to load the client bundles outside a browser.
+ */
 function pageUserInput(ctx: Context, transport: ClientTransportHooks | undefined): UserInput | undefined {
-  const page = (globalThis as { readonly window?: UserInputTarget }).window
-  if (page === undefined || transport?.fetch !== undefined) return undefined
+  const page = (globalThis as { readonly window?: Partial<UserInputTarget> }).window
+  if (page?.addEventListener === undefined || transport?.fetch !== undefined) return undefined
   const watching = new AbortController()
   ctx.effect(() => () => { watching.abort() }, 'connection: user input')
-  return watchUserInput(page, watching.signal)
+  return watchUserInput(page as UserInputTarget, watching.signal)
 }
 
 /**

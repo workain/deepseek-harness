@@ -66,9 +66,9 @@ describe('watchUserInput', () => {
 })
 
 describe('ctx.connection.rpc in a served page', () => {
-  async function mount(options: ConnectionInstallOptions = {}) {
+  async function mount(options: ConnectionInstallOptions = {}, window?: object) {
     const page = new Page()
-    vi.stubGlobal('window', page)
+    vi.stubGlobal('window', window ?? page)
     const reports: (string | null)[] = []
     let status = 200
     const answer = (_path: string | URL, init: RequestInit): Promise<Response> => {
@@ -98,6 +98,12 @@ describe('ctx.connection.rpc in a served page', () => {
     page.fire('pointerdown')
     await call()
     expect(reports.at(-1)).toBeNull()
+  })
+
+  it('installs where window has no events, and reports nothing', async () => {
+    const { reports, call } = await mount({}, { __ModuleLoader__: {} })
+    await call()
+    expect(reports).toEqual([null])
   })
 
   it('adds nothing to a transport the page brings itself, which may call another origin', async () => {

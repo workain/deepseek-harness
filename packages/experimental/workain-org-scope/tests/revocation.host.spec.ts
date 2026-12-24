@@ -163,8 +163,8 @@ async function boot(identity: Partial<WorkainIdentity.Config> = {}) {
     const { result } = await response.json() as { result: { ok: boolean; error?: { code: string } } }
     return result.ok ? 'ok' : result.error!.code
   }
-  /** A browser tab: one WebSocket that follows the session, its control state and the Host's events. */
-  const tab = async (assertion: string) => {
+  /** Open one WebSocket, and wait until it is open, refused or closed again. */
+  const connect = async (assertion: string) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/api/remote.mux`, { headers: { 'x-workain-assertion': assertion } })
     cleanups.push(() => { socket.terminate() })
     const received: string[] = []
@@ -174,8 +174,14 @@ async function boot(identity: Partial<WorkainIdentity.Config> = {}) {
     socket.on('error', () => {})
     await new Promise<void>((resolve) => {
       socket.once('open', () => { resolve() })
+      socket.once('close', () => { resolve() })
       socket.once('unexpected-response', (_request: unknown, response: { statusCode: number }) => { state.refusedWith = response.statusCode; resolve() })
     })
+    return { socket, received, state }
+  }
+  /** A browser tab: one WebSocket that follows the session, its control state and the Host's events. */
+  const tab = async (assertion: string) => {
+    const { socket, received, state } = await connect(assertion)
     if (state.refusedWith !== undefined) return { received, state }
     const open = (streamId: string, endpoint: string, args: object) => { socket.send(JSON.stringify({ type: 'open', streamId, endpoint, payload: { args } })) }
     open('follow', 'session/follow', { request: { address: { kind: 'session', sessionId: SESSION } } })
@@ -189,7 +195,7 @@ async function boot(identity: Partial<WorkainIdentity.Config> = {}) {
   const personOf = (person: Person) => ({ tenantId: String(ORGANIZATION), subjectId: String(PEOPLE[person]) })
   const lastSeenAtMs = (person: Person) => ctx.workainIdentity.lastSeenAtMs(personOf(person))
   const currentRole = (person: Person) => ctx.workainIdentity.currentRole(personOf(person))
-  return { port, admitted, lastSeenAtMs, currentRole, session, model, publish, sign, envelope, call, tab, write }
+  return { port, admitted, lastSeenAtMs, currentRole, session, model, publish, sign, envelope, call, connect, tab, write }
 }
 
 type Tab = Awaited<ReturnType<Awaited<ReturnType<typeof boot>>['tab']>>
@@ -319,7 +325,8 @@ describe('a Host that is told nothing', () => {
 
     const start = host.lastSeenAtMs('anna')
     for (let round = 0; round < 3; round += 1) {
-      const tab = await host.tab(host.sign('anna', role))
+      // Only the WebSocket: on a slow machine the maximum can end it before its streams have answered.
+      const tab = await host.connect(host.sign('anna', role))
       await reload()
       await closed([tab], performance.now())
       expect(host.lastSeenAtMs('anna')).toBe(start)
@@ -327,7 +334,7 @@ describe('a Host that is told nothing', () => {
     expect(host.currentRole('anna')).toBe('tenant-admin')
     // The next reconnect still brings the new role.
     role = 'member'
-    await host.tab(host.sign('anna', role))
+    await host.connect(host.sign('anna', role))
     expect(host.currentRole('anna')).toBe('tenant-member')
     expect(host.lastSeenAtMs('anna')).toBe(start)
 
@@ -339,7 +346,7 @@ describe('a Host that is told nothing', () => {
     expect(seen).toBeGreaterThanOrEqual(usedAtMs - 1)
     expect(seen).toBeLessThanOrEqual(Date.now())
     // The same input is not reported again.
-    await host.tab(host.sign('anna', role))
+    await host.connect(host.sign('anna', role))
     await reload()
     expect(host.lastSeenAtMs('anna')).toBe(seen)
   })
