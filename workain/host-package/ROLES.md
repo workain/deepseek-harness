@@ -105,7 +105,7 @@ A registered resolver makes nobody the owner. Two route classes bypass the Gatew
 | Site | Class | Decision |
 |---|---|---|
 | `client/file-upload` `/api/session/uploadFileBinary` (chat attachments) | Fetch | **member** (session in scope) |
-| `session-controller` `/api/file` (files and images shown in chat) | Fetch | **member**; reads stay under the Host's fs access policy |
+| `session-controller` `/api/file` (files and images shown in chat) | Fetch | **member**; only a `path` that resolves inside one of the organization's workspaces, never inside a Host's home (`pathAdmitted`, harness-control#2905); the same for admins |
 | `session-log-export` `/api/session.export`, `/api/session.markdown` | Fetch | **member** (session in scope) |
 | `ui-deliverables` `/api/present.host`, `/api/changes.summary`, `/api/changes.diff` | Fetch | **member** |
 | `ui-deliverables` `/api/present.open`, `/api/changes.open` | Fetch | refused: they start desktop applications on the Host machine |
