@@ -254,7 +254,7 @@ describe('list_agents', () => {
     )
   })
 
-  it.each(['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'])('keeps a description that uses %j in its own row', async (end) => {
+  it.each(['\n', '\r\n', '\r', '\v', '\f', '\u001c', '\u001d', '\u001e', '\u0085', '\u2028', '\u2029'])('keeps a description that uses %j in its own row', async (end) => {
     const { ctx, parent } = await setup([textResponse('done')])
     const started = await ctx.subagents.startActivation({ delivery: 'parent',
       provider: 'spawn',

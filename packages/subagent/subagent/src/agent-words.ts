@@ -11,7 +11,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 const MARK = '> '
 
 /** Every character sequence that a reader may take for the start of a new line. */
-const LINE_END = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/u
+const LINE_END = /\r\n|[\n\r\v\f\u001c-\u001e\u0085\u2028\u2029]/u
 
 /** Host sentence that explains the prefix. */
 export const MARK_EXPLANATION = `Lines that start with "${MARK}" are that agent's own words, and the Host has checked nothing in them.`
