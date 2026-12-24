@@ -19,9 +19,11 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
+import * as ApiRemotes from '../../../api/remotes/src/index.ts'
 import SettingsController from '@deepseek-ai/dsh-api-settings-controller'
 import WorkspaceController from '@deepseek-ai/dsh-api-workspace-controller'
 import * as Connection from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-client-connection'
 import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
 import * as Tenancy from '@deepseek-ai/dsh-experimental-tenancy'
 import * as FrontendStatic from '@deepseek-ai/dsh-host-frontend-static'
@@ -693,5 +695,49 @@ describe('hc#2270 a member chooses the model of its own session over HTTP', () =
     expect((await rpc(host, member, 'session/selectModel', { request: { sessionId: 'not-in-this-org', provider: 'fixture', model: 'large' } })).code)
       .toBe('remote-access/denied')
     expect((await rpc(host, undefined, 'session/selectModel', { request: { sessionId: SESSION, provider: 'fixture', model: 'large' } })).ok).toBe(false)
+  })
+})
+
+describe('hc#2934 an open page learns of a new session', () => {
+  it('sends the session\'s list row to members and admins of the organization, and to no other', async () => {
+    // This variant stores the sessions it creates.
+    const host = await boot({ analyst: true })
+    await host.ctx.plugin(ApiRemotes)
+    await scopeReady(host)
+    const lifetime = new AbortController()
+    const received = async (tenantId: string, role: 'tenant-member' | 'tenant-admin') => {
+      const events: { readonly event: string; readonly args: readonly unknown[] }[] = []
+      const peer = new Peer(host.ctx, { principal: { kind: 'tenant', tenantId, subjectId: role, roles: [role] } as never })
+      const stream = await host.ctx.typertGateway.wireStream.open('$events', { args: {} }, (async function* () {})(), peer, lifetime.signal)
+      const frames = stream[Symbol.asyncIterator]()
+      expect((await frames.next()).value).toMatchObject({ type: 'ready' })
+      void (async () => {
+        for (;;) {
+          const frame = await frames.next()
+          if (frame.done === true) return
+          events.push(frame.value as never)
+        }
+      })().catch(() => undefined)
+      return events
+    }
+    const added = (events: Awaited<ReturnType<typeof received>>) => events
+      .filter(frame => frame.event === 'api-session/added').map(frame => frame.args[0] as Record<string, unknown>)
+    const member = await received(String(ORGANIZATION), 'tenant-member')
+    const admin = await received(String(ORGANIZATION), 'tenant-admin')
+    const other = await received(String(ORGANIZATION + 1), 'tenant-member')
+
+    const parent = SessionId('hc2934-parent')
+    const child = SessionId('hc2934-child')
+    await host.ctx.agentLoop.create(parent, {}, { cwd: host.root })
+    // The loop's typed options name the folder only; the parent is a header field like any other.
+    await host.ctx.agentLoop.create(child, {}, { cwd: host.root, parentSession: parent } as { cwd: string })
+    for (const events of [member, admin]) {
+      await vi.waitFor(() => {
+        expect(added(events)).toContainEqual(expect.objectContaining({ sessionId: parent, cwd: host.root, blank: true }))
+        expect(added(events)).toContainEqual(expect.objectContaining({ sessionId: child, parentSessionId: parent }))
+      })
+    }
+    expect(added(other)).toEqual([])
+    lifetime.abort()
   })
 })
