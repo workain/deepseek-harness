@@ -11,6 +11,7 @@ import z from '@deepseek-ai/schemastery'
 import { createUserMessage, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, ImageBlock, LlmImageRequestPrice, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { estimateContent } from '@deepseek-ai/dsh-token-meter/estimate'
+import { SpillRefusedError } from '@deepseek-ai/dsh-spill'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
 import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-attachment'
@@ -101,9 +102,13 @@ export function apply(ctx: Context, config: Config): void {
       if (owner === undefined) throw new Error(`no session owner for ${toolName} ${label}`)
       const spillStore = ctx.get('spillStore')
       if (spillStore === undefined) throw new Error('no ctx.spillStore backend loaded')
-      const ref: SpillRef = await spillStore.saveText({
+      const ref: SpillRef | undefined = await spillStore.saveText({
         owner: { sessionId: owner }, source: { kind: 'tool', toolName, callId, label },
         suggestedName: `${toolName}.txt`, content: fullText(content),
+      }).catch((error: unknown) => {
+        if (!(error instanceof SpillRefusedError)) throw error
+        ctx.logger.error(`spill-policy: ${error.message}; the result is shortened without a stored copy`)
+        return undefined
       })
       const totalBytes = content.reduce((total, block) => total + (block.type === 'text' ? Buffer.byteLength(block.text, 'utf8') : 0), 0)
       const notice = (bytes: number, count: number): Extract<RetainableBlock, { type: 'text' }> => ({

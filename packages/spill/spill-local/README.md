@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-spill-local` saves a caller's oversized text to a private, session-scoped file on the host filesystem and returns that file's path as the locator, with retrieval guidance telling the model to read or grep it. Mount it whenever a composition needs spill storage on the same machine the agent runs on. Files are private to the current user, names are unpredictable, and each session's files group under a stable directory, so a shared root cannot leak output or be redirected by a planted symlink. Configuration selects the root and the startup-cleanup retention period; previews and spill decisions live in other packages.
+`dsh-spill-local` saves a caller's oversized text to a private, session-scoped file on the host filesystem and returns that file's path as the locator, with retrieval guidance telling the model to read or grep it. Mount it whenever a composition needs spill storage on the same machine the agent runs on. Files are private to the current user, names are unpredictable, and each session's files group under a stable directory, and a symbolic link in place of that directory is refused. Configuration selects the root and the startup-cleanup retention period; previews and spill decisions live in other packages.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Mount this backend in a composition that spills text to the local filesystem. It
 
 ### Minimal configuration
 
-Loading the plugin with no config is safe: files land in a lazily-created private (0700) per-process directory under the OS temp directory. Set `root` when the files must live under a known location.
+Loading the plugin with no config is safe: files land in a lazily-created private (0700) per-process directory under the OS temp directory. Set `root` when the files must live under a known location, for example one that sandboxed commands cannot write.
 
 ```yaml
 - name: '@deepseek-ai/dsh-spill-local'
@@ -62,7 +62,9 @@ The sweep resolves filesystem identities, never follows or deletes symlinks, and
 
 ### Failures and recovery
 
-A real storage failure — permissions, no space left, an unwritable root — rejects the `saveText` call; the caller decides how to degrade. The shipped policy treats the rejection as best-effort and keeps the original inline result.
+The backend writes only into a session directory that is a real directory, belongs to the current user and cannot be changed by others. If a symbolic link or a shared directory is in its place, or a link replaces the root while the process runs, `saveText` writes nothing and rejects with `SpillRefusedError`. The shipped policy then shortens the result, says that the full text could not be stored, and logs an error. A configured `root` that is already a link when the plugin loads is followed.
+
+Any other storage failure — permissions, no space left, an unwritable root — rejects the `saveText` call; the caller decides how to degrade. The shipped policy treats the rejection as best-effort and keeps the original inline result.
 
 -----
 
@@ -88,7 +90,7 @@ The backend owns storage details only, on one principle: **a spilled artifact mu
 
 ### File naming and write
 
-`suggestedName` is untrusted input, so `encodeSegment` escapes every character outside `[A-Za-z0-9._-]` (and `~` itself) into a `~XXXX` form, making the mapping injective over all JS strings: separators, `../`, NUL, and absolute paths can never escape one segment, and the whole-segment tokens `.`/`..` are escaped too. The write is `open(path, 'wx', 0o600)` — it fails on any existing path, symlink or not, so a pre-planted target cannot redirect it. Two saves of the same suggested name get distinct random prefixes.
+`suggestedName` is untrusted input, so `encodeSegment` escapes every character outside `[A-Za-z0-9._-]` (and `~` itself) into a `~XXXX` form, making the mapping injective over all JS strings: separators, `../`, NUL, and absolute paths can never escape one segment, and the whole-segment tokens `.`/`..` are escaped too. The write is `open(path, 'wx', 0o600)` — it fails on any existing path, symlink or not, so a pre-planted target cannot redirect it. The directories are checked right before the write; only a root that other programs cannot change rules out a replacement in between. Two saves of the same suggested name get distinct random prefixes.
 
 </details>
 

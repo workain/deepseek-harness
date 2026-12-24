@@ -2,9 +2,9 @@
  * Local Service Provider for the subprocess capability seam. Each spawn owns a
  * platform-selected managed range with the spec's per-stream stdio dispositions.
  * Normal disposal terminates and joins live ranges; Node's synchronous exit
- * phase force-stops any ranges the service still owns. It has no config: every
- * disposition and limit arrives on the spec, so deployment-varying choices
- * stay with the caller's config (the bash executor's, the LSP host's, …).
+ * phase force-stops any ranges the service still owns. Every disposition and
+ * limit arrives on the spec; the config only says where complete output is kept
+ * and for how long.
  * @module @deepseek-ai/dsh-subprocess-local
  */
 
@@ -14,6 +14,7 @@ import { userInfo } from 'node:os'
 import { delimiter, extname, isAbsolute, resolve } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import type * as NodePty from 'node-pty'
 import type { IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
@@ -31,6 +32,7 @@ import {
   spawnSubprocess,
   validateSubprocessSpec,
 } from './spawn.ts'
+import { OutputDirectory } from './output-directory.ts'
 import { logSpillFailure, prepareManagedProcessBinding } from './output.ts'
 import type { LocalSubprocessHandle, SpawnInternals } from './spawn.ts'
 import {
@@ -67,6 +69,28 @@ function loadNodePty(): typeof NodePty {
   }
 }
 
+/** Milliseconds in one day. */
+const MS_PER_DAY = 24 * 60 * 60 * 1000
+
+/** Plugin config; every field is optional. */
+export interface Config {
+  /**
+   * Directory for the complete output of commands whose output is shortened.
+   * Omitted uses a private folder per process under the OS temp dir, which
+   * sandboxed commands can write. Each process keeps its files in a private
+   * folder of its own here. A symbolic link in place of the directory, or a
+   * directory other users can change, is refused: commands run, and their
+   * output stays shortened without a stored copy.
+   */
+  outputDirectory?: string
+  /**
+   * Age in days after which output files in `outputDirectory` are deleted, once
+   * at startup. Defaults to `30`; `0` disables it. Without `outputDirectory`
+   * nothing is deleted.
+   */
+  cleanupPeriodDays?: number
+}
+
 /**
  * Local subprocess service: platform-selected managed ranges, Node-shaped stdio
  * dispositions (raw pipes, inherit, bounded tail-keep collection with spill
@@ -75,6 +99,13 @@ function loadNodePty(): typeof NodePty {
  * JavaScript-observable host exit also performs synchronous final termination.
  */
 export class LocalSubprocessRuntime extends SubprocessRuntime {
+  static Config: z<Config> = z.object({
+    outputDirectory: z.string(),
+    cleanupPeriodDays: z.number().step(1).min(0).default(30),
+  })
+
+  /** Where complete output is kept when configured; undefined uses the per-process folder in the OS temp dir. */
+  private readonly output: OutputDirectory | undefined
   /** Live handles retained for normal disposal and synchronous host-exit finalization. */
   private live = new Set<LocalSubprocessHandle>()
   /** Live terminals retained through normal quiescence or host-exit finalization. */
@@ -100,14 +131,24 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   /** Test hook for platform process inspection; production resolves lazily on terminal spawn. */
   terminalInspector: ProcessInspector | undefined
 
-  constructor(ctx: Context) {
+  constructor(ctx: Context, config: Config = {}) {
     super(ctx)
+    const output = config.outputDirectory === undefined ? undefined : new OutputDirectory(resolve(config.outputDirectory))
+    this.output = output
+    const keepDays = config.cleanupPeriodDays ?? 30
+    if (output !== undefined && keepDays > 0) {
+      ctx.effect(() => {
+        const sweep = output.sweep(Date.now() - keepDays * MS_PER_DAY, (message) => { ctx.logger.warn(message) })
+        return async () => { await sweep }
+      }, 'subprocess-local output cleanup')
+    }
     ctx.effect(() => {
       const onHostExit = (): void => { this.terminateForHostExit() }
       process.prependListener('exit', onHostExit)
       return async () => {
         await this.disposeManagedProcesses()
         process.off('exit', onHostExit)
+        this.output?.release()
       }
     }, 'local subprocess teardown')
   }
@@ -130,6 +171,7 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
         // One terminal must not prevent final termination of another target.
       }
     }
+    this.output?.release()
   }
 
   private async disposeManagedProcesses(): Promise<void> {
@@ -212,7 +254,11 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     const env = targetEnvironment(spec)
     const containmentMode = this.selectContainmentMode('ordinary')
     let handle: LocalSubprocessHandle
-    const internals: SpawnInternals = { ...this.internals, onSpillFailure: this.reportSpillFailure }
+    const internals: SpawnInternals = {
+      ...this.output === undefined ? {} : { spillDir: this.output.current() },
+      ...this.internals,
+      onSpillFailure: this.reportSpillFailure,
+    }
     if (containmentMode === 'fallback') {
       handle = spawnSubprocess(spec, internals)
     } else {

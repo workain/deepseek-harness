@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { launcherPath } from '@deepseek-ai/node-addon-system/landlock-run'
@@ -56,13 +56,17 @@ async function tempDir(base: string): Promise<string> {
   return dir
 }
 
-async function sandboxedBash(workspace: string, mode: 'read-only' | 'workspace-write'): Promise<SandboxBashExecutor> {
+async function sandboxedBash(
+  workspace: string,
+  mode: 'read-only' | 'workspace-write',
+  outputDirectory?: string,
+): Promise<SandboxBashExecutor> {
   ctx = new Context()
   await ctx.plugin(LocalSandboxProvider, {})
   ;(ctx.sandbox as LocalSandboxProvider).internals = { probeBwrap: () => false }
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SandboxPolicyService, { mode, workspaceRoot: workspace })
-  await ctx.plugin(LocalSubprocessRuntime)
+  await ctx.plugin(LocalSubprocessRuntime, outputDirectory === undefined ? {} : { outputDirectory })
   await ctx.plugin(SandboxBashExecutor, { cwd: workspace, timeoutMs: 30_000 })
   return ctx.shell as SandboxBashExecutor
 }
@@ -114,5 +118,32 @@ describe.skipIf(!landlockUsable)('bash-sandbox: real Landlock confinement throug
     expect(retried.exitCode).toBe(0)
     expect(retried.sandbox).toEqual({ mode: 'workspace-write', denied: false, enforcement: enforcement })
     expect(readFileSync(join(workdir, 'escalated.txt'), 'utf8')).toBe('escalated')
+  })
+
+  it('a command reads stored output from a configured directory and cannot change it or its folders', async () => {
+    const workdir = await tempDir(homedir())
+    const outputDirectory = join(await tempDir(homedir()), 'command-output')
+    const bash = await sandboxedBash(workdir, 'workspace-write', outputDirectory)
+
+    const long = await run(bash, bash.resolve({ command: 'seq 1 30000' }))
+    expect(long.exitCode).toBe(0)
+    expect(long.stdout.truncated).toBe(true)
+    const stored = long.stdout.spillPath!
+    const folder = dirname(stored)
+    expect(dirname(folder)).toBe(outputDirectory)
+
+    const read = await run(bash, bash.resolve({ command: `head -n 1 '${stored}'; wc -l < '${stored}'` }))
+    expect(read.exitCode).toBe(0)
+    expect(read.stdout.text.split(/\s+/).filter(Boolean)).toEqual(['1', '30000'])
+
+    for (const command of [
+      `echo changed > '${stored}'`,
+      `mv '${folder}' '${folder}-moved'`,
+      `mv '${outputDirectory}' '${outputDirectory}-moved'`,
+    ]) {
+      const result = await run(bash, bash.resolve({ command }))
+      expect(result.exitCode, command).not.toBe(0)
+    }
+    expect(readFileSync(stored, 'utf8').startsWith('1\n2\n')).toBe(true)
   })
 })

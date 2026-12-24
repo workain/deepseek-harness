@@ -10,6 +10,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { lstatSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import z from '@deepseek-ai/schemastery'
@@ -32,7 +33,9 @@ export interface Config {
   /**
    * Root directory for spill files. Omitted uses a lazily-created private
    * (0700) per-process directory under the OS temp dir — the safe default for
-   * a local deployment. Set it to keep spill files under a known location.
+   * a local deployment. Set it to keep spill files under a known location, for
+   * example one that sandboxed commands cannot write. A root that is a symbolic
+   * link when the plugin loads is followed; a link that appears later is refused.
    */
   root?: string
   /**
@@ -71,6 +74,9 @@ export class LocalSpillStore extends SpillStore {
   /** Resolved absolute spill root (config `root`, else the private default), fixed at construction. */
   readonly root: string
 
+  /** Whether a link in place of the root is refused: always, unless the configured root was one at construction. */
+  private readonly refuseRootLink: boolean
+
   /** Validated config (schemastery applied the `cleanupPeriodDays` default before construction). */
   readonly config: ResolvedConfig
 
@@ -86,6 +92,8 @@ export class LocalSpillStore extends SpillStore {
     // cast records that runtime fact for exactOptionalPropertyTypes.
     this.config = config as ResolvedConfig
     this.root = config.root !== undefined ? resolve(config.root) : privateRoot()
+    this.refuseRootLink = config.root === undefined
+      || lstatSync(this.root, { throwIfNoEntry: false })?.isSymbolicLink() !== true
 
     // One best-effort startup sweep, owned by the fiber. The generator body runs
     // at activation but does NOT await the sweep — it launches it and yields an
@@ -152,6 +160,7 @@ export class LocalSpillStore extends SpillStore {
       sessionId: input.owner.sessionId,
       suggestedName: input.suggestedName,
       content: input.content,
+      refuseRootLink: this.refuseRootLink,
     })
     return {
       locator: SpillLocator(saved.path),

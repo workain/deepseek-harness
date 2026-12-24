@@ -28,6 +28,15 @@ describe('persisted spill notice', () => {
     expect(hasSpillNotice(notice.replace('2 images', '9007199254740992 images'))).toBe(false)
   })
 
+  it('says that nothing was stored, and recognizes that notice only at the end', () => {
+    const notice = formatSpillNotice({ kind: 'exact', count: 42 }, undefined, 2)
+    expect(notice).toBe('(Omitted 42 bytes. Omitted 2 images. The full result could not be stored.)')
+    expect(hasSpillNotice(notice)).toBe(true)
+    expect(hasSpillNotice(`preview\n\n${notice}`)).toBe(true)
+    expect(hasSpillNotice(`${notice}\n\nmore)`)).toBe(false)
+    expect(hasSpillNotice(notice.replace('42', '042'))).toBe(false)
+  })
+
   it('keeps locator and retrieval text opaque, including parentheses and newlines', () => {
     const notice = formatSpillNotice({ kind: 'exact', count: 42 }, {
       locator: SpillLocator('/spill/报告 (1).txt'), retrievalHint: 'Read it.\n\n(additional guidance)',

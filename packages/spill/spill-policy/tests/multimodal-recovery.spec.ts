@@ -180,6 +180,22 @@ describe('multimodal recovery through real providers', () => {
     expect(await requestImages(recovered.content)).toEqual(['green'])
   })
 
+  it('reads a stored result at the path the notice names, and says so when the file is gone', async () => {
+    const { root, execute } = await setup()
+    const shortened = await execute('middle')
+    const locator = /Full formatted result stored at: (.+?)\. Use read/.exec(textOf(shortened.content))?.[1]
+    if (locator === undefined) throw new Error('missing complete result locator')
+    expect(locator.startsWith(join(root, 'spill'))).toBe(true)
+    const present = await execute('read', { file_path: locator, limit: 1 })
+    expect(present.isError).toBe(false)
+    expect(textOf(present.content)).toContain('X'.repeat(100))
+
+    await rm(locator)
+    const gone = await execute('read', { file_path: locator })
+    expect(gone.isError).toBe(true)
+    expect(textOf(gone.content)).toContain(`cannot read "${locator}": not found`)
+  })
+
   it.each(['sequential', 'parallel'] as const)('keeps budgets and image identities separate across %s Node PTC calls', async (mode) => {
     const { ctx, session, execute, cost, requestImages, gates } = await setup('ptc')
     await ctx.plugin(Subprocess)

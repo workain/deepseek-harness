@@ -4,6 +4,7 @@ import { closeSync, mkdtempSync, openSync, rmdirSync, unlinkSync, writeSync } fr
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { CollectedOutput } from '@deepseek-ai/dsh-subprocess'
+import { assertPrivateFolder, OUTPUT_FOLDER_PREFIX } from './output-directory.ts'
 
 /**
  * Receives one spill failure so the owner can log it through its own logger.
@@ -40,7 +41,7 @@ let defaultSpillDir: string | undefined
  * external cleanup).
  */
 function privateSpillDir(): string {
-  defaultSpillDir ??= mkdtempSync(join(tmpdir(), 'dsh-subprocess-'))
+  defaultSpillDir ??= mkdtempSync(join(tmpdir(), OUTPUT_FOLDER_PREFIX))
   return defaultSpillDir
 }
 
@@ -205,6 +206,7 @@ export class OutputCollector {
           spill.dir,
           `dsh-subprocess-${process.pid}-${++spillCounter}-${randomBytes(6).toString('hex')}-${this.label}.log`,
         )
+        assertPrivateFolder(spill.dir)
         const fd = openSync(file, 'wx', 0o600)
         this.spillFile = file
         this.spillFd = fd

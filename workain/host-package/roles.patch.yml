@@ -17,6 +17,15 @@
 # harness-control#2443 S6b: the same for the organization-admin plugin (row workain-org-admin, workain/org_admin) and
 # the UI kit its client requires (row ui-kit, workain/ui_kit). Both are releases now, pinned together, and neither is
 # in this build's tree.
+#
+# hc#2975: complete command output and long tool results are kept in the Host's own folder, for 30 days. The rows
+# themselves are the base bundle's; only their config is set here.
+- id: subprocess
+  config:
+    outputDirectory: !!js dshHomePath('cache', 'command-output')
+- id: spill-local
+  config:
+    root: !!js dshHomePath('cache', 'tool-results')
 - insert:
     - id: tenancy
       name: '@deepseek-ai/dsh-experimental-tenancy'
