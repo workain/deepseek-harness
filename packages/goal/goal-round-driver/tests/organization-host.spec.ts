@@ -108,7 +108,12 @@ describe('a goal on a Host launched for an organization', () => {
 describe('a goal round that waits for the card of a Forge write (harness-control#2930)', () => {
   it('makes the goal wait for the user when the time limit of the card runs out', async () => {
     const ctx = await host()
-    const card = await openCard(ctx, () => AbortSignal.timeout(5))
+    // As the Forge plugin does it: its own limit, beside the signal of the tool call.
+    const card = await openCard(ctx, () => {
+      const limit = new AbortController()
+      setTimeout(() => { limit.abort(Object.assign(new Error('nobody answered within 30 minutes'), { name: 'TimeoutError' })) }, 5)
+      return AbortSignal.any([new AbortController().signal, limit.signal])
+    })
     const goal = await drive([card.step, card.step], ctx)
     expect(await goal.settled()).toEqual({ rounds: 1, code: 'unanswered-request' })
     expect(card.outcomes).toEqual(['unavailable'])

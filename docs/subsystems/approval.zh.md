@@ -122,13 +122,15 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
 
 /**
  * Ask the composed answerers to decide one readonly same-process request.
- * The service borrows the request, agent, session, and live signal directly.
+ * The service borrows the agent and session, and gives answerers a request
+ * copy with a signal combining caller cancellation and service withdrawal.
  * The request requires an open turn because the audit pair must be enclosed
  * by the durable log's commit/replay boundary; an idle ask rejects before
  * appending anything. The answerer phase always produces an outcome: an
- * aborted signal yields `'cancelled'`, a time limit that ran out yields
- * `'unavailable'`, a missing or throwing answerer yields
- * `'unavailable'` (fail closed), and a rogue non-vocabulary return value is
+ * aborted signal or service unload yields `'cancelled'`, a time limit that ran
+ * out yields `'unavailable'`, switching the session to `never` yields
+ * `'rejected'`, a missing or throwing answerer yields `'unavailable'` (fail
+ * closed), and a rogue non-vocabulary return value is
  * normalized to `'unavailable'`. A failure that prevents either audit append
  * from committing still rejects because returning an unlogged decision would
  * violate the pair. Session contains post-commit observer failures, so an

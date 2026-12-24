@@ -140,7 +140,7 @@ interface PendingRemoteEvent {
   readonly source: TypertRemoteEventInvocation
   readonly frame: RemoteEventInvocationFrame
   readonly deliveries: Set<RemoteEventClient>
-  /** Pages of people other than the owner that passed the request on or failed; it is not shown there again. */
+  /** Pages that passed the request on or failed; a change of access does not show it there again. */
   readonly passed: WeakSet<RemoteEventClient>
   releaseContext: () => void
   releaseSignal: () => void
@@ -758,6 +758,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     // from a completed event or a superseded delivery are idempotent no-ops.
     if (pending === undefined || !pending.deliveries.has(client)) return
     this.removeRemoteEventDelivery(pending, client)
+    pending.passed.add(client)
     if (result.outcome.kind === 'result') {
       this.settleRemoteEvent(pending, {
         kind: 'result',
@@ -766,7 +767,6 @@ export class TypertGatewayService extends Service implements TypertGateway {
       })
     } else if (!client.answers) {
       // One page that closes or fails does not decide for everybody else who may answer.
-      pending.passed.add(client)
       return
     } else if (result.outcome.kind === 'rejected') {
       this.cancelRemoteEvent(pending, restoreRemoteEventRejection(result.outcome.error))

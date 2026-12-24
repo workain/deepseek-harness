@@ -272,9 +272,9 @@ export class ApprovalService extends Service {
    * by the durable log's commit/replay boundary; an idle ask rejects before
    * appending anything. The answerer phase always produces an outcome: an
    * aborted signal or service unload yields `'cancelled'`, a time limit that ran
-   * out yields `'unavailable'`, switching the session
-   * to `never` yields `'rejected'`, a missing or throwing answerer yields
-   * `'unavailable'` (fail closed), and a rogue non-vocabulary return value is
+   * out yields `'unavailable'`, switching the session to `never` yields
+   * `'rejected'`, a missing or throwing answerer yields `'unavailable'` (fail
+   * closed), and a rogue non-vocabulary return value is
    * normalized to `'unavailable'`. A failure that prevents either audit append
    * from committing still rejects because returning an unlogged decision would
    * violate the pair. Session contains post-commit observer failures, so an

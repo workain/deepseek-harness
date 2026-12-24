@@ -98,9 +98,12 @@ describe('a Forge approval on a Host launched for an organization', () => {
     expect(decisions(fixture)).toMatchObject([{ decidedBy: ANNA }])
   })
 
-  it('does not come back after a change of access to a page that passed it on', async () => {
+  it.each([
+    ['a member', ANNA],
+    ['the owner', { kind: 'owner' } as const],
+  ])('does not come back after a change of access to the page of %s that passed it on', async (_name, principal) => {
     const fixture = await host()
-    const [anna, boris] = [await fixture.page(ANNA), await fixture.page(BORIS)]
+    const [anna, boris] = [await fixture.page(principal), await fixture.page(BORIS)]
     const outcome = fixture.ask()
     await vi.waitFor(() => { expect([shown(anna), shown(boris)]).toEqual([1, 1]) })
     await anna.answer({ kind: 'next' })
