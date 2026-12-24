@@ -12,6 +12,7 @@ import type {
   ConnectionRpcHandler,
 } from '@deepseek-ai/dsh-client-connection'
 import type { RemoteAccessDecision } from '@deepseek-ai/dsh-api-remote-access'
+import { launchRequiresTenantAdmission } from '@deepseek-ai/dsh-launch-environment'
 import { callResources, eventResources } from './access.ts'
 import { Deque } from '@deepseek-ai/dsh-deque'
 import type { WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -645,6 +646,10 @@ export class TypertGatewayService extends Service implements TypertGateway {
         )
       }
       const projected = projectRemoteEventRequest(source.request, source.context.subject)
+      if (this.nobodyCanAnswer()) {
+        source.resolve({ kind: 'next' })
+        return
+      }
       let id = randomUUID() as RemoteEventId
       while (this.pendingRemoteEvents.has(id)) id = randomUUID() as RemoteEventId
       let releaseContext: () => void
@@ -735,6 +740,17 @@ export class TypertGatewayService extends Service implements TypertGateway {
     this.remoteEventClients.delete(client.id)
     for (const pending of [...client.deliveries.values()]) this.removeRemoteEventDelivery(pending, client)
     client.queue.end()
+    if (!this.nobodyCanAnswer()) return
+    for (const pending of [...this.pendingRemoteEvents.values()]) this.settleRemoteEvent(pending, { kind: 'next' })
+  }
+
+  /**
+   * Only the owner answers forwarded waterfalls, and a Host launched for an organization admits no owner. Without an
+   * owner stream a request there would wait forever, so it goes on to the next answerer, or ends unanswered. On every
+   * other Host it waits for the owner to connect.
+   */
+  private nobodyCanAnswer(): boolean {
+    return launchRequiresTenantAdmission() && !this.hasLiveClient()
   }
 
   private settleRemoteEvent(pending: PendingRemoteEvent, outcome: TypertRemoteEventOutcome): void {

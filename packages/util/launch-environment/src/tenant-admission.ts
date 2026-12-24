@@ -33,3 +33,17 @@ const LATCHED: boolean = tenantAdmissionRequired()
 export function launchRequiresTenantAdmission(): boolean {
   return LATCHED
 }
+
+/**
+ * What the model reads after an approval request or a question that nobody on a Host launched for an
+ * organization can answer: only the Host owner answers those, and such a Host admits no owner
+ * (harness-control#2908).
+ * @param request - `approval` when a call waited for permission, `question` when the user was asked something.
+ * @returns the sentences to append to the error, or an empty string on every other Host.
+ */
+export function unansweredRequestGuidance(request: 'approval' | 'question'): string {
+  if (!LATCHED) return ''
+  const next = '. Nobody can answer such requests on this Host. Ask in your chat text instead, end your turn and wait for the next user message. '
+    + 'This is not a yes: do nothing that needs the answer before it is there.'
+  return request === 'question' ? next : `${next} A yes in the chat does not approve this call, so do not repeat it; say what you could not do.`
+}
