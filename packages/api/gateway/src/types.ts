@@ -4,7 +4,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { PeerScope, RemoteUplinkWindow, TypertResourceReader } from '@deepseek-ai/dsh-typert-protocol'
+import type { PeerScope, Principal, RemoteUplinkWindow, TypertResourceReader } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteEventAgentId, RemoteEventHostInfo } from './stream-protocol.ts'
 
 /** One Remote method request after a carrier has decoded its envelope. */
@@ -54,7 +54,12 @@ export interface TypertRemoteEventContext {
 
 /** Result returned from a Client waterfall, or delegation back to the Host chain. */
 export type TypertRemoteEventOutcome =
-  | { readonly kind: 'result'; readonly value: unknown }
+  | {
+    readonly kind: 'result'
+    readonly value: unknown
+    /** Person whose page answered; absent when it was the owner's. */
+    readonly principal?: Principal
+  }
   | { readonly kind: 'next' }
 
 /**
@@ -68,6 +73,11 @@ export interface TypertRemoteEventInvocation {
   /** Sole request argument before the waterfall's `next()` callback. */
   readonly request: object
   readonly context: TypertRemoteEventContext
+  /**
+   * Access-control action on this Agent's Session that lets a Peer other than the owner answer. Such a request waits
+   * until its own signal ends it, also while nobody is connected. Absent: only the owner answers.
+   */
+  readonly answerAction?: `${string}/${string}`
   /** Resume the source's Cordis listener with a Client result or `next()`. */
   readonly resolve: (outcome: TypertRemoteEventOutcome) => void
   /** Reject the source's Cordis listener after cancellation, transport failure, or Client rejection. */

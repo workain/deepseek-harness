@@ -65,7 +65,7 @@ These do not count:
 - messages from agents, schedules, goals and webhooks, messages with no principal or a `telegram-user` one, and messages of another organization;
 - the agent taking a queued message, and steering or editing one, before or after a restart, because the log does not say who did it;
 - copies in a fork, and messages loaded from storage;
-- **answering a tool prompt.** The log records the outcome (`approval/decided`) and not who gave it. The request that carries the answer counts like any other request.
+- **answering a tool prompt.** The log records the outcome (`approval/decided`), and who gave it only for a Forge write. The request that carries the answer counts like any other request.
 
 Someone never seen counts from the start of `last-seen.json`. For everyone, `personSince` from the agent policy file is used instead when it is later: the time they became a member, or their Telegram link or webhook entry was made. So a time does not mean the person was ever here, and linking an absent person lets their agents act for another absence period.
 

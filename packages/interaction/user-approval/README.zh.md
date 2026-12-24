@@ -50,7 +50,7 @@ kind: "package-reference"
 
 ### 请求决定
 
-`request(req)` 指名 agent、工具、原因、可选的调用 id，以及一个中止信号。可选的 `displayReason` 提供本地化展示文案，不改写日志中的原因。它要求当前处于尚未结束的轮次中：空闲或在轮次之间调用会在审计前抛出异常。中止会撤回问题——请求以 `cancelled` 结算，迟到的回答被丢弃。应答者收到请求副本，其中的信号组合调用者信号与服务拥有的撤回信号；服务绝不会中止调用者信号。服务卸载会取消待处理问题并完成其审计对。若任一审计事件在提交前失败，请求会被拒绝，而不会返回一项未记录的决定。
+`request(req)` 指名 agent、工具、原因、可选的调用 id，以及一个中止信号。可选的 `displayReason` 提供本地化展示文案，不改写日志中的原因。在为组织启动的 Host 上，`membersMayAnswer` 允许每个可以使用该 Session 的人作答；它只对 `MEMBER_ANSWERED_TOOL` 指明的工具 `forge_request` 生效，并经由访问控制 action `MEMBER_ANSWER_ACTION` 判定。其他审批（例如为 `bash` 放宽沙箱）仍只由 owner 作答。它要求当前处于尚未结束的轮次中：空闲或在轮次之间调用会在审计前抛出异常。中止会撤回问题——请求以 `cancelled` 结算，迟到的回答被丢弃。应答者收到请求副本，其中的信号组合调用者信号与服务拥有的撤回信号；服务绝不会中止调用者信号。服务卸载会取消待处理问题并完成其审计对。若任一审计事件在提交前失败，请求会被拒绝，而不会返回一项未记录的决定。
 
 ### 模型与用户看到什么
 
@@ -87,7 +87,7 @@ kind: "package-reference"
 
 ### 审计
 
-`request()` 先追加携带请求身份与工具的 `approval/asked`，再追加携带最终结果的 `approval/decided`；确切追加字段见 [`src/index.ts`](src/index.ts)。两者都只写入日志。
+`request()` 先追加携带请求身份与工具的 `approval/asked`，再追加携带最终结果的 `approval/decided`；由 owner 以外的人在自己的页面上允许或拒绝时，其 principal 记为 `decidedBy`；确切追加字段见 [`src/index.ts`](src/index.ts)。两者都只写入日志。
 
 </details>
 

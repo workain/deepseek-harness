@@ -8,6 +8,7 @@
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { Agent } from '@deepseek-ai/dsh-agent/types'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 
 /**
@@ -55,6 +56,8 @@ declare module '@deepseek-ai/dsh-session/types' {
     'approval/decided': {
       id: ApprovalRequestId
       outcome: ApprovalOutcome
+      /** Who decided on the page, written only when it was not the owner. */
+      decidedBy?: Principal
     }
   }
 }
@@ -73,6 +76,10 @@ export interface ApprovalRequestEvent {
   readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
   /** Cancellation lifetime of the pending request. */
   readonly signal?: AbortSignal
+  /** Host-only: action on the Session that lets somebody other than the owner answer; see `MEMBER_ANSWERED_TOOL`. */
+  readonly answerAction?: `${string}/${string}`
+  /** Host-only: receives who answered when it was not the owner. */
+  readonly answeredBy?: (principal: Principal) => void
 }
 
 declare module '@deepseek-ai/cordis' {
