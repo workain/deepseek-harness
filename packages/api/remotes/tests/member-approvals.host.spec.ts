@@ -15,13 +15,21 @@ import { unansweredFixture, type UnansweredFixture } from './unanswered-fixture.
 const ANNA = { kind: 'test-member', name: 'anna' } as const
 const BORIS = { kind: 'test-member', name: 'boris' } as const
 const role: RemoteAccessRole<'session'> = { name: 'test:answer', resource: 'session', actions: [MEMBER_ANSWER_ACTION] }
+const readerRole: RemoteAccessRole<'session'> = { name: 'test:read', resource: 'session', actions: ['event:session/event'] }
 
-/** A Host where the people in the returned set may use the asking Session. */
+/**
+ * A Host where the people in the returned set may use the asking Session. `reader` may only read it, and `neighbour` may
+ * answer in another one.
+ */
 async function host(session = 'unanswered'): Promise<UnansweredFixture & { readonly admitted: Set<string> }> {
   const fixture = await unansweredFixture()
   const admitted = new Set(['anna', 'boris'])
   fixture.ctx.remoteAccess.registerPolicy('test-member', {
-    bindings: principal => admitted.has(principal.name ?? '') ? [{ role, resource: { kind: 'session', id: SessionId(session) } }] : [],
+    bindings: (principal) => {
+      if (principal.name === 'reader') return [{ role: readerRole, resource: { kind: 'session', id: SessionId(session) } }]
+      if (principal.name === 'neighbour') return [{ role, resource: { kind: 'session', id: SessionId('neighbour-session') } }]
+      return admitted.has(principal.name ?? '') ? [{ role, resource: { kind: 'session', id: SessionId(session) } }] : []
+    },
   })
   return { ...fixture, admitted }
 }
@@ -95,6 +103,41 @@ describe('a Forge approval on a Host launched for an organization', () => {
       limit.abort()
       expect(await outcome).toBe('cancelled')
     }
+  })
+
+  it.each([
+    ['has no access at all', 'stranger'],
+    ['may only read the Session', 'reader'],
+    ['may answer in another Session only', 'neighbour'],
+  ])('is not shown to a page that connects later when its person %s', async (_name, name) => {
+    const fixture = await host()
+    const outcome = fixture.ask()
+    await vi.waitFor(() => { expect(fixture.waiting()).toEqual(['approval/request']) })
+    const refused = await fixture.page({ kind: 'test-member', name })
+    const allowed = await fixture.page(ANNA)
+    await vi.waitFor(() => { expect(shown(allowed)).toBe(1) })
+    await allowed.answer()
+    expect(await outcome).toBe('allowed-once')
+    // Read after the end of the request, so a card on its way to the refused page has arrived by now.
+    expect(refused.frames).toEqual([])
+    expect(decisions(fixture)).toMatchObject([{ decidedBy: ANNA }])
+  })
+
+  it('asks access control again each time the same person connects', async () => {
+    const fixture = await host()
+    const outcome = fixture.ask()
+    await vi.waitFor(() => { expect(fixture.waiting()).toEqual(['approval/request']) })
+    const before = await fixture.page(ANNA)
+    await vi.waitFor(() => { expect(shown(before)).toBe(1) })
+    await before.close()
+    fixture.admitted.delete('anna')
+    const without = await fixture.page(ANNA)
+    fixture.admitted.add('anna')
+    const again = await fixture.page(ANNA)
+    await vi.waitFor(() => { expect(shown(again)).toBe(1) })
+    await again.answer()
+    expect(await outcome).toBe('allowed-once')
+    expect(without.frames).toEqual([])
   })
 
   it('refuses the answer of somebody who lost the Session after the request was shown', async () => {
