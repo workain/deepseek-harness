@@ -13,6 +13,7 @@
     "src/client/random-uuid.ts",
     "src/client/rpc.ts",
     "src/client/socket.ts",
+    "src/client/user-input.ts",
     "src/connect-protocol.ts",
     "src/loopback-hostname.ts",
     "src/recovery-config.ts",

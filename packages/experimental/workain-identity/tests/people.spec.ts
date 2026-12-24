@@ -39,8 +39,8 @@ describe('workainIdentity.currentRole', () => {
     clock(T0 + 10)
     request(at('member', T0 + 10))
     clock(T0 + 20)
-    // The older assertion is still valid, so admission still accepts it; it also counts as a sighting.
-    expect(request(at('admin', T0))).toHaveProperty('principal.roles', ['tenant-admin'])
+    // The older assertion is still valid, but admits a member only (harness-control#2947); its page was just used, which counts.
+    expect(request(at('admin', T0))).toHaveProperty('principal.roles', ['tenant-member'])
     expect(identity.currentRole(ANNA)).toBe('tenant-member')
     expect(identity.lastSeenAtMs(ANNA)).toBe((T0 + 20) * 1000)
     request(at('admin', T0 + 10))
@@ -117,7 +117,7 @@ describe('workainIdentity.currentRole', () => {
     expect(existsSync(files.seenFile)).toBe(false)
   })
 
-  it('leaves admission results as they were', async () => {
+  it('admits with the role of the newest assertion', async () => {
     const { request } = await host(home().dir)
     const admitted = (role: string) => ({
       principal: { kind: 'tenant', tenantId: '3', subjectId: '7', roles: [`tenant-${role}`], displayName: 'anna-secret-name' },
@@ -125,18 +125,21 @@ describe('workainIdentity.currentRole', () => {
     })
     expect(request(at('admin', T0))).toEqual(admitted('admin'))
     expect(request(at('member', T0 + 1))).toEqual(admitted('member'))
-    expect(request(at('admin', T0))).toEqual(admitted('admin'))
+    // Issued before the member one, so it no longer admits an admin (harness-control#2947).
+    expect(request(at('admin', T0))).toEqual(admitted('member'))
     expect(request()).toEqual({ rejection: 401 })
   })
 
-  it('logs nothing when it remembers or answers, and no name or assertion when it refuses', async () => {
+  it('logs no name, id or assertion when it remembers, answers or refuses', async () => {
     const { identity, request, logged } = await host(home().dir)
     logged.length = 0 // the start reported that there is no last-seen file yet
     request(at('admin', T0))
     request(at('member', T0 + 1))
     identity.currentRole(ANNA)
     identity.currentRole({ tenantId: '3', subjectId: '8' })
-    expect(logged).toEqual([])
+    // The demotion ended the admin's connections, which is reported without saying whose.
+    expect(logged).toEqual(['workain-identity: ended the connections of 1 admitted caller(s) (changed)'])
+    logged.length = 0
     request(mint({ hgen: 1 }))
     expect(logged).toEqual(['workain-identity: refused a request (stale-generation)'])
   })
@@ -231,13 +234,13 @@ describe('the bound', () => {
 
   it('forgets the person seen longest ago, in memory and in the file, and then their role is unknown', () => {
     const { memory, known, stored } = people(3)
-    for (const id of [1, 2, 3]) memory.verified(seen(id))
+    for (const id of [1, 2, 3]) memory.verified(seen(id), 0)
     // Seeing someone already remembered costs nobody their place, not even for a moment.
-    memory.verified(seen(2))
+    memory.verified(seen(2), 0)
     expect(known([1, 2, 3])).toEqual([1, 2, 3])
-    memory.verified(seen(1))
+    memory.verified(seen(1), 0)
     expect(known([1, 2, 3])).toEqual([1, 2, 3])
-    memory.verified(seen(4))
+    memory.verified(seen(4), 0)
     expect(known([1, 2, 3, 4])).toEqual([1, 2, 4])
     expect(stored()).toEqual([1, 2, 4])
   })
@@ -256,8 +259,14 @@ describe('the bound', () => {
     const times = (memory: People) => [1, 2, 3].map(id => memory.lastSeenAtMs({ tenantId: '3', subjectId: String(id) }))
     expect(times(load(2))).toEqual([3000, 0, 2000])
     const full = load(3)
-    full.verified(seen(4))
+    full.verified(seen(4), 0)
     expect(times(full)).toEqual([3000, 0, 2000])
+    // By time, not by order of arrival: an input can be reported long after it was made.
+    const late = load(3)
+    late.verified(seen(4), T0 * 1000 - 1500)
+    late.verified(seen(5), 0)
+    expect(times(late)).toEqual([3000, 0, 2000])
+    expect(late.currentRole({ tenantId: '3', subjectId: '4' })).toBeUndefined()
   })
 
   it('forgets first the person whose time was ahead of the clock and is replaced', () => {
@@ -265,18 +274,19 @@ describe('the bound', () => {
     const file = { read: () => ({ unusable: 'missing' }), write() {} }
     const memory = new People('3', file, { info() {}, warn() {} }, () => undefined, () => now, 2)
     now += 5000
-    memory.verified(seen(1))
+    memory.verified(seen(1), 0)
     now += 9 * 24 * 3600 * 1000
-    memory.verified(seen(2))
+    memory.verified(seen(2), 0)
     now = T0 * 1000 + 6000
-    memory.verified(seen(3))
+    memory.verified(seen(3), 0)
     const known = [1, 2, 3].filter(id => memory.currentRole({ tenantId: '3', subjectId: String(id) }) !== undefined)
     expect(known).toEqual([1, 3])
   })
 
   it('is ten thousand people by default', () => {
     // Filled from the file, which costs one write instead of one per person.
-    const seenAt = new Map(Array.from({ length: MAX_REMEMBERED_PEOPLE + 1 }, (_, id) => [String(id), T0 * 1000 - 10 * (MAX_REMEMBERED_PEOPLE - id)]))
+    const seenAt = new Map(Array.from({ length: MAX_REMEMBERED_PEOPLE + 1 }, (_, id) =>
+      [String(id), T0 * 1000 - 10 * (MAX_REMEMBERED_PEOPLE - id)]))
     const file = { read: () => ({ since: 0, seen: seenAt }), write() {} }
     const memory = new People('3', file, { info() {}, warn() {} }, () => undefined, () => T0 * 1000)
     expect(memory.lastSeenAtMs({ tenantId: '3', subjectId: '0' })).toBe(0)

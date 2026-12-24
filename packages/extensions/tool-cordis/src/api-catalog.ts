@@ -4805,7 +4805,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'lastSeenAtMs(person: PersonRef): number | undefined',
-        description: 'When this person last made a request, opened a WebSocket or wrote a message, in Unix milliseconds on the Host clock. Survives a restart, up to an hour behind. Someone never seen counts from the start of the record, and nobody counts from before harness-control added or linked them. So a time does not mean the person was ever here, that they were seen since the Host started, or that they have a role.\n\n`undefined` for a person of another organization, and for everyone when the key file is unusable.',
+        description: 'When this person last used an open page or wrote a message, in Unix milliseconds on the Host clock. An open page that nobody touches does not count, whatever requests it makes. Survives a restart, up to an hour behind. Someone never seen counts from the start of the record, and nobody counts from before harness-control added or linked them. So a time does not mean the person was ever here, that they were seen since the Host started, or that they have a role.\n\n`undefined` for a person of another organization, and for everyone when the key file is unusable.',
         parameters: [{ name: 'person', description: 'the tenant and subject to look up; a `TenantPrincipal` can be passed as it is.' }],
         returns: 'the last-seen time in Unix milliseconds, never ahead of the Host clock, or `undefined`.',
       },
