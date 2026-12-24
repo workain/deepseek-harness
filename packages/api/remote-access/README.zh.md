@@ -30,6 +30,7 @@ kind: "package-reference"
 |---|---|
 | `registerPolicy(kind, policy)` | 为一种非 owner principal kind 注册 `RemoteAccessPolicy`；其 `bindings()` 与 `explain()` 收到的 principal 按该 kind 定型。同一 kind 再注册一个 policy 即抛错。登记是调用方 fiber 的 Cordis effect；注册与撤回都会重新计算已打开的快照。 |
 | `invalidate(principal?)` | 报告某个 principal（省略时为所有 principal）的 binding 或 condition 结论可能已变化。业务包在每次授权、撤权、模式切换与过期时调用。 |
+| `onInvalidate(listener)` | 在每次 `invalidate()` 以及每次 policy 注册或撤回之后通知 Host 代码，使其可以重新询问 `decide()`。listener 同步运行，此时变更可能尚未完成，且不得抛错。 |
 | `decide(request)` | 供 Gateway 与 Host 插件调用，有无 Remote invocation 均可。`request` 为 `{ principal, action, resources, args? }`：调用方或接收方、端点 `ns/method` 或 `event:<name>`、所访问的合法资源，以及调用中按 Typert 编译类型校验后的参数（lookup 参数为 wire 身份）。浏览器调用的这些内容由 Gateway 提供；Host 插件[自行提供](#host-callers)。返回 `{ kind: 'allow' }` 或 `{ kind: 'deny', reason }`；调用被拒时由 Gateway 抛出 details 为 `{ action, reason }` 的 `remote-access/denied`，事件被拒时由 Gateway 直接丢弃、不构造错误。owner 与 `remoteAccess/follow` 恒放行。 |
 | `allows(resource)` | 读访问本服务的 Context 上的 invocation，因此列表方法对每一项调用 `this.ctx.remoteAccess.allows(resource)`。不带参数判定该调用的端点 action 在该资源上是否被允许，每次判定都重新读取 binding。owner 与 Remote 调用之外恒为 true。 |
 | `sameCaller(left, right)` | 两个 principal 是否指同一调用方，供只允许调用方修改自己所记录内容的 Host 代码使用。由该 kind 的 policy 通过可选的 `sameCaller()` 回答，它忽略角色、显示名等可能变化的字段；未提供时要求所有字段相等。kind 不同或 policy 抛错时为 false。 |

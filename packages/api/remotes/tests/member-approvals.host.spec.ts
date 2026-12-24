@@ -65,6 +65,52 @@ describe('a Forge approval on a Host launched for an organization', () => {
     expect(decisions(fixture)).toMatchObject([{ outcome: 'rejected', decidedBy: BORIS }])
   })
 
+  it.each([
+    ['a value that is no answer', { yes: true }, 'unavailable'],
+    ['cancel', 'cancelled', 'cancelled'],
+  ])('records who ended it with %s', async (_name, value, outcome) => {
+    const fixture = await host()
+    const page = await fixture.page(ANNA)
+    const asked = fixture.ask()
+    await vi.waitFor(() => { expect(shown(page)).toBe(1) })
+    await page.answer({ kind: 'result', value })
+    expect(await asked).toBe(outcome)
+    expect(decisions(fixture)).toEqual([{ id: expect.any(String), outcome, decidedBy: ANNA }])
+  })
+
+  it('is shown on an open page once its person gets access, and only once', async () => {
+    const fixture = await host()
+    fixture.admitted.delete('anna')
+    const [anna, boris, stranger] = [await fixture.page(ANNA), await fixture.page(BORIS), await fixture.page({ kind: 'test-member', name: 'stranger' })]
+    const outcome = fixture.ask()
+    await vi.waitFor(() => { expect(shown(boris)).toBe(1) })
+    expect(shown(anna)).toBe(0)
+    // The change is announced before it is complete, as a policy may do.
+    fixture.ctx.remoteAccess.invalidate()
+    fixture.admitted.add('anna')
+    await vi.waitFor(() => { expect(shown(anna)).toBe(1) })
+    fixture.ctx.remoteAccess.invalidate()
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await anna.answer()
+    expect(await outcome).toBe('allowed-once')
+    await vi.waitFor(() => { expect(boris.frames.at(-1)?.type).toBe('cancel') })
+    expect([shown(anna), shown(boris), stranger.frames]).toEqual([1, 1, []])
+    expect(decisions(fixture)).toMatchObject([{ decidedBy: ANNA }])
+  })
+
+  it('does not come back after a change of access to a page that passed it on', async () => {
+    const fixture = await host()
+    const [anna, boris] = [await fixture.page(ANNA), await fixture.page(BORIS)]
+    const outcome = fixture.ask()
+    await vi.waitFor(() => { expect([shown(anna), shown(boris)]).toEqual([1, 1]) })
+    await anna.answer({ kind: 'next' })
+    fixture.ctx.remoteAccess.invalidate()
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await boris.answer()
+    expect(await outcome).toBe('allowed-once')
+    expect(shown(anna)).toBe(1)
+  })
+
   it('ends with its own time limit, and a later yes changes nothing', async () => {
     const fixture = await host()
     const page = await fixture.page(ANNA)
@@ -196,6 +242,19 @@ describe('every other approval on that Host', () => {
     expect(shown(page)).toBe(0)
     expect(fixture.waiting()).toEqual([])
     expect(decisions(fixture)).toEqual([{ id: expect.any(String), outcome: 'unavailable' }])
+  })
+
+  it('is not shown after a change of access either', async () => {
+    const fixture = await host()
+    const owner = await fixture.page({ kind: 'owner' })
+    const page = await fixture.page(ANNA)
+    const outcome = fixture.ask({ toolName: 'bash' })
+    await vi.waitFor(() => { expect(shown(owner)).toBe(1) })
+    fixture.ctx.remoteAccess.invalidate()
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    await owner.answer()
+    expect(await outcome).toBe('allowed-once')
+    expect(page.frames).toEqual([])
   })
 
   it('ends a tool call that needs an approval, and a question, with a member connected', async () => {

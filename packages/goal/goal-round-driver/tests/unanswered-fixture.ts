@@ -7,7 +7,7 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import GoalService, { type GoalRef } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
-import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
+import ApprovalService, { ApprovalRequestId, MEMBER_ANSWERED_TOOL, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as goalRoundDriver from '../src/index.ts'
 
 /** What happens in the Session log while each request of the model runs. */
@@ -64,6 +64,22 @@ export async function host() {
   await ctx.plugin(goalRoundDriver)
   await ctx.plugin(AgentLoop, { agents: [] })
   return ctx
+}
+
+/**
+ * Mount the approval service with a card that everybody sees and nobody answers.
+ * @param ctx - the Host.
+ * @param signal - the caller's signal for one request.
+ * @returns a step that asks as the Forge plugin does and waits, and the outcomes so far.
+ */
+export async function openCard(ctx: Context, signal: () => AbortSignal) {
+  await ctx.plugin(ApprovalService)
+  ctx.on('approval/request', () => new Promise<never>(() => {}))
+  const outcomes: ApprovalOutcome[] = []
+  const step: Step = async (_session, agent) => {
+    outcomes.push(await ctx.approval.request({ agent, toolName: MEMBER_ANSWERED_TOOL, membersMayAnswer: true, signal: signal() }))
+  }
+  return { step, outcomes }
 }
 
 /**

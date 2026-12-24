@@ -8,7 +8,7 @@ import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ApprovalService, { ApprovalOutcome, ApprovalRequest, MEMBER_ANSWERED_TOOL, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import ApprovalService, { ApprovalOutcome, ApprovalRequest, MEMBER_ANSWER_LIMIT_MS, MEMBER_ANSWERED_TOOL, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 
 // Keep the Agent structural while exercising committed events on a real managed Session.
 function fakeAgent(ctx: Context, seed: Array<{ type: 'turn/start' | 'turn/end' | 'user/message' }> = [{ type: 'turn/start' }, { type: 'user/message' }]): { agent: Agent; appended: Array<{ type: string; data: Record<string, unknown> }> } {
@@ -316,6 +316,81 @@ describe('ApprovalService.request', () => {
       toolName: MEMBER_ANSWERED_TOOL, membersMayAnswer: true, signal: withdrawn.signal,
     }))).resolves.toBe('cancelled')
     expect(appended[1]?.data).toEqual({ id: appended[0]?.data.id, outcome: 'cancelled' })
+  })
+
+  it('names nobody when the policy changed to never just after somebody said yes', async () => {
+    const ctx = await mounted()
+    const { agent: base, appended } = fakeAgent(ctx)
+    const agent = { ...base, inject: vi.fn<Agent['inject']>() } as Agent
+    ctx.on('approval/request', (req) => {
+      req.answeredBy?.({ kind: 'owner' })
+      ctx.approval.setPolicy(agent, 'never')
+      return Promise.resolve('allowed-once')
+    })
+    await expect(ctx.approval.request(requestOf(agent, { toolName: MEMBER_ANSWERED_TOOL, membersMayAnswer: true }))).resolves.toBe('rejected')
+    expect(appended[1]?.data).toEqual({ id: appended[0]?.data.id, outcome: 'rejected' })
+  })
+
+  it('is unavailable, not cancelled, when the time of the caller runs out', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent(ctx)
+    ctx.on('approval/request', () => new Promise<never>(() => {}))
+    const signal = AbortSignal.any([new AbortController().signal, AbortSignal.timeout(5)])
+    await expect(ctx.approval.request(requestOf(agent, { signal }))).resolves.toBe('unavailable')
+    await expect(ctx.approval.request(requestOf(agent, { signal }))).resolves.toBe('unavailable')
+    expect(appended.filter(event => event.type === 'approval/decided').map(event => event.data.outcome)).toEqual(['unavailable', 'unavailable'])
+  })
+
+  describe('the time limit of a request that members may answer', () => {
+    const waiting = async (request: Partial<ApprovalRequest>) => {
+      const ctx = await mounted()
+      const { agent } = fakeAgent(ctx)
+      let signal: AbortSignal | undefined
+      let answer: ((outcome: ApprovalOutcome) => void) | undefined
+      ctx.on('approval/request', (req) => {
+        signal = req.signal
+        return new Promise((resolve) => { answer = resolve })
+      })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      const outcome = vi.fn()
+      void ctx.approval.request(requestOf(agent, request)).then(outcome)
+      await vi.advanceTimersByTimeAsync(MEMBER_ANSWER_LIMIT_MS - 1)
+      expect(outcome).not.toHaveBeenCalled()
+      return { outcome, signal: () => signal, answer: (value: ApprovalOutcome) => { answer?.(value) } }
+    }
+
+    it.each([
+      ['without a limit of its caller', () => undefined],
+      ['whose caller would wait longer', () => new AbortController().signal],
+    ])('ends one %s after 30 minutes', async (_name, signal) => {
+      const own = signal()
+      const request = await waiting({ toolName: MEMBER_ANSWERED_TOOL, membersMayAnswer: true, ...own === undefined ? {} : { signal: own } })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(request.outcome).toHaveBeenCalledWith('unavailable')
+      expect(request.signal()?.aborted).toBe(true)
+    })
+
+    it('leaves nothing running after an answer', async () => {
+      const request = await waiting({ toolName: MEMBER_ANSWERED_TOOL, membersMayAnswer: true })
+      expect(vi.getTimerCount()).toBe(1)
+      request.answer('allowed-once')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(request.outcome).toHaveBeenCalledWith('allowed-once')
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it.each([
+      ['another tool', { toolName: 'bash', membersMayAnswer: true } as const],
+      ['a request without the marker', { toolName: MEMBER_ANSWERED_TOOL }],
+    ])('does not apply to %s', async (_name, request) => {
+      const { outcome, answer } = await waiting(request)
+      await vi.advanceTimersByTimeAsync(MEMBER_ANSWER_LIMIT_MS)
+      expect(outcome).not.toHaveBeenCalled()
+      answer('rejected')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(outcome).toHaveBeenCalledWith('rejected')
+    })
   })
 
   it('discards a late REJECTION after abort without an unhandled rejection', async () => {

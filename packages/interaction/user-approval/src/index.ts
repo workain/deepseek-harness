@@ -145,11 +145,14 @@ export interface ApprovalRequest extends ApprovalRequestEvent {
   /**
    * Aborting withdraws the question: the request settles `'cancelled'`
    * immediately and a late answer from a still-pending answerer is discarded.
+   * With a reason named `TimeoutError`, as `AbortSignal.timeout()` gives, the
+   * caller's time ran out without an answer, and it settles `'unavailable'`.
    */
   readonly signal?: AbortSignal
   /**
    * The asking plugin lets everybody who may use this Session answer. Only effective for {@link MEMBER_ANSWERED_TOOL};
-   * an approval that a permission hook asks for never sets it.
+   * an approval that a permission hook asks for never sets it. Such a request waits {@link MEMBER_ANSWER_LIMIT_MS} at
+   * most, also without a `signal`, and then settles `'unavailable'`.
    */
   readonly membersMayAnswer?: true
 }
@@ -163,6 +166,14 @@ export const MEMBER_ANSWERED_TOOL = 'forge_request'
 
 /** Access-control action, on the asking Session, of answering a {@link MEMBER_ANSWERED_TOOL} request. */
 export const MEMBER_ANSWER_ACTION = 'answer:approval/forge_request'
+
+/** How long a {@link MEMBER_ANSWERED_TOOL} request waits for a member, whatever limit its caller sets: 30 minutes. */
+export const MEMBER_ANSWER_LIMIT_MS = 30 * 60_000
+
+/** Whether a caller withdrew its question because its time ran out, not because somebody stopped the work. */
+function ranOutOfTime(signal: AbortSignal): boolean {
+  return signal.reason instanceof Error && signal.reason.name === 'TimeoutError'
+}
 
 /** Plugin config. All optional — `static Config` supplies the defaults. */
 export interface Config {
@@ -190,7 +201,7 @@ export class ApprovalService extends Service {
   private approvalProjectionHandle!: ProjectionHandle<ApprovalState>
   private readonly pending = new Set<{
     session: Session
-    close: (outcome: 'rejected' | 'cancelled') => void
+    close: (outcome: Exclude<ApprovalOutcome, 'allowed-once'>) => void
     done: Promise<ApprovalOutcome>
   }>()
 
@@ -260,7 +271,8 @@ export class ApprovalService extends Service {
    * The request requires an open turn because the audit pair must be enclosed
    * by the durable log's commit/replay boundary; an idle ask rejects before
    * appending anything. The answerer phase always produces an outcome: an
-   * aborted signal or service unload yields `'cancelled'`, switching the session
+   * aborted signal or service unload yields `'cancelled'`, a time limit that ran
+   * out yields `'unavailable'`, switching the session
    * to `never` yields `'rejected'`, a missing or throwing answerer yields
    * `'unavailable'` (fail closed), and a rogue non-vocabulary return value is
    * normalized to `'unavailable'`. A failure that prevents either audit append
@@ -324,15 +336,12 @@ export class ApprovalService extends Service {
    * @returns the normalized closed outcome.
    */
   private async decide(req: ApprovalRequest, session: Session, id: ApprovalRequestId): Promise<ApprovalOutcome> {
-    let decidedBy: Principal | undefined
-    const record = (outcome: ApprovalOutcome): ApprovalOutcome => {
-      // A withdrawn request was decided by nobody, whoever answered it just then.
-      const answered = outcome === 'allowed-once' || outcome === 'rejected'
-      session.append('approval/decided', { id, outcome, ...answered && decidedBy !== undefined ? { decidedBy } : {} })
+    const record = (outcome: ApprovalOutcome, decidedBy?: Principal): ApprovalOutcome => {
+      session.append('approval/decided', { id, outcome, ...decidedBy === undefined ? {} : { decidedBy } })
       return outcome
     }
     const signal = req.signal
-    if (signal?.aborted) return record('cancelled')
+    if (signal?.aborted) return record(ranOutOfTime(signal) ? 'unavailable' : 'cancelled')
     // The 'never' policy is decided HERE, before any dispatch: a listener
     // registered with `prepend: true` after this service mounts would sit
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
@@ -344,45 +353,50 @@ export class ApprovalService extends Service {
       ? withdrawal.signal
       : AbortSignal.any([signal, withdrawal.signal])
     const completion = Promise.withResolvers<ApprovalOutcome>()
-    const finish = (outcome: ApprovalOutcome) => {
+    const finish = (outcome: ApprovalOutcome, decidedBy?: Principal) => {
       if (!this.pending.delete(pending)) return
+      clearTimeout(limit)
       signal?.removeEventListener('abort', onAbort)
       try {
-        completion.resolve(record(outcome))
+        completion.resolve(record(outcome, decidedBy))
       } catch (error) {
         completion.reject(error)
       }
     }
     const pending = {
       session,
-      close: (outcome: 'rejected' | 'cancelled') => {
-        // Commit the closed outcome before abort callbacks can return a grant.
+      close: (outcome: Exclude<ApprovalOutcome, 'allowed-once'>) => {
+        // Commit the closed outcome before abort callbacks can return a grant. Nobody's answer ended this request,
+        // so it names nobody, also when somebody answered at the same moment.
         finish(outcome)
         withdrawal.abort()
       },
       done: completion.promise,
     }
-    const onAbort = () => { pending.close('cancelled') }
+    const onAbort = () => { pending.close(signal !== undefined && ranOutOfTime(signal) ? 'unavailable' : 'cancelled') }
+    const forMembers = req.membersMayAnswer === true && req.toolName === MEMBER_ANSWERED_TOOL
+    const limit = forMembers ? setTimeout(() => { pending.close('unavailable') }, MEMBER_ANSWER_LIMIT_MS) : undefined
     this.pending.add(pending)
     signal?.addEventListener('abort', onAbort, { once: true })
 
     // Contain synchronous throws and late rejections, even for answerers that
     // ignore cancellation. A withdrawn request must not enter the waterfall.
+    let answeredBy: Principal | undefined
     void Promise.resolve().then(() => {
       if (!this.pending.has(pending)) return 'cancelled' as const
-      const { membersMayAnswer, answerAction: _action, answeredBy: _answeredBy, ...question } = req
+      const { membersMayAnswer: _members, answerAction: _action, answeredBy: _answeredBy, ...question } = req
       return this.ctx.waterfall(
         scopeTarget(req.agent, req.agent), 'approval/request', {
           ...question,
           signal: answererSignal,
-          ...membersMayAnswer === true && req.toolName === MEMBER_ANSWERED_TOOL
-            ? { answerAction: MEMBER_ANSWER_ACTION, answeredBy: (principal: Principal) => { decidedBy = principal } }
+          ...forMembers
+            ? { answerAction: MEMBER_ANSWER_ACTION, answeredBy: (principal: Principal) => { answeredBy = principal } }
             : {},
         },
         () => Promise.resolve<ApprovalOutcome>('unavailable'),
       )
     }).then(
-      (outcome) => { finish(OUTCOMES.includes(outcome) ? outcome : 'unavailable') },
+      (outcome) => { finish(OUTCOMES.includes(outcome) ? outcome : 'unavailable', answeredBy) },
       () => { finish('unavailable') },
     )
     return await completion.promise

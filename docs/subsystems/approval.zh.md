@@ -23,7 +23,8 @@ type ApprovalRequestId = Branded<'ApprovalRequestId'>
 ```ts type-equiv
 /**
  * Closed approval outcomes: a one-shot grant, explicit rejection, withdrawn
- * request, or unavailable answerer. Callers fail closed on `unavailable`.
+ * request, or no usable answer: nobody could answer, or nobody did in time.
+ * Callers fail closed on `unavailable`.
  */
 type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
 ```
@@ -76,11 +77,14 @@ interface ApprovalRequest extends ApprovalRequestEvent {
   /**
    * Aborting withdraws the question: the request settles `'cancelled'`
    * immediately and a late answer from a still-pending answerer is discarded.
+   * With a reason named `TimeoutError`, as `AbortSignal.timeout()` gives, the
+   * caller's time ran out without an answer, and it settles `'unavailable'`.
    */
   readonly signal?: AbortSignal
   /**
    * The asking plugin lets everybody who may use this Session answer. Only effective for {@link MEMBER_ANSWERED_TOOL};
-   * an approval that a permission hook asks for never sets it.
+   * an approval that a permission hook asks for never sets it. Such a request waits {@link MEMBER_ANSWER_LIMIT_MS} at
+   * most, also without a `signal`, and then settles `'unavailable'`.
    */
   readonly membersMayAnswer?: true
 }
@@ -122,7 +126,8 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
  * The request requires an open turn because the audit pair must be enclosed
  * by the durable log's commit/replay boundary; an idle ask rejects before
  * appending anything. The answerer phase always produces an outcome: an
- * aborted signal yields `'cancelled'`, a missing or throwing answerer yields
+ * aborted signal yields `'cancelled'`, a time limit that ran out yields
+ * `'unavailable'`, a missing or throwing answerer yields
  * `'unavailable'` (fail closed), and a rogue non-vocabulary return value is
  * normalized to `'unavailable'`. A failure that prevents either audit append
  * from committing still rejects because returning an unlogged decision would
