@@ -78,6 +78,11 @@ interface ApprovalRequest extends ApprovalRequestEvent {
    * immediately and a late answer from a still-pending answerer is discarded.
    */
   readonly signal?: AbortSignal
+  /**
+   * The asking plugin lets everybody who may use this Session answer. Only effective for {@link MEMBER_ANSWERED_TOOL};
+   * an approval that a permission hook asks for never sets it.
+   */
+  readonly membersMayAnswer?: true
 }
 ```
 

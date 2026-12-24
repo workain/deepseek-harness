@@ -228,7 +228,8 @@ export type TypertForwardableEvent = {
  * may declare readers of the resources its payload carries; an
  * entry without `resources` touches the built-in `global` resource. A
  * non-owner Peer receives an `emit` notification only after an access
- * decision and never receives a `waterfall`.
+ * decision, and a `waterfall` only when the request names an action that this
+ * Peer holds on the asking Session.
  */
 export type TypertForwardableEventEntry = {
   [Event in keyof Events]: TypertForwardingMode<Event> extends infer Mode

@@ -299,6 +299,8 @@ export const ORG_ADMIN_PLUGIN_ROLE: RemoteAccessRole<'global'> = {
  * - `messageFeedback/*`, `sessionFeedback/record` append feedback events to this session;
  * - `agentTeams/setEnabled` appends `team/mode` to this session;
  * - `subagents/prompt`, `subagents/interruptByUser` act on a child session, the resource they name;
+ * - `answer:approval/forge_request` answers this session's request to write to the code host, and no other approval
+ *   (harness-control#2917);
  * - `commands/list` reads this session's slash-command view (execution is the admin's, see
  *   {@link ORG_ADMIN_FULL_ACTIONS}).
  */
@@ -323,6 +325,7 @@ export const ORG_MEMBER_SESSION_ROLE: RemoteAccessRole<'session'> = {
     'agentTeams/setEnabled',
     'subagents/prompt',
     'subagents/interruptByUser',
+    'answer:approval/forge_request',
     'commands/list',
     // `@` path completion, members and admins (hc#2270): file-reference-local lists only below the
     // session's cwd -- `..`, absolute paths outside it and symlinks list nothing (its search.spec.ts).

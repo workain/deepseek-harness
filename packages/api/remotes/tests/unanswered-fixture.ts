@@ -5,7 +5,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer, type ConnectionRpcHandler } from '@deepseek-ai/dsh-client-connection'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as AskUserTool from '@deepseek-ai/dsh-tool-ask-user'
@@ -13,15 +13,25 @@ import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-t
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
-import ApprovalService from '@deepseek-ai/dsh-user-approval'
+import ApprovalService, { MEMBER_ANSWERED_TOOL, type ApprovalOutcome, type ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import { apply, inject } from '../src/index.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface PrincipalMap {
     /** A person who is not the owner, like every person on a Host launched for an organization. */
-    'test-member': { readonly kind: 'test-member' }
+    'test-member': { readonly kind: 'test-member'; readonly name?: string }
   }
+}
+
+/** One person's page. */
+export interface TestPage {
+  readonly clientId: string
+  /** Requests shown and withdrawn, in order. */
+  readonly frames: { readonly type: string; readonly eventId: string; readonly request?: Record<string, unknown> }[]
+  /** Answer a request; the default is a yes to the newest one shown. */
+  answer(outcome?: object, eventId?: string, asClient?: string): Promise<{ readonly ok: boolean }>
+  close(): Promise<void>
 }
 
 /** One running Host with an Agent in an open turn. */
@@ -34,6 +44,10 @@ export interface UnansweredFixture {
   connect(principal: Principal): Promise<() => Promise<void>>
   /** Call the tool that needs an approval. */
   approvalCall(): Promise<ToolExecutionResult>
+  /** Ask as the Forge plugin does, or with other members of the request. */
+  ask(request?: Partial<ApprovalRequest>): Promise<ApprovalOutcome>
+  /** Open a page that can also answer. */
+  page(principal: Principal): Promise<TestPage>
   /** Call `ask_user_question`. */
   questionCall(): Promise<ToolExecutionResult>
   /** Names of the forwarded requests that still wait for an answer. */
@@ -62,6 +76,8 @@ export async function unansweredFixture(): Promise<UnansweredFixture> {
   const { agent } = await ctx.agents.create({ sessionId: SessionId('unanswered') })
   agent.session.append('turn/start', { turn: 1 })
   const { signal } = new AbortController()
+  let handler: ConnectionRpcHandler | undefined
+  ctx.provide('connection', { rpc: { intercept: (_path: string, _claims: unknown, value: ConnectionRpcHandler) => { handler = value } } } as never)
   const call = (name: string, args: Record<string, unknown>) =>
     executeToolFixture(ctx, { callId: ToolCallId(`call-${name}`), name, arguments: args, agent, signal })
   return {
@@ -78,6 +94,29 @@ export async function unansweredFixture(): Promise<UnansweredFixture> {
       return async () => {
         abort.abort()
         await frames.return?.()
+      }
+    },
+    ask: request => ctx.approval.request({
+      agent, toolName: MEMBER_ANSWERED_TOOL, callId: ToolCallId('forge'), reason: 'HC: PUT repos/o/r/pulls/1/merge\n', membersMayAnswer: true, ...request,
+    }),
+    async page(principal) {
+      const abort = new AbortController()
+      const peer = new Peer(ctx.root, { principal })
+      const stream = await ctx.typertGateway.wireStream.open('$events', { args: {} }, (async function* () {})(), peer, abort.signal)
+      const source = stream[Symbol.asyncIterator]()
+      const { clientId } = (await source.next()).value as { clientId: string }
+      const frames: TestPage['frames'] = []
+      void (async () => {
+        for (let item = await source.next(); item.done !== true; item = await source.next()) frames.push(item.value as TestPage['frames'][number])
+      })().catch(() => {})
+      return {
+        clientId,
+        frames,
+        answer: async (outcome = { kind: 'result', value: 'allowed-once' }, eventId = frames.findLast(frame => frame.type === 'waterfall')?.eventId ?? 'none', asClient = clientId) => {
+          if (handler === undefined) throw new Error('the Gateway registered no RPC handler')
+          return await handler('$events/result', { args: { clientId: asClient, eventId, outcome } }, signal, peer)
+        },
+        close: async () => { abort.abort(); await source.return?.() },
       }
     },
     approvalCall: () => call('needs-approval', {}),

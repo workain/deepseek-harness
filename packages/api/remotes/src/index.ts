@@ -11,6 +11,7 @@ import type {
 } from '@deepseek-ai/dsh-api-gateway'
 import { Deque } from '@deepseek-ai/dsh-deque'
 import { carrierKeyOf } from '@deepseek-ai/dsh-scope'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { isJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { API_REMOTE_FORWARDED_EVENTS } from './remote-events.ts'
 
@@ -45,6 +46,14 @@ export function apply(ctx: Context): void {
   )
 }
 
+/** Members a waterfall request may carry for the Host itself. */
+interface HostAnswerMembers {
+  /** Action on the Agent's Session that lets somebody other than the owner answer. */
+  readonly answerAction?: `${string}/${string}` | undefined
+  /** Told who answered, before the answer itself; not called for the owner. */
+  readonly answeredBy?: ((principal: Principal) => void) | undefined
+}
+
 /** Create the sole queue and listener set consumed by the registered Gateway. */
 function remoteEventSource(ctx: Context): TypertRemoteEventSource {
   return (signal) => {
@@ -68,10 +77,13 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
         if (agent === undefined || agent !== carrierAgent) {
           throw new TypeError(`forwarded scoped event ${JSON.stringify(event)} must carry its Agent directly`)
         }
+        // Host-only members: the page learns neither who else may answer nor how the answer is recorded.
+        const { answerAction, answeredBy, ...shown } = request as HostAnswerMembers
         return forwardWaterfall(
           queue,
           event,
-          request,
+          shown,
+          { answerAction, answeredBy },
           { value: agent.ctx, subject: agent, agentId: agent.id },
           next,
         )
@@ -139,6 +151,7 @@ function forwardWaterfall(
   queue: RemoteEventQueue,
   event: string,
   request: object,
+  { answerAction, answeredBy }: HostAnswerMembers,
   context: TypertRemoteEventInvocation['context'],
   next: () => unknown,
 ): Promise<unknown> {
@@ -147,8 +160,10 @@ function forwardWaterfall(
     event,
     request,
     context,
+    ...answerAction === undefined ? {} : { answerAction },
     resolve: (outcome: TypertRemoteEventOutcome) => {
       if (outcome.kind === 'result') {
+        if (outcome.principal !== undefined) answeredBy?.(outcome.principal)
         settled.resolve(outcome.value)
         return
       }
