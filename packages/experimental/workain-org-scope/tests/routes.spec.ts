@@ -34,7 +34,7 @@ describe('createFetchAdmission', () => {
   it('admits members and admins to member routes', () => {
     expect(admit(request(MEMBER, '/api/dsh-board'))).toBe(true)
     expect(admit(request(ADMIN, '/api/dsh-board'))).toBe(true)
-    expect(admit(request(MEMBER, '/api/file', 'HEAD'))).toBe(true)
+    expect(admit(request(MEMBER, '/api/session.markdown', 'HEAD'))).toBe(true)
   })
 
   it('admits only admins to admin routes', () => {

@@ -37,6 +37,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
 import { PluginPackages } from '../../../boot/app-boot/src/profile-resolution/service.ts'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import { LocalFileSystem } from '../../../fs/fs-local/src/index.ts'
 import * as OrgScope from '../src/index.ts'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -541,6 +542,25 @@ describe('F5 daily-use grants: members keep chat and plugin use; configuration s
     for (const [path, method] of [['/api/better-workspace/presets/set', 'POST'], ['/api/plugin-manager/detail-file', 'GET'], ['/api/workain/system-prompt/dry-run', 'POST']] as const) {
       expect({ path, status: await route(host, member, path, method) }).toEqual({ path, status: 403 })
       expect({ path, status: await route(host, admin, path, method) }).toEqual({ path, status: 200 })
+    }
+  })
+
+  it('serves chat files over HTTP only from the organization\'s workspaces (hc#2905)', async () => {
+    const host = await boot()
+    // The session controller mounts its file route once a filesystem provider is there.
+    await host.ctx.plugin(LocalFileSystem, { cwd: host.root })
+    const directory = join(host.root, 'files-ws')
+    await mkdir(directory)
+    await writeFile(join(directory, 'image.png'), 'image')
+    await writeFile(join(host.root, 'canary.txt'), 'canary')
+    const workspace = await host.ctx.workspaceRegistry.create(directory)
+    await scopeReady(host, String(workspace.id))
+    for (const role of ['member', 'admin'] as const) {
+      const get = (path: string) => fetch(`${host.origin}/api/file?path=${encodeURIComponent(path)}`, { headers: { 'x-workain-assertion': assertion(host, role) } })
+      // `fetch` follows the redirect to the versioned address.
+      const image = await get(join(directory, 'image.png'))
+      expect({ role, status: image.status, body: await image.text(), redirected: image.redirected }).toEqual({ role, status: 200, body: 'image', redirected: true })
+      expect({ role, status: (await get(join(host.root, 'canary.txt'))).status }).toEqual({ role, status: 403 })
     }
   })
 
