@@ -13,9 +13,16 @@ export const USER_INPUT_AGE_HEADER = 'x-dsh-user-input-age-ms'
 /** Input a person makes on purpose. Moving the pointer is left out: a layout change under it can look the same. */
 const INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
 
+/** How the listeners are added. The Host project compiles this file too, and has no browser types. */
+export interface UserInputListenerOptions {
+  readonly capture: boolean
+  readonly passive: boolean
+  readonly signal: AbortSignal
+}
+
 /** The part of `window` that is needed here. */
 export interface UserInputTarget {
-  addEventListener(type: string, listener: (event: { readonly isTrusted: boolean }) => void, options: AddEventListenerOptions): void
+  addEventListener(type: string, listener: (event: { readonly isTrusted: boolean }) => void, options: UserInputListenerOptions): void
 }
 
 /** Clocks in milliseconds. */

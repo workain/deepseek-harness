@@ -2,7 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installConnection, type ConnectionHandle, type ConnectionInstallOptions } from '../src/client/index.ts'
-import { USER_INPUT_AGE_HEADER, watchUserInput, type UserInputTarget } from '../src/client/user-input.ts'
+import { USER_INPUT_AGE_HEADER, watchUserInput, type UserInputListenerOptions, type UserInputTarget } from '../src/client/user-input.ts'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -10,10 +10,10 @@ afterEach(() => { vi.unstubAllGlobals() })
 class Page implements UserInputTarget {
   private readonly listeners = new Map<string, Set<(event: { readonly isTrusted: boolean }) => void>>()
 
-  addEventListener(type: string, listener: (event: { readonly isTrusted: boolean }) => void, { signal }: AddEventListenerOptions): void {
+  addEventListener(type: string, listener: (event: { readonly isTrusted: boolean }) => void, { signal }: UserInputListenerOptions): void {
     const listeners = this.listeners.get(type) ?? new Set()
     this.listeners.set(type, listeners.add(listener))
-    signal?.addEventListener('abort', () => { listeners.delete(listener) })
+    signal.addEventListener('abort', () => { listeners.delete(listener) })
   }
 
   fire(type: string, isTrusted = true): void {
