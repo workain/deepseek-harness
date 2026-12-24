@@ -384,7 +384,7 @@ const MARK_NOTE = /Lines that start with "> " are that agent's own words, and th
 function withoutMarks(message: UserMessage, text: string): string {
   const kind: string = message.source.kind
   if (kind !== 'agent-message' && kind !== 'subagent-settled' || !MARK_NOTE.test(text)) return text
-  return text.replace(MARK_NOTE, '').replace(/^> /gmu, '')
+  return text.replace(MARK_NOTE, '').replace(/^ ?> /gmu, '')
 }
 
 /**

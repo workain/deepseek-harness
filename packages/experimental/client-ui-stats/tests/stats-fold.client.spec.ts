@@ -713,6 +713,8 @@ describe('prompt helper', () => {
     expect(promptOf(userMessage([textBlock(
       `Background subagent reviewer finished.\n${note}\nIts closing message:\n> the answer\n`,
     )], { kind: 'subagent-settled' })).text).toBe('Background subagent reviewer finished. Its closing message: the answer')
+    expect(promptOf(userMessage([textBlock(`Agent reviewer sent a message: ${note}\n> before\n`), imageBlock(), textBlock('> after\n')], { kind: 'agent-message' })).text)
+      .toBe('Agent reviewer sent a message: before after')
   })
 
   it('keeps the characters of older agent messages and of other sources', () => {
