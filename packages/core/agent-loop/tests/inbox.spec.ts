@@ -14,7 +14,7 @@ function unsupportedInbox(): Agent['inbox'] {
   }
   return {
     nextTurn: [], nextStep: [], clear: rejectMutation, append: rejectMutation,
-    prepend: rejectMutation, replace: rejectMutation, remove: rejectMutation, splice: rejectMutation,
+    prepend: rejectMutation, replace: rejectMutation, remove: rejectMutation, move: rejectMutation, splice: rejectMutation,
   }
 }
 
@@ -39,6 +39,10 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
     whenIdle: () => Promise.resolve(),
     ...overrides,
   }
+}
+
+function userText(text: string): UserMessage {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 }
 
 async function inboxAgent(rawId: string): Promise<{
@@ -255,6 +259,55 @@ describe('ReactLoopInbox', () => {
     expect(agent.inbox.nextTurn).toEqual([prefixed, first])
     expect(agent.inbox.remove(second.id)).toBe(false)
     expect(() => { agent.inbox.append('next-step', first) }).toThrow(`message "${first.id}" is already pending`)
+  })
+
+  it('moves a pending message within its own list through one durable event and no live notification', async () => {
+    const { ctx, session, agent } = await inboxAgent('move-inbox')
+    const [a, b, c, d, step] = [userText('a'), userText('b'), userText('c'), userText('d'), userText('step')] as const
+    for (const message of [a, b, c, d]) agent.inbox.append('next-turn', message)
+    agent.inbox.append('next-step', step)
+    const notifications: string[] = []
+    for (const type of ['agent/inbox/inserted', 'agent/inbox/claimed', 'agent/inbox/discarded'] as const) {
+      ctx.on(type, () => { notifications.push(type) })
+    }
+    const recorded = session.snapshotEvents().length
+    const events = () => session.snapshotEvents().slice(recorded).map(event => event.data)
+
+    expect(agent.inbox.move(c.id, 0)).toBe(true)
+    expect(agent.inbox.nextTurn).toEqual([c, a, b, d])
+    expect(agent.inbox.move(c.id, 2)).toBe(true)
+    expect(agent.inbox.nextTurn).toEqual([a, b, c, d])
+    expect(events()).toEqual([
+      { target: 'next-turn', start: 0, removedCount: 3, inserted: [c, a, b], outcome: 'canceled', moved: true },
+      { target: 'next-turn', start: 0, removedCount: 3, inserted: [a, b, c], outcome: 'canceled', moved: true },
+    ])
+    expect(agent.inbox.nextStep).toEqual([step])
+
+    expect(agent.inbox.move(b.id, Infinity)).toBe(true)
+    expect(agent.inbox.nextTurn).toEqual([a, c, d, b])
+    expect(events().at(-1)).toMatchObject({ start: 1, removedCount: 3 })
+    expect(agent.inbox.move(d.id, -5)).toBe(true)
+    expect(agent.inbox.nextTurn).toEqual([d, a, c, b])
+    expect(notifications).toEqual([])
+  })
+
+  it('records nothing for a move that changes no order or names a message that is no longer pending', async () => {
+    const { session, inbox } = await inboxAgent('move-inbox-unchanged')
+    const [a, b] = [userText('a'), userText('b')] as const
+    inbox.append('next-turn', a)
+    inbox.append('next-turn', b)
+    const recorded = session.snapshotEvents().length
+
+    expect(inbox.move(a.id, 0)).toBe(true)
+    expect(inbox.move(a.id, Number.NaN)).toBe(true)
+    expect(inbox.move(b.id, 9)).toBe(true)
+    expect(session.snapshotEvents()).toHaveLength(recorded)
+
+    expect(inbox.claim('next-turn', 1)).toEqual([a])
+    const afterClaim = session.snapshotEvents().length
+    expect(inbox.move(a.id, 0)).toBe(false)
+    expect(session.snapshotEvents()).toHaveLength(afterClaim)
+    expect(inbox.nextTurn).toEqual([b])
   })
 
   it('clears both pending lists as durable cancellations', async () => {

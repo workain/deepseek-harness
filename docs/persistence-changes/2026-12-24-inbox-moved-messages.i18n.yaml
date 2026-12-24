@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-24-inbox-moved-messages.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-24-inbox-moved-messages.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-24-inbox-moved-messages:
+  en: 5a8b9660a4ab4568
+  zh: cbc9e72333f8c642
+/2026-12-24-inbox-moved-messages/summary:
+  en: 53c696109773bf2d
+  zh: eb931e685f58f685
+/2026-12-24-inbox-moved-messages/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-24-inbox-moved-messages/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-24-inbox-moved-messages/compatibility:
+  en: c3845fcb63c00b16
+  zh: 8f4e6c4f993e0788
+/2026-12-24-inbox-moved-messages/verification:
+  en: db651be53133d204
+  zh: 58ad787b1f528d27
+/2026-12-24-inbox-moved-messages/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

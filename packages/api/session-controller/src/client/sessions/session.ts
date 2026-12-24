@@ -861,12 +861,13 @@ export class Session implements SessionFace {
   private observeSubmissionEvent(event: SessionEventLike): void {
     if (this.submissionSettlements.size === 0) return
     if (event.type === 'agent/inbox/spliced') {
-      const { target, start, removedCount = 0, inserted, outcome } = event.data
+      const { target, start, removedCount = 0, inserted, outcome, moved } = event.data
       for (const [requestId, settlement] of this.submissionSettlements) {
         const receipt = settlement.receipt
         if (receipt?.target !== target || receipt.index === null || receipt.seq >= event.seq) continue
         const removed = receipt.index >= start && receipt.index < start + removedCount
-        if (removed && outcome === 'canceled') this.retireFailedSubmission(requestId)
+        // A moved prompt is still pending: the insertions below record its new position.
+        if (removed && outcome === 'canceled' && moved !== true) this.retireFailedSubmission(requestId)
         else settlement.receipt = {
           ...receipt,
           seq: event.seq,

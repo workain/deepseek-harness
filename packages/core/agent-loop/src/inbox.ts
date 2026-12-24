@@ -156,6 +156,33 @@ export class ReactLoopInbox implements InboxContract {
   }
 
   /**
+   * Move one pending message to another position in its own pending list.
+   * One durable event records the new order. No live Inbox notification
+   * follows, because every message stays pending with its identity and content.
+   * @param messageId - identity of the pending message to move.
+   * @param index - position in the list after the move, clamped to its bounds.
+   * @returns whether the message was still pending.
+   */
+  move(messageId: MessageId, index: number): boolean {
+    const location = this.locate(messageId)
+    if (location === undefined) return false
+    const { target, index: from } = location
+    const inbox = this.readState()[target]
+    const truncated = Math.trunc(index)
+    const to = Math.min(Math.max(Number.isNaN(truncated) ? 0 : truncated, 0), inbox.length - 1)
+    if (to === from) return true
+    const start = Math.min(from, to)
+    const removedCount = Math.abs(to - from) + 1
+    const affected = inbox.slice(start, start + removedCount)
+    const inserted = affected.toSpliced(from - start, 1).toSpliced(to - start, 0, ...affected.slice(from - start, from - start + 1))
+    // `canceled` keeps readers that do not know `moved` from treating the removal as a claim.
+    this.session.append('agent/inbox/spliced', {
+      target, start, removedCount, inserted, outcome: 'canceled', moved: true,
+    })
+    return true
+  }
+
+  /**
    * Apply standard splice semantics and durably record the normalized result.
    * @param target - pending list to mutate.
    * @param start - splice position.
