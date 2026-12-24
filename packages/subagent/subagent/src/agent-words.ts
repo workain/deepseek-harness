@@ -26,6 +26,15 @@ export function markAgentWords(text: string): string {
 }
 
 /**
+ * Put text written by another agent on one line, for a row of a Host list.
+ * @param text - text whose author is not the Host.
+ * @returns the text with a space in place of each line ending.
+ */
+export function agentWordsOnOneLine(text: string): string {
+  return text.split(LINE_END).join(' ')
+}
+
+/**
  * Mark a JSON value written by another agent, on one line. JSON itself leaves
  * U+0085, U+2028, and U+2029 unescaped; escaping them keeps the JSON parseable.
  * @param value - JSON-compatible value whose author is not the Host.
