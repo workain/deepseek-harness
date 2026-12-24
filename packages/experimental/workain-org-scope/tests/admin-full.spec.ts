@@ -84,6 +84,14 @@ describe('the admin holds every full-rights action, on whichever resource the ca
     }
   })
 
+  it('lets only the admin run slash commands, on whichever resource the call names', async () => {
+    const ctx = await host()
+    for (const resources of [[GLOBAL], [S], [W], [W, S]]) {
+      expect(decide(ctx, ADMIN, 'commands/execute', resources)).toBe('allow')
+      for (const principal of [MEMBER, VIEWER]) expect(decide(ctx, principal, 'commands/execute', resources)).toMatch(/^deny:/)
+    }
+  })
+
   it('names the actions the operator\'s screenshot and the inventory named', () => {
     for (const action of ['session/selectModel', 'session/initializeDefaultModel', 'commands/execute', 'agentPresets/select', 'workspace/pinSession']) {
       expect(ORG_ADMIN_FULL_ACTIONS).toContain(action)

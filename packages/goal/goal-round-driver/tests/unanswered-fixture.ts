@@ -11,7 +11,7 @@ import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval'
 import * as goalRoundDriver from '../src/index.ts'
 
 /** What happens in the Session log while each request of the model runs. */
-type Step = (session: Session, agent: Agent) => void
+type Step = (session: Session, agent: Agent) => unknown
 
 /** A model that runs one step per request and then answers with text. */
 class SteppingModel extends LlmAdapter {
@@ -21,8 +21,9 @@ class SteppingModel extends LlmAdapter {
   constructor(private readonly steps: Step[]) { super() }
 
   override async * stream(): AsyncIterable<StreamChunk> {
-    this.steps[this.requests]?.(this.agent!.session, this.agent!)
+    const step = this.steps[this.requests]
     this.requests += 1
+    await step?.(this.agent!.session, this.agent!)
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text: 'round' } }
     yield { type: 'finish', reason: { kind: 'stop' } }
@@ -30,6 +31,8 @@ class SteppingModel extends LlmAdapter {
 }
 
 const answer = () => createUserMessage({ content: [{ type: 'text', text: 'Yes.' }], source: { kind: 'user' } })
+
+const automatic = () => createUserMessage({ content: [{ type: 'text', text: 'Time for the report.' }], source: { kind: 'schedule' } as never })
 
 /** The log entries of requests that ended, by kind. */
 export const ENDED = {
@@ -47,32 +50,44 @@ export const ENDED = {
   }),
   answered: (_session: Session, agent: Agent) => agent.steer(answer()),
   answeredNext: (_session: Session, agent: Agent) => { agent.followup(answer()) },
+  /** A message no person wrote, in this turn or as the next one. */
+  automatic: (_session: Session, agent: Agent) => agent.steer(automatic()),
+  automaticNext: (_session: Session, agent: Agent) => { agent.followup(automatic()) },
 }
 
-/**
- * Drive a goal of at most two rounds.
- * @param steps - log entries written during each model request.
- * @returns the goal once it is blocked, and the services.
- */
-export async function drive(steps: Step[]) {
+/** A Host with the goal services, for one goal or several. */
+export async function host() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
   await ctx.plugin(goalRoundDriver)
   await ctx.plugin(AgentLoop, { agents: [] })
+  return ctx
+}
+
+/**
+ * Drive a goal of at most two rounds in a Session of its own.
+ * @param steps - log entries written during each model request.
+ * @param ctx - the Host; a new one by default.
+ * @param name - id of the Session.
+ * @returns the goal once it is blocked, and the services.
+ */
+export async function drive(steps: Step[], ctx?: Context, name = 'waiting') {
+  ctx ??= await host()
+  const services = ctx
   const model = new SteppingModel(steps)
-  ctx.llm.registerAdapter(['mock'], model)
-  const agent = await ctx.agentLoop.create(SessionId('waiting'), { provider: 'mock', model: 'mock' })
+  services.llm.registerAdapter([name], model)
+  const agent = await services.agentLoop.create(SessionId(name), { provider: name, model: 'mock' })
   model.agent = agent
-  ctx.goals.create(agent, { objective: 'finish', maxGoalRounds: 2 })
+  services.goals.create(agent, { objective: 'finish', maxGoalRounds: 2 })
   const settled = async () => {
-    await vi.waitFor(() => { expect(ctx.goals.get(agent)?.phase).toBe('blocked') })
+    await vi.waitFor(() => { expect(services.goals.get(agent)?.phase).toBe('blocked') })
     await agent.whenIdle()
-    const goal = ctx.goals.get(agent)!
+    const goal = services.goals.get(agent)!
     return { rounds: goal.roundsStarted, code: goal.blockedReason?.code }
   }
-  return { ctx, agent, settled }
+  return { ctx: services, agent, settled }
 }
 
 /** Ref of the fixture's current goal. */

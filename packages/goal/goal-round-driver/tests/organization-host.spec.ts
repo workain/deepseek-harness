@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => { process.env.WORKAIN_TENANT_ADMISSION = '1' })
 
-import { goalRef, drive, ENDED } from './unanswered-fixture.ts'
+import { goalRef, drive, ENDED, host } from './unanswered-fixture.ts'
 
 describe('a goal on a Host launched for an organization', () => {
   it.each(['question', 'approval'] as const)('is blocked after an unanswered %s', async (kind) => {
@@ -29,6 +29,44 @@ describe('a goal on a Host launched for an organization', () => {
       ENDED.answered(session, agent)
     }])
     expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+
+  it.each(['automatic', 'automaticNext'] as const)('stays blocked when only an automatic message comes in (%s)', async (kind) => {
+    const goal = await drive([(session, agent) => {
+      ENDED.question(session)
+      ENDED[kind](session, agent)
+    }])
+    expect(await goal.settled()).toEqual({ rounds: 1, code: 'unanswered-request' })
+  })
+
+  it('goes on when the user writes after an automatic message', async () => {
+    const goal = await drive([
+      (session, agent) => {
+        ENDED.question(session)
+        ENDED.automaticNext(session, agent)
+      },
+      (session, agent) => { ENDED.answered(session, agent) },
+    ])
+    expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  })
+
+  it('does not stop the goal of another Session', async () => {
+    const ctx = await host()
+    const otherRuns = Promise.withResolvers<undefined>()
+    const asked = Promise.withResolvers<undefined>()
+    const [goal, other] = await Promise.all([
+      drive([async (session) => {
+        await otherRuns.promise
+        ENDED.question(session)
+        asked.resolve(undefined)
+      }], ctx, 'asks'),
+      drive([async () => {
+        otherRuns.resolve(undefined)
+        await asked.promise
+      }], ctx, 'works'),
+    ])
+    expect(await other.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+    expect(await goal.settled()).toEqual({ rounds: 1, code: 'unanswered-request' })
   })
 
   it('goes on after somebody resumes it, and stops again at the next unanswered request', async () => {

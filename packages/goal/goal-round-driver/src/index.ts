@@ -49,7 +49,7 @@ interface DriverState {
   stopping: boolean
   /** Whether the open turn asked a person for something nobody could give. */
   unanswered: boolean
-  /** The goal whose latest turn ended that way; it gets no further round. */
+  /** The goal of a turn that ended that way; it gets no further round until the user writes. */
   waiting: GoalRef | undefined
 }
 
@@ -382,11 +382,13 @@ export function apply(ctx: Context): void {
       switch (event.type) {
         case 'turn/start':
           state.unanswered = false
-          state.waiting = undefined
           return
         case 'user/message':
-          // The user wrote while the turn was still running, so the next round can go on from that.
-          if (event.data.source.kind === 'user') state.unanswered = false
+          // Only the user can bring the answer, in the turn of the request or a later one. A scheduled task cannot.
+          if (event.data.source.kind === 'user') {
+            state.unanswered = false
+            state.waiting = undefined
+          }
           if (state.attempt !== undefined && event.data.id === state.attempt.messageId) {
             state.attempt.phase = 'admitted'
           }
