@@ -54,7 +54,7 @@ A round starts only at whole-agent idle and, when the subagent service is loaded
 
 ### After resume, fork, or unload
 
-Mounting the driver over an existing agent never arms a goal, and after session resume or fork an active goal stays disarmed until an explicit human-authorized resume — the driver never revives work on its own. Unloading the plugin cancels any in-flight round and ensures no later round starts.
+Mounting the driver over an existing agent never arms a goal, and after session resume or fork an active goal stays disarmed until an explicit human-authorized resume — the driver never revives work on its own. A round prompt still waiting in the inbox from an earlier process is removed, so input queued behind it can run. Unloading the plugin cancels any in-flight round, ensures no later round starts, and keeps other waiting input.
 
 -----
 

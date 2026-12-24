@@ -54,7 +54,7 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 ### resume、fork 或卸载之后
 
-把驱动器挂载到现有 agent 上绝不会启用任何 goal 的续行；会话 resume 或 fork 后，active 的 goal 会保持停用续行，直到用户明确授权 resume——驱动器绝不会自行复活工作。卸载插件会取消进行中的 Round，并确保不再启动后续 Round。
+把驱动器挂载到现有 agent 上绝不会启用任何 goal 的续行；会话 resume 或 fork 后，active 的 goal 会保持停用续行，直到用户明确授权 resume——驱动器绝不会自行复活工作。早先进程遗留在 inbox 中的 Round 提示词会被移除，使排在其后的输入可以执行。卸载插件会取消进行中的 Round，确保不再启动后续 Round，并保留其他等待中的输入。
 
 -----
 

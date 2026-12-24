@@ -157,6 +157,13 @@ export function apply(ctx: Context): void {
     }
   }
 
+  /** Remove rounds no reservation owns: pre-step rejects them, which strands the input queued behind them. */
+  function withdrawWaitingRounds(agent: Agent): void {
+    for (const message of agent.inbox.nextTurn.filter(({ source }) => isGoalRoundSource(source))) {
+      agent.inbox.remove(message.id)
+    }
+  }
+
   /** Preserve claimed step context when this driver drops only its own round. */
   function restoreOtherClaimed(agent: Agent, messages: UserMessage[], messageId: MessageId): void {
     const retained = messages.filter(message => message.id !== messageId
@@ -309,6 +316,7 @@ export function apply(ctx: Context): void {
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
+      withdrawWaitingRounds(agent)
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
@@ -508,6 +516,7 @@ export function apply(ctx: Context): void {
     for (const agent of ctx.agents.list()) {
       const state = stateFor(agent)
       disarm(state)
+      withdrawWaitingRounds(agent)
     }
 
     // Yielded after listener registration, so this close runs first and the
@@ -523,7 +532,8 @@ export function apply(ctx: Context): void {
           attempt.stale = true
           /* v8 ignore next -- followup reserves the live agent before publishing a queued attempt */
           if (state.agent.status === 'running') {
-            state.agent.cancel({ kind: 'parent' })
+            // Only the round belongs to this plugin; other waiting input stays.
+            state.agent.cancel({ kind: 'parent' }, { keepInbox: true })
             waits.push(state.agent.whenIdle())
           }
         }
