@@ -106,6 +106,8 @@ declare module '@deepseek-ai/dsh-session/types' {
      * One normalized mutation of an agent's durable pending-message lists.
      * The session-projection registry applies the committed event before
      * `Session.append()` returns; Inbox live notifications follow that commit.
+     * `moved` marks a pure reorder: `inserted` holds exactly the removed
+     * messages with unchanged identities and contents. Only `Inbox.move()` sets it.
      */
     'agent/inbox/spliced': {
       target: InboxTarget
@@ -113,6 +115,7 @@ declare module '@deepseek-ai/dsh-session/types' {
       removedCount?: number
       inserted: UserMessage[]
       outcome?: 'canceled'
+      moved?: true
     }
     /**
      * Complete model selection that applies from the next model step until a

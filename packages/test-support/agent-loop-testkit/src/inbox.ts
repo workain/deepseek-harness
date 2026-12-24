@@ -47,6 +47,13 @@ export function createInboxStub(): Inbox {
       pending[location.target].splice(location.index, 1)
       return true
     },
+    move(messageId, index) {
+      const location = locate(messageId)
+      if (location === undefined) return false
+      const list = pending[location.target]
+      list.splice(Math.max(index, 0), 0, ...list.splice(location.index, 1))
+      return true
+    },
     splice(target, start, deleteCount, inserted) {
       return pending[target].splice(start, deleteCount, ...inserted)
     },
@@ -69,6 +76,7 @@ export function unsupportedInbox(): Inbox {
     prepend: rejectMutation,
     replace: rejectMutation,
     remove: rejectMutation,
+    move: rejectMutation,
     splice: rejectMutation,
   }
 }

@@ -513,6 +513,60 @@ describe('observed retirement', () => {
     })
   }
 
+  for (const { running, placement } of [
+    { running: false, placement: 'transcript' },
+    { running: true, placement: 'queued' },
+  ] as const) {
+    it(`keeps a ${placement} prompt and its attachments when it moves right after sending`, async ({ mock, start }) => {
+      const session = await sessionBench(mock, start, SID)
+      await session.open()
+      session.handleRunning(running)
+      const onRetire = vi.fn()
+      const handle = await submitAccepted(session, {
+        mode: 'queue', text: 'moved', attachments: [{ type: 'image', value: { previewUrl: 'blob:moved' } }], onRetire,
+      })
+      const other = await submitAccepted(session, { mode: 'queue', text: 'other', attachments: [] })
+      const refs = [imageRef('moved-image')]
+      const message = queuedItem(handle.requestId, refs)
+      const older = createUserMessage({ source: { kind: 'user' }, content: [] })
+      const otherMessage = queuedItem(other.requestId)
+      const echoes = session.getSnapshot().pendingSubmissions
+      expect(echoes.map(echo => echo.placement)).toEqual([placement, placement])
+      await pushEvent(mock, {
+        type: 'agent/inbox/spliced', seq: SessionSeq(0), time: 1,
+        data: { target: 'next-turn', start: 0, inserted: [older, otherMessage, message] },
+      })
+      await pushEvent(mock, {
+        type: 'agent/inbox/spliced', seq: SessionSeq(1), time: 2,
+        data: {
+          target: 'next-turn', start: 0, removedCount: 3, inserted: [message, older, otherMessage], outcome: 'canceled', moved: true,
+        },
+      })
+      await settleFrames()
+      expect(session.getSnapshot().pendingSubmissions).toEqual(echoes)
+      expect(onRetire).not.toHaveBeenCalled()
+
+      // The recorded positions follow the move: canceling the last row removes the other prompt, not the moved one.
+      await pushEvent(mock, {
+        type: 'agent/inbox/spliced', seq: SessionSeq(2), time: 3,
+        data: { target: 'next-turn', start: 2, removedCount: 1, inserted: [], outcome: 'canceled' },
+      })
+      expect(session.getSnapshot().pendingSubmissions.map(echo => echo.requestId)).toEqual([handle.requestId])
+
+      await pushEvent(mock, {
+        type: 'agent/inbox/spliced', seq: SessionSeq(3), time: 4,
+        data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] },
+      })
+      session.projections.apply('inbox', { 'next-turn': [older], 'next-step': [] }, SessionSeq(3))
+      await pushEvent(mock, {
+        type: 'user/message', seq: SessionSeq(4), time: 5, surfaceOp: 'append', data: message,
+      })
+      await settleFrames()
+      expect(session.getSnapshot().pendingSubmissions).toEqual([])
+      expect(onRetire).toHaveBeenCalledExactlyOnceWith({ reason: 'observed', attachments: refs })
+    })
+  }
+
   it('a queue occurrence carrying the rpcId retires the echo (running-turn submissions)', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     const retirements: PendingSubmissionRetirement[] = []

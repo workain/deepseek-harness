@@ -111,6 +111,16 @@ export interface Inbox {
   remove(messageId: MessageId): boolean
 
   /**
+   * Move one pending message to another position in its own pending list.
+   * One durable event records the new order. No live Inbox notification
+   * follows, because every message stays pending with its identity and content.
+   * @param messageId - identity of the pending message to move.
+   * @param index - position in the list after the move, clamped to its bounds.
+   * @returns whether the message was still pending.
+   */
+  move(messageId: MessageId, index: number): boolean
+
+  /**
    * Apply standard splice semantics and durably record the normalized result.
    * @param target - pending list to mutate.
    * @param start - splice position.
