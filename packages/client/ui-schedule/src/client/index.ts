@@ -91,7 +91,18 @@ async function settle<T>(call: () => Promise<RemoteResult<T>>): Promise<RemoteRe
 
 function editFailure(error: RemoteFailure): HostEditFailure {
   if (error.code === 'schedule/setters-unavailable') return 'host.settersUnavailable'
-  return inputCorrection(error) ?? 'host.saveError'
+  return targetRefusal(error) ?? inputCorrection(error) ?? 'host.saveError'
+}
+
+/** The correction for a folder that an organization's Host refuses, read from the refusal's reason. */
+function targetRefusal(error: RemoteFailure): 'host.workspaceRequired' | undefined {
+  return error.code === 'remote-access/denied' && error.details.reason === 'tenant-schedule-workspace-required'
+    ? 'host.workspaceRequired' : undefined
+}
+
+/** Whether a run failed because the Host does not allow sessions in the task's folder. */
+function folderRefused(error: RemoteFailure): boolean {
+  return error.code === 'session/directory-refused' && error.details.reason === 'refused'
 }
 
 function inputCorrection(error: RemoteFailure): 'host.notFuture' | 'host.invalidRule' | undefined {
@@ -189,7 +200,8 @@ export function apply(ctx: ClientContext): void {
         },
         run: async (id) => {
           const result = await settle(() => ctx.remote.schedule.run({ id }))
-          if (result === undefined || !result.ok) return { failed: 'host.runError' }
+          if (result === undefined) return { failed: 'host.runError' }
+          if (!result.ok) return { failed: folderRefused(result.error) ? 'host.folderRefused' : 'host.runError' }
           await refresh()
           if (!('code' in result.value)) return 'queued'
           return { failed: result.value.code === 'schedule_execution_pending' ? 'host.executionPending' : 'detail.missing' }
@@ -235,7 +247,7 @@ export function apply(ctx: ClientContext): void {
         onCreateTask: async (request) => {
           const result = await settle(() => ctx.remote.schedule.create(request))
           if (result === undefined) return { failed: 'host.createError' }
-          if (!result.ok) return { failed: inputCorrection(result.error) ?? 'host.createError' }
+          if (!result.ok) return { failed: targetRefusal(result.error) ?? inputCorrection(result.error) ?? 'host.createError' }
           manager.retainCreated(result.value)
           await refresh()
           return { created: result.value }

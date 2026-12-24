@@ -721,6 +721,9 @@ describe('Host task Remote injection', () => {
   const refusal = (code: ScheduleInputErrorCode): RemoteResult<never> => ({
     ok: false, error: new RemoteError('schedule/input-invalid', 'Refused', { code }),
   })
+  const denied = (reason: string): RemoteResult<never> => ({
+    ok: false, error: new RemoteError('remote-access/denied', 'Refused', { action: 'schedule/create', reason }),
+  })
 
   it.each([
     ['saved', { ok: true, value: refreshed }, 'saved'],
@@ -762,6 +765,8 @@ describe('Host task Remote injection', () => {
     ['an invalid name or instruction', refusal('invalid_prompt'), 'host.saveError', 'host.createError'],
     ['an editor who cannot be recorded', { ok: false, error: new RemoteError('schedule/setters-unavailable', 'Refused', {}) },
       'host.settersUnavailable', 'host.createError'],
+    ['a missing workspace', denied('tenant-schedule-workspace-required'), 'host.workspaceRequired', 'host.workspaceRequired'],
+    ['another access refusal', denied('no-allow'), 'host.saveError', 'host.createError'],
     ['a Remote failure', { ok: false, error }, 'host.saveError', 'host.createError'],
   ] as const)(
     'answers a refused edit or creation for %s with its correction and reads nothing',
@@ -800,6 +805,20 @@ describe('Host task Remote injection', () => {
       expect(run).toHaveBeenCalledExactlyOnceWith({ id: hostTask.id })
       expect(catalog).toHaveBeenCalledOnce()
       expect(face.hooks.catalog.getSnapshot().records).toEqual([refreshed])
+    } finally {
+      await close()
+    }
+  })
+
+  it.each([
+    ['refused', 'host.folderRefused'],
+    ['undecided', 'host.runError'],
+  ] as const)('answers a run whose folder is %s', async (reason, failed) => {
+    const catalog = vi.fn().mockResolvedValue({ ok: true, value: [hostTask] })
+    const run = vi.fn().mockResolvedValue({ ok: false, error: new RemoteError('session/directory-refused', 'Refused', { reason }) })
+    const { face, close } = await hostPage({ catalog, run })
+    try {
+      expect(await face.hostActions.run(hostTask.id)).toEqual({ failed })
     } finally {
       await close()
     }

@@ -665,6 +665,40 @@ describe('Host task editor on the existing manager', () => {
     expect(h.props.onOpenSession).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['host.workspaceRequired', registered, 'host.workspaceRequired'],
+    // Without a workspace there is nothing to choose.
+    ['host.workspaceRequired', workspaces, 'host.noWorkspace'],
+    ['host.createError', workspaces, 'host.createError'],
+  ] as const)('shows the text of a creation refused with %s', async (failed, listed, shown) => {
+    mount([], {
+      useWorkspaces: select => select(listed),
+      onCreateTask: vi.fn<TaskManagerPageProps['onCreateTask']>(async () => ({ failed })),
+    })
+    const modal = openManual()
+    fireEvent.change(within(modal).getByRole('textbox', { name: en['detail.name'] }), { target: { value: 'Morning news' } })
+    fireEvent.change(within(modal).getByRole('textbox', { name: en['detail.instruction'] }), { target: { value: 'Find the latest news' } })
+    fireEvent.click(within(modal).getByRole('button', { name: en['host.create'] }))
+    expect((await within(modal).findByRole('alert')).textContent).toBe(en[shown])
+  })
+
+  it('offers a workspace after an edit of a task in the Host default folder was refused', async () => {
+    const ungrouped = { ...task, target: { kind: 'new', create: { cwd: '/host/default' } } } as ScheduleCatalogEntry
+    mount([ungrouped], {
+      useWorkspaces: select => select(registered),
+      hostActions: hostActions({ edit: vi.fn<HostTaskActions['edit']>(async () => ({ failed: 'host.workspaceRequired' })) }),
+    })
+    const detail = openEdit()
+    fireEvent.click(within(detail).getByRole('button', { name: new RegExp('^' + en['host.target'] + ' ') }))
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp('^' + en['host.targetNewOnce']) }))
+    await save(detail)
+    expect((await within(detail).findByRole('alert')).textContent).toBe(en['host.workspaceRequired'])
+    fireEvent.click(within(detail).getByRole('button', { name: new RegExp('^' + en['host.project'] + ' ') }))
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      expect.stringContaining('docs'), expect.stringContaining('/work/default-workspace'),
+    ])
+  })
+
   it('consumes picker Escape without discarding the manual form', () => {
     mount([])
     const modal = openManual()

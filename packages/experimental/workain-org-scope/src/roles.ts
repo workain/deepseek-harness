@@ -240,7 +240,8 @@ export const ORG_ADMIN_HOST_REFUSED: Readonly<Partial<Record<RemoteAccessAction,
  * Daily-use Remote actions of bundled plugins and of `schedule`, for members and admins.
  *
  * - `schedule/*` except `deleteInactive`: reading, creating, editing and running scheduled tasks
- *   is normal use. `edit` and `run` cannot be limited to the caller's own tasks here, because tasks
+ *   is normal use. `create` and `edit` are in {@link ORG_SCHEDULE_WRITE_ROLE}, because one role
+ *   without a condition would be enough to allow them. `edit` and `run` cannot be limited to the caller's own tasks here, because tasks
  *   carry no owner the policy can read (ROLES.md, F5).
  * - `extendedSchedules/invoke`: one method carrying every operation; granted whole. The plugin
  *   itself still refuses non-owner callers until `workain/dsh-automation-plugins` changes that.
@@ -255,12 +256,21 @@ export const ORG_MEMBER_PLUGIN_ROLE: RemoteAccessRole<'global'> = {
     'schedule/catalog',
     'schedule/view',
     'schedule/history',
-    'schedule/create',
-    'schedule/edit',
     'schedule/run',
     'extendedSchedules/invoke',
     'betterWorkspaceTitles/read',
   ],
+}
+
+/**
+ * Creating and editing scheduled tasks, for members and admins, always bound with the condition of
+ * `schedule-calls.ts` (harness-control#2906): a task that opens new sessions names a workspace of the
+ * organization.
+ */
+export const ORG_SCHEDULE_WRITE_ROLE: RemoteAccessRole<'global'> = {
+  name: 'workain:org-schedule-write',
+  resource: 'global',
+  actions: ['schedule/create', 'schedule/edit'],
 }
 
 /** The session half of `betterWorkspaceTitles/read`, which names the sessions it reads. */

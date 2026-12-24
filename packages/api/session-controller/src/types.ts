@@ -712,6 +712,19 @@ declare module '@deepseek-ai/cordis' {
      * @param message - user-safe failure chain.
      */
     'api-session/error'(sessionId: SessionId, message: string): void
+    /**
+     * Decide whether a Session may be created in a directory, before that directory is made.
+     * A policy answers `admit` or `refuse` for a directory it can judge and otherwise returns `next()`. A throwing
+     * listener creates nothing. Without any answer, creation goes ahead, except on a Host launched for tenants.
+     * @mode waterfall
+     * @param target - resolved directory of the new Session, and the Host's own default directory.
+     * @param next - the next policy; the innermost one has no answer.
+     * @returns the decision, or undefined when no policy has one.
+     */
+    'api-session/admit-directory'(
+      target: SessionDirectoryTarget,
+      next: () => Promise<SessionDirectoryDecision | undefined>,
+    ): Promise<SessionDirectoryDecision | undefined>
   }
 }
 
@@ -720,3 +733,20 @@ export type SessionProjectionValue = JsonValue
 
 /** Application metadata returned by the serving desktop for one file. */
 export type SessionWorkspacePathApplication = NativeFileApplication
+
+/** Directory a new Session is about to use, exactly as it will be stored. */
+export interface SessionDirectoryTarget {
+  readonly cwd: string
+  /** Directory of Sessions created without a Workspace or a directory. */
+  readonly defaultCwd: string
+}
+
+/** A policy's answer for one directory. */
+export type SessionDirectoryDecision = 'admit' | 'refuse'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface RemoteErrorDetailsMap {
+    /** No Session was created: a policy refused its directory, or on a tenant Host none could judge it yet. */
+    'session/directory-refused': { readonly reason: 'refused' | 'undecided' }
+  }
+}

@@ -43,7 +43,7 @@
  *
  * @module @deepseek-ai/dsh-workain-org-scope/src/files
  */
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix } from 'node:path'
 
@@ -163,7 +163,13 @@ export function pathAdmitted(
   if (!plainSpelling(path) || !posix.isAbsolute(path)) return false
   if (!roots.some(root => containedIn(root, path, realpath))) return false
   const target = hostTarget('/', path, realpath)
-  if (target === undefined) return false
+  return target !== undefined && outsideHostHomes(target, forbidden, realpath, isHostHome)
+}
+
+/** Whether a resolved path is in no Host's home, and neither in nor around any of `forbidden`. */
+function outsideHostHomes(
+  target: string, forbidden: readonly string[], realpath: Realpath, isHostHome: (directory: string) => boolean,
+): boolean {
   for (let directory = target; ; directory = posix.dirname(directory)) {
     if (isHostHome(directory)) return false
     if (directory === '/') break
@@ -172,6 +178,56 @@ export function pathAdmitted(
     const real = realRootOf(directory, realpath) ?? (posix.isAbsolute(directory) ? posix.resolve(directory) : undefined)
     return real !== undefined && !within(real, target) && !within(target, real)
   })
+}
+
+/** Whether something exists at a path, a dangling link included. An unreadable path counts as existing. */
+function entryExists(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Whether a path leads through no link: it is its own real path or, where it does not exist, so is its nearest
+ * existing ancestor.
+ * @param path - absolute path.
+ * @param realpath - physical symlink resolution.
+ * @returns false for any other spelling of a directory, and for a dangling link on the way.
+ */
+export function isRealSpelling(path: string, realpath: Realpath = nativeRealpath): boolean {
+  if (!plainSpelling(path) || !posix.isAbsolute(path) || posix.resolve(path) !== path) return false
+  for (let current = path; ; current = posix.dirname(current)) {
+    try {
+      return realpath(current) === current
+    } catch {
+      if (current === '/' || entryExists(current)) return false
+    }
+  }
+}
+
+/**
+ * Whether new sessions may use a folder (harness-control#2906): it is, as text, the folder of a workspace of the
+ * organization, and that text is its own real path. A link to a workspace is refused, because the link would be stored
+ * as the session's folder and resolved again for every later action. A folder below a workspace is refused too. A
+ * workspace whose folder was deleted passes, because creating a session there makes it again.
+ * @param path - the requested folder.
+ * @param workspaces - folders of the organization's workspaces, as registered.
+ * @param forbidden - directories no such folder may contain or be contained in.
+ * @param realpath - physical symlink resolution.
+ * @param isHostHome - whether a real directory is a Host's home.
+ * @returns true to allow.
+ */
+export function workspaceFolder(
+  path: unknown,
+  workspaces: readonly string[],
+  forbidden: readonly string[],
+  realpath: Realpath = nativeRealpath,
+  isHostHome: (directory: string) => boolean = hostHomeMarker,
+): path is string {
+  return typeof path === 'string' && workspaces.includes(path) && isRealSpelling(path, realpath)
+    && outsideHostHomes(path, forbidden, realpath, isHostHome)
 }
 
 /** The default `isHostHome`: the directory holds a Host identity key (`<DSH_HOME>/.workain/identity.key`). */

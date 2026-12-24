@@ -25,14 +25,14 @@ import { RELATIVE_CLOCK_PERIOD_MS, useRelativeClock } from './relative-clock.ts'
 import css from './TaskManagerPage.module.css'
 
 /** Localized reason the Host refused an edit, or reason the wiring could not confirm it. */
-export type HostEditFailure = 'host.saveError' | 'host.settersUnavailable' | 'host.conflict' | 'host.notFuture' | 'host.invalidRule' | 'detail.missing'
+export type HostEditFailure = 'host.workspaceRequired' | 'host.saveError' | 'host.settersUnavailable' | 'host.conflict' | 'host.notFuture' | 'host.invalidRule' | 'detail.missing'
 
 /** Localized reason the Host refused a run, or reason the wiring could not confirm it. */
-export type HostRunFailure = 'host.runError' | 'host.executionPending' | 'detail.missing'
+export type HostRunFailure = 'host.folderRefused' | 'host.runError' | 'host.executionPending' | 'detail.missing'
 
 /** Creation keeps a failed draft and never creates or activates its destination Session. */
 export type TaskCreateOutcome = { readonly created: ScheduleCatalogEntry }
-  | { readonly failed: 'host.createError' | 'host.notFuture' | 'host.invalidRule' }
+  | { readonly failed: 'host.workspaceRequired' | 'host.createError' | 'host.notFuture' | 'host.invalidRule' }
 
 /** Target-based mutations supplied by the owning plugin's Remote wiring. */
 export interface HostTaskActions {
@@ -385,8 +385,11 @@ function TaskDetailView(props: TaskDetailProps): ReactNode {
                 setFailure(null)
                 panelRef.current?.focus({ preventScroll: true })
               }}>{t('host.reapply')}</Button>}
-          </div> : failure === 'host.executionPending' ? <p className={css.detailNotice} role="status">{t(failure)}</p>
-            : failure !== null && <p className={css.saveFailure} role="alert">{t(failure)}</p>}
+          </div> : (failure === 'host.workspaceRequired' || failure === 'host.folderRefused') && workspaces.phase === 'ready' && projects.items.length === 0
+            // Asking for a choice would not help while the form has none to offer.
+            ? <p className={css.saveFailure} role="alert">{t('host.noWorkspace')}</p>
+            : failure === 'host.executionPending' ? <p className={css.detailNotice} role="status">{t(failure)}</p>
+              : failure !== null && <p className={css.saveFailure} role="alert">{t(failure)}</p>}
           <TaskEditorFields draft={draft} onChange={setDraft}
             disabled={pending || executionActive || deletingTask} held={actionHold}
             projects={projects} original={base} t={t} />

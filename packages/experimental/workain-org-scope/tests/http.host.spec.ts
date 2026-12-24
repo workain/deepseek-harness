@@ -592,7 +592,19 @@ describe('F5 daily-use grants: members keep chat and plugin use; configuration s
     await scopeReady(host)
     const member = assertion(host, 'member')
     const admin = assertion(host, 'admin')
-    expect((await rpc(host, member, 'schedule/create', { request: { title: 'daily' } })).ok).toBe(true)
+    // harness-control#2906: a task that opens new sessions names a workspace; one for an existing session names none.
+    const directory = join(host.root, 'schedule-ws')
+    await mkdir(directory)
+    const workspace = await host.ctx.workspaceRegistry.create(directory)
+    await scopeReady(host, String(workspace.id))
+    const task = (target?: unknown) => ({ request: { title: 'daily', ...(target === undefined ? {} : { target }) } })
+    for (const person of [member, admin]) {
+      expect((await rpc(host, person, 'schedule/create', task({ kind: 'new', create: { cwd: directory } }))).ok).toBe(true)
+      expect((await rpc(host, person, 'schedule/create', task({ kind: 'session', sessionId: SESSION }))).ok).toBe(true)
+      for (const target of [undefined, { kind: 'new', create: { cwd: host.root } }]) {
+        expect((await rpc(host, person, 'schedule/create', task(target))).code).toBe('remote-access/denied')
+      }
+    }
     expect((await rpc(host, member, 'schedule/deleteInactive', {})).code).toBe('remote-access/denied')
     expect((await rpc(host, admin, 'schedule/deleteInactive', {})).ok).toBe(true)
     expect((await rpc(host, member, 'betterWorkspaceTitles/read', { request: { sessionIds: [SESSION] } })).ok).toBe(true)
