@@ -12,6 +12,8 @@ import { unansweredFixture } from './unanswered-fixture.ts'
 
 const NEXT_STEP = 'Nobody can answer such requests on this Host. Ask in your chat text instead, end your turn and wait for the next user message. '
   + 'This is not a yes: do nothing that needs the answer before it is there.'
+const GOAL_STEP = 'If you are working on a goal, its automatic next round is not an answer: do not ask again there, '
+  + 'and report the goal as blocked by this as soon as update_goal accepts it.'
 
 describe('a request nobody can answer on a Host launched for an organization', () => {
   it.each([
@@ -25,7 +27,8 @@ describe('a request nobody can answer on a Host launched for an organization', (
     expect(result.content).toEqual([{
       type: 'text',
       text: `Error: tool "needs-approval" requires approval, but no approval channel is available. ${NEXT_STEP} `
-        + 'A yes in the chat does not approve this call, so do not repeat it; say what you could not do.',
+        + 'A yes in the chat does not approve this call, so do not repeat it; say what you could not do. '
+        + GOAL_STEP,
     }])
     expect(host.body).not.toHaveBeenCalled()
     expect(host.agent.session.snapshotEvents().filter(event => event.type === 'approval/decided'))
@@ -41,7 +44,7 @@ describe('a request nobody can answer on a Host launched for an organization', (
     if (member) await host.connect({ kind: 'test-member' })
     const result = await host.questionCall()
     expect(result.isError).toBe(true)
-    expect(result.content).toEqual([{ type: 'text', text: `Error: no user-questions answerer accepted the request. ${NEXT_STEP}` }])
+    expect(result.content).toEqual([{ type: 'text', text: `Error: no user-questions answerer accepted the request. ${NEXT_STEP} ${GOAL_STEP}` }])
     expect(result).not.toHaveProperty('value')
     expect(host.waiting()).toEqual([])
   })

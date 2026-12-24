@@ -29,6 +29,7 @@ import type { ZodType } from 'zod'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import { launchRequiresTenantAdmission, unansweredRequestGuidance } from '@deepseek-ai/dsh-launch-environment'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { UserQuestionError, type AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
@@ -339,6 +340,10 @@ export class PlanModeController extends Service {
           if (cause instanceof UserQuestionError && cause.code === 'ASK_CANCELLED') {
             exec.concludeTurn()
             return { approved: false }
+          }
+          // The question's own advice does not fit here: an answer in the chat cannot leave plan mode.
+          if (cause instanceof UserQuestionError && cause.code === 'NO_PROVIDER' && launchRequiresTenantAdmission()) {
+            throw new UserQuestionError(`the plan was not reviewed${unansweredRequestGuidance('plan-review')}`, 'NO_PROVIDER', { cause })
           }
           throw cause
         }

@@ -34,16 +34,29 @@ export function launchRequiresTenantAdmission(): boolean {
   return LATCHED
 }
 
+/** What the model needs and nobody on a Host launched for an organization can give it on request. */
+type UnansweredRequest = 'approval' | 'question' | 'plan-review'
+
+const UNANSWERED_REQUEST: Record<UnansweredRequest, string> = {
+  'question': 'Ask in your chat text instead, end your turn and wait for the next user message. '
+    + 'This is not a yes: do nothing that needs the answer before it is there.',
+  'approval': 'Ask in your chat text instead, end your turn and wait for the next user message. '
+    + 'This is not a yes: do nothing that needs the answer before it is there. '
+    + 'A yes in the chat does not approve this call, so do not repeat it; say what you could not do.',
+  'plan-review': 'Do not present the plan with this tool again. Write the plan in your chat text, ask the user to switch plan mode off '
+    + 'on the page, end your turn and wait. This is not a yes, and a yes in the chat does not leave plan mode: only that switch does.',
+}
+
 /**
- * What the model reads after an approval request or a question that nobody on a Host launched for an
+ * What the model reads after an approval request, a question or a plan review that nobody on a Host launched for an
  * organization can answer: only the Host owner answers those, and such a Host admits no owner
- * (harness-control#2908).
- * @param request - `approval` when a call waited for permission, `question` when the user was asked something.
+ * (harness-control#2908). An active goal starts its next round without a person, so the text says that too.
+ * @param request - what the model asked for.
  * @returns the sentences to append to the error, or an empty string on every other Host.
  */
-export function unansweredRequestGuidance(request: 'approval' | 'question'): string {
+export function unansweredRequestGuidance(request: UnansweredRequest): string {
   if (!LATCHED) return ''
-  const next = '. Nobody can answer such requests on this Host. Ask in your chat text instead, end your turn and wait for the next user message. '
-    + 'This is not a yes: do nothing that needs the answer before it is there.'
-  return request === 'question' ? next : `${next} A yes in the chat does not approve this call, so do not repeat it; say what you could not do.`
+  return `. Nobody can answer such requests on this Host. ${UNANSWERED_REQUEST[request]} `
+    + 'If you are working on a goal, its automatic next round is not an answer: do not ask again there, '
+    + 'and report the goal as blocked by this as soon as update_goal accepts it.'
 }
