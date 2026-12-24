@@ -118,6 +118,16 @@ describe('cross-tenant isolation stays', () => {
     }
   })
 
+  it('lets a member and an admin answer a Forge approval of the organization\'s sessions only, and no other approval (hc#2917)', async () => {
+    const ctx = await host()
+    for (const principal of [MEMBER, ADMIN]) {
+      expect(decide(ctx, principal, 'answer:approval/forge_request', [S])).toBe('allow')
+      expect(decide(ctx, principal, 'answer:approval/forge_request', [OUT_S])).toBe('deny:tenant-object-not-in-scope')
+      expect(decide(ctx, principal, 'answer:approval/bash', [S])).toBe('deny:tenant-action-not-granted')
+    }
+    expect(decide(ctx, OTHER_ADMIN, 'answer:approval/forge_request', [S])).not.toBe('allow')
+  })
+
   it('refuses another organization\'s admin everything, on every resource', async () => {
     const ctx = await host()
     for (const action of [...ORG_ADMIN_FULL_ACTIONS, ...ORG_ADMIN_HOST_ROLE.actions]) {

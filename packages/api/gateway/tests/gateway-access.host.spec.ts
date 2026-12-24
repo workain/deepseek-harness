@@ -745,7 +745,8 @@ describe('Gateway forwarded events for non-owner Peers', () => {
     push({ event: 'fixture/notice', args: ['hello'] })
     push({ event: 'fixture/shelf', args: ['s2'], resources })
     push({ event: 'fixture/shelf', args: ['s1'], resources })
-    await expect(ownerEvents.next()).resolves.toMatchObject({ value: { type: 'waterfall', event: 'fixture/ask' } })
+    const asked = (await ownerEvents.next()).value as { readonly eventId: string }
+    expect(asked).toMatchObject({ type: 'waterfall', event: 'fixture/ask' })
     const pending = ctx.typertGateway.getPendingRemoteEvents()
     expect(pending).toEqual([{ event: 'fixture/ask', agentId: 'agent-1' }])
     expect(pending).not.toBe(ctx.typertGateway.getPendingRemoteEvents())
@@ -770,12 +771,13 @@ describe('Gateway forwarded events for non-owner Peers', () => {
         type: 'client-request',
         rpcId: 'rpc-result',
         method: '$events/result',
-        payload: { args: { clientId, eventId: 'any', outcome: { kind: 'next' } } },
+        payload: { args: { clientId, eventId: asked.eventId, outcome: { kind: 'result', value: 'yes' } } },
       }),
     }), guest)
     expect(await refused.json()).toMatchObject({
       result: { ok: false, error: { code: 'gateway/invocation-unavailable', details: { endpoint: '$events/result' } } },
     })
+    expect(settled).not.toHaveBeenCalled()
     abort.abort()
     await guestEvents.return?.()
     await ownerEvents.return?.()

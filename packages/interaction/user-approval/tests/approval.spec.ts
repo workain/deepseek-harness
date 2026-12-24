@@ -8,7 +8,7 @@ import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ApprovalService, { ApprovalOutcome, ApprovalRequest, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+import ApprovalService, { ApprovalOutcome, ApprovalRequest, MEMBER_ANSWERED_TOOL, setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 
 // Keep the Agent structural while exercising committed events on a real managed Session.
 function fakeAgent(ctx: Context, seed: Array<{ type: 'turn/start' | 'turn/end' | 'user/message' }> = [{ type: 'turn/start' }, { type: 'user/message' }]): { agent: Agent; appended: Array<{ type: string; data: Record<string, unknown> }> } {
@@ -301,6 +301,21 @@ describe('ApprovalService.request', () => {
     await Promise.resolve()
     expect(appended.filter(e => e.type === 'approval/decided')).toHaveLength(1)
     expect(appended[1]?.data).toMatchObject({ outcome: 'cancelled' })
+  })
+
+  it('names nobody when the request was withdrawn just after somebody answered', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent(ctx)
+    const withdrawn = new AbortController()
+    ctx.on('approval/request', (req) => {
+      req.answeredBy?.({ kind: 'owner' })
+      withdrawn.abort()
+      return Promise.resolve('allowed-once')
+    })
+    await expect(ctx.approval.request(requestOf(agent, {
+      toolName: MEMBER_ANSWERED_TOOL, membersMayAnswer: true, signal: withdrawn.signal,
+    }))).resolves.toBe('cancelled')
+    expect(appended[1]?.data).toEqual({ id: appended[0]?.data.id, outcome: 'cancelled' })
   })
 
   it('discards a late REJECTION after abort without an unhandled rejection', async () => {

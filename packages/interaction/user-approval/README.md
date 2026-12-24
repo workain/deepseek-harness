@@ -50,7 +50,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Requesting a decision
 
-`request(req)` names the agent, tool, optional call id and reason, and an abort signal. Optional `displayReason` supplies localized presentation text without changing the logged reason. It requires an open turn: an idle or between-turn caller throws before auditing anything. Aborting withdraws the question — the request settles `cancelled` and a late answer is discarded. Answerers receive a request copy whose signal combines the caller's signal with service-owned withdrawal; the caller's signal is never aborted by the service. Service teardown cancels pending questions and completes their audit pairs. A failure that prevents either audit append from committing rejects instead of returning an unlogged decision.
+`request(req)` names the agent, tool, optional call id and reason, and an abort signal. Optional `displayReason` supplies localized presentation text without changing the logged reason. `membersMayAnswer` lets everybody who may use the Session answer on a Host launched for an organization; it takes effect only for the tool named by `MEMBER_ANSWERED_TOOL`, `forge_request`, and through the access-control action `MEMBER_ANSWER_ACTION`. Every other approval, such as a wider sandbox for `bash`, stays with the owner. It requires an open turn: an idle or between-turn caller throws before auditing anything. Aborting withdraws the question — the request settles `cancelled` and a late answer is discarded. Answerers receive a request copy whose signal combines the caller's signal with service-owned withdrawal; the caller's signal is never aborted by the service. Service teardown cancels pending questions and completes their audit pairs. A failure that prevents either audit append from committing rejects instead of returning an unlogged decision.
 
 ### What the model and user see
 
@@ -87,7 +87,7 @@ The system-prompt contribution `approval:policy` states the complete current mea
 
 ### Audit
 
-`request()` appends `approval/asked` with the request identity and tool, then `approval/decided` with the closed outcome; the exact appended fields live in [`src/index.ts`](src/index.ts). Both are log-only.
+`request()` appends `approval/asked` with the request identity and tool, then `approval/decided` with the closed outcome and, when somebody other than the owner allowed or rejected it on their page, their principal as `decidedBy`; the exact appended fields live in [`src/index.ts`](src/index.ts). Both are log-only.
 
 </details>
 

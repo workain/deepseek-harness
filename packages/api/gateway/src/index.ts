@@ -129,9 +129,9 @@ interface RemoteEventClient {
   readonly queue: RemoteEventQueue
   readonly signal: AbortSignal
   readonly deliveries: Map<RemoteEventId, PendingRemoteEvent>
-  /** The stream's Peer principal: only the owner answers scoped waterfalls and receives every broadcast. */
+  /** The stream's Peer principal, for access decisions about anybody but the owner. */
   readonly principal: Principal
-  /** Only owner streams receive scoped waterfalls they could answer; other Peers receive admitted broadcasts only. */
+  /** Owner stream: it receives every scoped waterfall. Other Peers receive only those they may answer, see `mayAnswer`. */
   readonly answers: boolean
 }
 
@@ -499,12 +499,17 @@ export class TypertGatewayService extends Service implements TypertGateway {
       try {
         assertPeerLive(peer, endpoint)
         requireInteractions(peer, endpoint)
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
-        if (peer.principal.kind !== 'owner') {
-          throw new TypertGatewayError('gateway/invocation-unavailable', endpoint, 'only owner Peers answer forwarded Remote events')
-        }
         const result = parseRemoteEventResultPayload(payload)
         const client = this.remoteEventClients.get(result.clientId)
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+        if (peer.principal.kind !== 'owner') {
+          const pending = this.pendingRemoteEvents.get(result.eventId)
+          // Asked again here: the person may have lost the Session since the request was shown. A request that has
+          // ended meanwhile is not refused, because its page did nothing wrong.
+          if (client?.peer !== peer || (pending !== undefined && !this.mayAnswer(pending, client))) {
+            throw new TypertGatewayError('gateway/invocation-unavailable', endpoint, 'this Peer may not answer the forwarded Remote event')
+          }
+        }
         if (client === undefined) {
           throw new Error('typert gateway: Remote event result identifies no active event stream')
         }
@@ -585,8 +590,8 @@ export class TypertGatewayService extends Service implements TypertGateway {
       answers: peer.principal.kind === 'owner',
     }
     this.remoteEventClients.set(clientId, client)
-    if (client.answers) {
-      for (const pending of this.pendingRemoteEvents.values()) this.deliverRemoteEvent(pending, client)
+    for (const pending of this.pendingRemoteEvents.values()) {
+      if (this.mayAnswer(pending, client)) this.deliverRemoteEvent(pending, client)
     }
     try {
       yield { ...REMOTE_EVENT_STREAM_READY, clientId, host: registration.host }
@@ -646,7 +651,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
         )
       }
       const projected = projectRemoteEventRequest(source.request, source.context.subject)
-      if (this.nobodyCanAnswer()) {
+      if (source.answerAction === undefined && this.nobodyCanAnswer()) {
         source.resolve({ kind: 'next' })
         return
       }
@@ -696,12 +701,22 @@ export class TypertGatewayService extends Service implements TypertGateway {
       if ([...signals].some(signal => signal.aborted)) abort()
       else {
         for (const client of this.remoteEventClients.values()) {
-          if (client.answers) this.deliverRemoteEvent(pending, client)
+          if (this.mayAnswer(pending, client)) this.deliverRemoteEvent(pending, client)
         }
       }
     } catch (error) {
       source.reject(error)
     }
+  }
+
+  /** The owner answers everything; anybody else only a request that names an action they hold on its Session now. */
+  private mayAnswer(pending: PendingRemoteEvent, client: RemoteEventClient): boolean {
+    if (client.answers) return true
+    const { answerAction, context } = pending.source
+    return answerAction !== undefined && this.ctx.remoteAccess.decide({
+      // An Agent and its Session share one id; the resource kind is merged in by dsh-session.
+      principal: client.principal, action: answerAction, resources: [{ kind: 'session', id: context.agentId } as unknown as RemoteAccessResource],
+    }).kind === 'allow'
   }
 
   private deliverRemoteEvent(pending: PendingRemoteEvent, client: RemoteEventClient): void {
@@ -723,7 +738,11 @@ export class TypertGatewayService extends Service implements TypertGateway {
       this.settleRemoteEvent(pending, {
         kind: 'result',
         value: result.outcome.value,
+        ...client.answers ? {} : { principal: client.principal },
       })
+    } else if (!client.answers) {
+      // One page that closes or fails does not decide for everybody else who may answer.
+      return
     } else if (result.outcome.kind === 'rejected') {
       this.cancelRemoteEvent(pending, restoreRemoteEventRejection(result.outcome.error))
     } else if (pending.deliveries.size === 0) {
@@ -741,13 +760,15 @@ export class TypertGatewayService extends Service implements TypertGateway {
     for (const pending of [...client.deliveries.values()]) this.removeRemoteEventDelivery(pending, client)
     client.queue.end()
     if (!this.nobodyCanAnswer()) return
-    for (const pending of [...this.pendingRemoteEvents.values()]) this.settleRemoteEvent(pending, { kind: 'next' })
+    for (const pending of [...this.pendingRemoteEvents.values()]) {
+      if (pending.source.answerAction === undefined) this.settleRemoteEvent(pending, { kind: 'next' })
+    }
   }
 
   /**
-   * Only the owner answers forwarded waterfalls, and a Host launched for an organization admits no owner. Without an
-   * owner stream a request there would wait forever, so it goes on to the next answerer, or ends unanswered. On every
-   * other Host it waits for the owner to connect.
+   * Only the owner answers forwarded waterfalls without an `answerAction`, and a Host launched for an organization
+   * admits no owner. Without an owner stream such a request there would wait forever, so it goes on to the next
+   * answerer, or ends unanswered. On every other Host it waits for the owner to connect.
    */
   private nobodyCanAnswer(): boolean {
     return launchRequiresTenantAdmission() && !this.hasLiveClient()

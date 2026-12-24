@@ -19,6 +19,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
@@ -146,7 +147,22 @@ export interface ApprovalRequest extends ApprovalRequestEvent {
    * immediately and a late answer from a still-pending answerer is discarded.
    */
   readonly signal?: AbortSignal
+  /**
+   * The asking plugin lets everybody who may use this Session answer. Only effective for {@link MEMBER_ANSWERED_TOOL};
+   * an approval that a permission hook asks for never sets it.
+   */
+  readonly membersMayAnswer?: true
 }
+
+/**
+ * The one tool whose requests members of an organization may answer (harness-control#2917): a write to the
+ * organization's code host. An approval of any other tool, such as a wider sandbox for `bash`, can reach the Host
+ * itself and stays with the owner.
+ */
+export const MEMBER_ANSWERED_TOOL = 'forge_request'
+
+/** Access-control action, on the asking Session, of answering a {@link MEMBER_ANSWERED_TOOL} request. */
+export const MEMBER_ANSWER_ACTION = 'answer:approval/forge_request'
 
 /** Plugin config. All optional — `static Config` supplies the defaults. */
 export interface Config {
@@ -308,8 +324,11 @@ export class ApprovalService extends Service {
    * @returns the normalized closed outcome.
    */
   private async decide(req: ApprovalRequest, session: Session, id: ApprovalRequestId): Promise<ApprovalOutcome> {
+    let decidedBy: Principal | undefined
     const record = (outcome: ApprovalOutcome): ApprovalOutcome => {
-      session.append('approval/decided', { id, outcome })
+      // A withdrawn request was decided by nobody, whoever answered it just then.
+      const answered = outcome === 'allowed-once' || outcome === 'rejected'
+      session.append('approval/decided', { id, outcome, ...answered && decidedBy !== undefined ? { decidedBy } : {} })
       return outcome
     }
     const signal = req.signal
@@ -351,8 +370,15 @@ export class ApprovalService extends Service {
     // ignore cancellation. A withdrawn request must not enter the waterfall.
     void Promise.resolve().then(() => {
       if (!this.pending.has(pending)) return 'cancelled' as const
+      const { membersMayAnswer, answerAction: _action, answeredBy: _answeredBy, ...question } = req
       return this.ctx.waterfall(
-        scopeTarget(req.agent, req.agent), 'approval/request', { ...req, signal: answererSignal },
+        scopeTarget(req.agent, req.agent), 'approval/request', {
+          ...question,
+          signal: answererSignal,
+          ...membersMayAnswer === true && req.toolName === MEMBER_ANSWERED_TOOL
+            ? { answerAction: MEMBER_ANSWER_ACTION, answeredBy: (principal: Principal) => { decidedBy = principal } }
+            : {},
+        },
         () => Promise.resolve<ApprovalOutcome>('unavailable'),
       )
     }).then(
