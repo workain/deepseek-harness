@@ -57,7 +57,7 @@ export function tenantOf(principal: Principal): TenantPrincipal | undefined {
  * callers. This mirrors `identityKeyOf` in liveshare, for the same reason — a subject id that is
  * unique only within its issuer must never collide across issuers.
  */
-export function tenantIdentityKey(principal: TenantPrincipal): string {
+export function tenantIdentityKey(principal: Pick<TenantPrincipal, 'tenantId' | 'subjectId'>): string {
   return `${encodeURIComponent(principal.tenantId)}:${encodeURIComponent(principal.subjectId)}`
 }
 
