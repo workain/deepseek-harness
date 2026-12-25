@@ -74,7 +74,7 @@ async function host(roots: readonly string[] = [ws]) {
   const connection = new HostConnectionService(ctx, [], {} as never)
   await ctx.plugin(LocalFileSystem, { cwd: base }).await()
   await ctx.plugin(SessionMediaReferences).await()
-  await ctx.plugin(OrgScope, { refreshMs: 10_000, workspaceRoots: [join(base, 'project')] }).await()
+  await ctx.plugin(OrgScope, { refreshMs: 10_000, workspaceRoots: [join(base, 'project')], listPreparedSessions: false }).await()
   await vi.waitFor(() => { expect(store.isFresh(ORG, Date.now())).toBe(true) })
   const shared = connection.createSharedFetchHandler('/api')
   const raw = (principal: TenantPrincipal, query: string, method = 'GET') =>

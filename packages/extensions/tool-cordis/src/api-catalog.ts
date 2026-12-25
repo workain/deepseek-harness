@@ -3199,6 +3199,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the viewed block, or `undefined` when no usable row exists for this lifecycle at the current Session format.',
       },
       {
+        signature: 'cachedState<S>( meta: SessionHeader, definition: Pick<ProjectionDefinition<string, S>, \'key\' | \'stateVersion\' | \'stateSchema\'>, ): S | undefined',
+        description: 'The zero-I/O read of one unit\'s stored state, for the owner of that unit: what cachedSnapshot is for client views, including the staleness it describes. The definition witnesses the ownership, since only its owner holds it.',
+        parameters: [{ name: 'meta', description: 'the listed session\'s header (identity witness; no log read).' }, { name: 'definition', description: 'the unit whose state is read.' }],
+        returns: 'the state, or `undefined` when no row of this lifecycle, unit version and schema is stored.',
+      },
+      {
         signature: 'cachedPredecessorTitle(meta: SessionHeader): ProjectionSnapshot | undefined',
         description: 'Read only a predecessor checkpoint\'s title as a zero-I/O listing hint.\n\nThe authoritative Session header supplies the lifecycle identity. A cache checkpoint can lag that log but cannot lead it because writes flush the log first, so a matching predecessor title is a genuine (possibly stale) fact from this Session. The registry still requires the current title projection\'s row version and schema. No other predecessor projection is exposed: format normalization can change their current meaning, and the cachedSnapshot / hydration paths continue to reject them.',
         parameters: [{ name: 'meta', description: 'authoritative listed Session header.' }],

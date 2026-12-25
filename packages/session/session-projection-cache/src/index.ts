@@ -28,6 +28,7 @@ import type {
 } from '@deepseek-ai/dsh-session'
 import type {
   ProjectionCheckpoint,
+  ProjectionDefinition,
   ProjectionKeySelection,
   ProjectionSnapshot,
   SessionProjectionMap,
@@ -167,6 +168,25 @@ export class SessionProjectionCache extends Service {
     const record = this.requireTable().get(meta.id)
     if (record === undefined || !currentLifecycleMatches(record.identity, expected)) return undefined
     return this.viewRecord(record, keys)
+  }
+
+  /**
+   * The zero-I/O read of one unit's stored state, for the owner of that unit: what {@link cachedSnapshot} is for client
+   * views, including the staleness it describes. The definition witnesses the ownership, since only its owner holds it.
+   * @param meta - the listed session's header (identity witness; no log read).
+   * @param definition - the unit whose state is read.
+   * @returns the state, or `undefined` when no row of this lifecycle, unit version and schema is stored.
+   */
+  cachedState<S>(
+    meta: SessionHeader,
+    definition: Pick<ProjectionDefinition<string, S>, 'key' | 'stateVersion' | 'stateSchema'>,
+  ): S | undefined {
+    const record = this.requireTable().get(meta.id)
+    if (record === undefined || !currentLifecycleMatches(record.identity, lifecycleIdentityOf(meta))) return undefined
+    const row = Object.hasOwn(record.rows, definition.key) ? record.rows[definition.key] : undefined
+    if (row === undefined || row.ver !== definition.stateVersion) return undefined
+    const parsed = definition.stateSchema.safeParse(row.val)
+    return parsed.success ? parsed.data : undefined
   }
 
   /**
