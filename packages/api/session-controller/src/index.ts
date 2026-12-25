@@ -606,7 +606,8 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
-   * Follow one Session log from its opening or resume cursor.
+   * Follow one Session log from its opening or resume cursor. `activate` is ignored for a caller whose reads must
+   * leave a sleeping Session asleep.
    * @param request - durable address and last committed sequence already held by the caller.
    * @param signal - cancellation owned by the Remote stream carrier.
    * @returns a complete opening snapshot followed by gap-free durable event
@@ -614,7 +615,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote({ mode: 'stream' })
   follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
-    return this.webController.follow(request, signal)
+    return this.webController.follow(this.ctx.remoteAccess.passive() ? { ...request, activate: false } : request, signal)
   }
 
   /**

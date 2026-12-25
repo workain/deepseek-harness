@@ -225,10 +225,10 @@ export interface ConnectionFetchAdmissionRequest {
  *
  * Exact routes bypass the Gateway's `remoteAccess` decision, so by default only the owner reaches
  * them. A multi-tenant deployment that registers a principal resolver registers this alongside it
- * to open specific routes to specific principals. It is called synchronously before the route's
- * handler; `false` or a throw answers 403.
+ * to open specific routes to specific principals. It is called before the route's handler, which waits for a
+ * promised answer; `false`, a throw or a rejection answers 403.
  */
-export type ConnectionFetchAdmission = (request: ConnectionFetchAdmissionRequest) => boolean
+export type ConnectionFetchAdmission = (request: ConnectionFetchAdmissionRequest) => boolean | Promise<boolean>
 
 /** Host registry for exact Fetch routes that cannot use JSON Remote invocation. */
 export interface HostConnectionFetch {

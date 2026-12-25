@@ -15,7 +15,7 @@
 import type { ConnectionFetchAdmission } from '@deepseek-ai/dsh-client-connection'
 import { hasRole, tenantOf } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import type { TenantScopeFacts } from '@deepseek-ai/dsh-experimental-tenancy'
-import type { RouteGrantMap } from './route-grants.ts'
+import type { FetchRouteGrant, RouteGrantMap } from './route-grants.ts'
 
 export type { FetchRouteGrant, RouteAudience, RouteGrantMap } from './route-grants.ts'
 
@@ -29,19 +29,33 @@ const FILE_ROUTE = '/api/file'
  * by the plugin that owns the route (`route-grants.ts`), or for packages that cannot declare it, by the
  * vetted overlay (`vetted-routes.ts`). Core routes are in `RESERVED_NAMESPACES`, which no plugin
  * declaration may enter.
+ * `view` opens a route to a view of a person's work as well; `views.ts` decides its parameters. An export is not
+ * one of them: a copy would leave the record.
  */
 export const CORE_ROUTE_GRANTS: RouteGrantMap = {
   // Chat: attachments, files and images, export, and what the agent changed.
   '/api/session/uploadFileBinary': { methods: ['POST'], audience: 'member', owner: 'client/file-upload' },
-  '/api/file': { methods: READ, audience: 'member', owner: 'session-controller media references' },
+  '/api/file': { methods: READ, audience: 'member', owner: 'session-controller media references', view: true },
   '/api/session.export': { methods: READ, audience: 'member', owner: 'session-log-export' },
   '/api/session.markdown': { methods: READ, audience: 'member', owner: 'session-log-export' },
-  '/api/present.host': { methods: ['GET'], audience: 'member', owner: 'ui-deliverables' },
-  '/api/changes.summary': { methods: ['GET'], audience: 'member', owner: 'ui-deliverables' },
-  '/api/changes.diff': { methods: ['GET'], audience: 'member', owner: 'ui-deliverables' },
+  '/api/present.host': { methods: ['GET'], audience: 'member', owner: 'ui-deliverables', view: true },
+  '/api/changes.summary': { methods: ['GET'], audience: 'member', owner: 'ui-deliverables', view: true },
+  '/api/changes.diff': { methods: ['GET'], audience: 'member', owner: 'ui-deliverables', view: true },
   // Plugin pages: configuration, admin only.
   '/api/plugin-manager/detail-file': { methods: ['GET'], audience: 'admin', owner: 'plugin-manager' },
   '/api/plugin-market/detail-file': { methods: ['GET'], audience: 'admin', owner: 'plugin-market' },
+}
+
+/**
+ * The grant of one exact route.
+ * @param path - the route.
+ * @param plugins - the grants of the mounted plugins.
+ * @returns its grant, or `undefined` when it is refused for everybody.
+ */
+export function routeGrantOf(path: string, plugins: RouteGrantMap): FetchRouteGrant | undefined {
+  // A plugin grant never replaces a core one: plugin namespaces cannot overlap the core's.
+  return Object.hasOwn(CORE_ROUTE_GRANTS, path) ? CORE_ROUTE_GRANTS[path]
+    : Object.hasOwn(plugins, path) ? plugins[path] : undefined
 }
 
 /**
@@ -63,10 +77,7 @@ export function createFetchAdmission(
     if (principal?.tenantId !== tenantId) return false
     // The same fail-closed rule as the tenant policy: no fresh projection, no access.
     if (!facts.isFresh(tenantId, nowMs())) return false
-    // A plugin grant never replaces a core one: plugin namespaces cannot overlap the core's.
-    const plugins = pluginGrants()
-    const grant = Object.hasOwn(CORE_ROUTE_GRANTS, path) ? CORE_ROUTE_GRANTS[path]
-      : Object.hasOwn(plugins, path) ? plugins[path] : undefined
+    const grant = routeGrantOf(path, pluginGrants())
     if (grant === undefined || !grant.methods.includes(method)) return false
     const admin = hasRole(principal, 'tenant-admin')
     if (grant.audience === 'admin' ? !admin : !admin && !hasRole(principal, 'tenant-member')) return false

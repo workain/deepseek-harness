@@ -6,6 +6,7 @@ Organization scope and Host administration for a Host that serves one organizati
 - Contributes the organization roles through `ctx.tenantBindings`: daily-use plugin actions (`schedule/*` except `deleteInactive`, `extendedSchedules/invoke`, `betterWorkspaceTitles/read`) for members and admins; `workain:org-admin-host` (plugins, settings, credentials, dynamic plugins) and `schedule/deleteInactive` for admins. `tests/census.spec.ts` fails when one of the Host-admin namespaces gains an action that is neither granted nor refused in `src/roles.ts`.
 - Registers the exact-route admission (`connection.fetch.registerAdmission`): core Fetch routes from `src/routes.ts`, and each mounted plugin's routes from its own `package.json` `dsh.workainRoutes` (or, for packages that cannot carry it, the vetted overlay in `src/vetted-routes.ts`; harness-control#2443 S7), open to members or admins; every other exact route stays owner-only, which means refused for every person. `/api/file` (files and images in chat) additionally needs a `path` inside one of the organization's workspaces, checked by `pathAdmitted` in `src/files.ts`; no Host's home is ever served (harness-control#2905). Format and validation: `workain/host-package/ROLES.md`, "Route grants declared by plugins".
 - Limits the folders of new sessions (harness-control#2906). A person, member or admin, who creates or edits a scheduled task that opens new sessions names exactly a workspace of the organization (`src/schedule-calls.ts`). Before any session is created, `src/session-folders.ts` answers the session controller's `api-session/admit-directory` event: a workspace of the organization or the Host's own default folder. After a refusal it pauses the scheduled tasks that name the folder.
+- Registers the access policy of `tenant-view` callers, an admin who looks at a person's work (harness-control#2938): a closed list of reads in `src/views.ts`, each shown only while harness-control says yes (`ctx.workainViews`). Files that hold secrets by their name (`src/secret-paths.ts`) show their name only. An exact route is open to views when its grant has `view: true`.
 
 Mounted only by `workain/host-package/roles.patch.yml`; see [ROLES.md](../../../workain/host-package/ROLES.md).
 
@@ -21,6 +22,9 @@ None: nothing reaches a model request.
 
 ## Known Limitations and Deferred Work
 
+- A view does not show goals, slash commands, skills, `@` completion or schedules. The first four can load a sleeping session or write to its log, and the schedule reads answer with everybody's tasks.
+- In a view the queue and running state of a session (`session/control`) come from the moment it changes after the session was opened, because the stream sends its first state once, when the page connects.
+- `session/attachment` checks the session but not that the image belongs to it, for a view as for everybody. Someone who knows the id of another session's image can read it.
 - Board and Forge carry every write in one `.mutate` route, granted whole to members; Forge's grant is interim for its owner (`workain/forge`).
 - A folder inside a workspace, a link and a forge working tree are not workspaces, so no new session opens there by path. Sessions that already exist keep their folder.
 - `extendedSchedules/invoke` is granted, but the plugin itself refuses non-owner callers until `workain/dsh-automation-plugins` changes.

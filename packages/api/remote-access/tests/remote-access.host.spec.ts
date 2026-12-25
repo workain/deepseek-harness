@@ -170,6 +170,42 @@ function abortListenerCalls(spy: SpiedListenerMethod): number {
   return spy.mock.calls.filter((args, index) => args[0] === 'abort' && spy.mock.contexts[index] instanceof AbortSignal).length
 }
 
+describe('a policy that loads its answers', () => {
+  it('is waited for before each call is decided, and refuses when loading fails', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    const prepare = vi.fn(async (request: RemoteAccessRequest<Guest>) => {
+      await Promise.resolve()
+      if (request.principal.guest === 'b') throw new Error('not reachable')
+      policy.hold(request.principal, { role: READER, resource: GLOBAL })
+    })
+    access.registerPolicy('test-guest', Object.assign(policy, { prepare }))
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    await expect(call(ctx, GUEST, 'read')).resolves.toBe('read')
+    expect(prepare).toHaveBeenCalledWith({ principal: GUEST, action: 'notes/read', resources: [GLOBAL], args: {} })
+    await expect(call(ctx, OTHER, 'read')).rejects.toMatchObject({ code: 'remote-access/denied', details: { reason: 'no-allow' } })
+    warn.mockRestore()
+    expect(access.prepare(ask(OWNER, 'notes/read', GLOBAL))).toBeUndefined()
+  })
+
+  it('does not admit a caller whose Peer ended in the meantime', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    policy.hold(GUEST, { role: READER, resource: GLOBAL })
+    const peer = new Peer(ctx, { principal: GUEST })
+    access.registerPolicy('test-guest', Object.assign(policy, { prepare: () => peer.dispose() }))
+    await expect(ctx.typertGateway.invoke({ peer, namespace: 'notes', method: 'read', args: {} })).rejects.toThrow()
+    expect(policy.bindings).not.toHaveBeenCalled()
+  })
+
+  it('says whether the current caller must leave Sessions asleep', async () => {
+    const { ctx, access } = await setup()
+    access.registerPolicy('test-guest', Object.assign(new GuestPolicy(), { passive: true }))
+    const asks = (principal: Principal) => ctx.extend({ invocation: invocationOf(ctx, principal) }).remoteAccess.passive()
+    expect([asks(GUEST), asks(CREW), asks(OWNER), access.passive()]).toEqual([true, false, false, false])
+  })
+})
+
 describe('RemoteAccessService registrations', () => {
   it('removes a policy with its disposer and with the plugin fiber that registered it', async () => {
     const { ctx, access } = await setup()

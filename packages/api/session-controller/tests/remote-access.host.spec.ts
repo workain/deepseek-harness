@@ -182,6 +182,22 @@ describe('Session Controller access', () => {
     }
   })
 
+  it.each([
+    [true, false],
+    [false, true],
+  ])('for a policy with passive: %s, passes activate: %s on to the log', async (passive, activate) => {
+    const { ctx, controller, as } = await harness()
+    ctx.remoteAccess.registerPolicy('test-guest', { passive, bindings: () => [] })
+    const internal = (
+      controller as unknown as { webController: { follow: (request: object, signal: AbortSignal) => unknown } }
+    ).webController
+    const follow = vi.spyOn(internal, 'follow')
+    const request = { address: { kind: 'session', sessionId: SHARED }, activate: true } as const
+    const signal = new AbortController().signal
+    ;(as(GUEST, 'follow').get('sessionController') as SessionController).follow(request, signal)
+    expect(follow).toHaveBeenLastCalledWith({ ...request, activate }, signal)
+  })
+
   it('lets a global role call session/list and lists only the Sessions a Session role admits', async () => {
     const { ctx, as } = await harness()
     await ctx.plugin(TypertGatewayService)
