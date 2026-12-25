@@ -1,3 +1,4 @@
+import { MARK_EXPLANATION } from '../src/agent-words.ts'
 import { listChildren } from '../src/list-children.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
@@ -2864,8 +2865,7 @@ describe('continuable adjacent-Agent delivery', () => {
       senderSessionId: started.childId,
     })
     expect(delivered?.content).toEqual([
-      { type: 'text', text: `Agent ${started.name} sent a message: ` },
-      { type: 'text', text: 'an explicit message' },
+      { type: 'text', text: `Agent ${started.name} sent a message: ${MARK_EXPLANATION}\n> an explicit message\n` },
     ])
 
     releaseChild.resolve(undefined)
@@ -2952,8 +2952,8 @@ describe('continuable settlement delivery', () => {
       expect(notice.text).toBe(
         `Background subagent ${leaf.name} finished and will do no further work unless you send it more.\n`
         + (target === 'parent'
-          ? 'It sent you a message just before finishing, so its closing message is omitted.'
-          : 'Its closing message:\nleaf answer'),
+          ? 'It sent you a message just before finishing, so its closing message is omitted.\n'
+          : `${MARK_EXPLANATION}\nIts closing message:\n> leaf answer\n`),
       )
     } finally {
       releaseCreator.resolve(undefined)
@@ -2972,7 +2972,7 @@ describe('continuable settlement delivery', () => {
     const notice = settlementNotices(parent)[0]!
     expect(notice.sender).toBe(started.childId)
     expect(notice.text).toBe(
-      `Background subagent ${started.name} finished and will do no further work unless you send it more.\nIts closing message:\nthe answer`,
+      `Background subagent ${started.name} finished and will do no further work unless you send it more.\n${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`,
     )
     // The collapsed row states the outcome without the child's content.
     expect(notice.summary).toBe(
@@ -2999,7 +2999,7 @@ describe('continuable settlement delivery', () => {
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
       `Background subagent ${started.name} finished and will do no further work unless you send it more.\n`
-      + 'It sent you a message just before finishing, so its closing message is omitted.',
+      + 'It sent you a message just before finishing, so its closing message is omitted.\n',
     )
   })
 
@@ -3028,7 +3028,7 @@ describe('continuable settlement delivery', () => {
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} finished and will do no further work unless you send it more.\nIts closing message:\nthe answer`,
+      `Background subagent ${started.name} finished and will do no further work unless you send it more.\n${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`,
     )
   })
 
@@ -3067,13 +3067,13 @@ describe('continuable settlement delivery', () => {
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} finished and will do no further work unless you send it more.\nIts closing message:\nthe answer`,
+      `Background subagent ${started.name} finished and will do no further work unless you send it more.\n${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`,
     )
   })
 
   it.each([
-    ['reports', 'another call follows the message in its step', ['send_message', 'noop'], 'Its closing message:\nthe answer'],
-    ['omits', 'the message is the last call of its step', ['noop', 'send_message'], 'It sent you a message just before finishing, so its closing message is omitted.'],
+    ['reports', 'another call follows the message in its step', ['send_message', 'noop'], `${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`],
+    ['omits', 'the message is the last call of its step', ['noop', 'send_message'], 'It sent you a message just before finishing, so its closing message is omitted.\n'],
   ] as const)('%s the closing message when %s', async (_verb, _case, order, ending) => {
     let childTurns = 0
     const respond = (options: GenerateOptions): StreamChunk[] => {
@@ -3123,7 +3123,7 @@ describe('continuable settlement delivery', () => {
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} ran out of room before it finished.\nIts closing message:\nhalf an ans`,
+      `Background subagent ${started.name} ran out of room before it finished.\n${MARK_EXPLANATION}\nIts closing message:\n> half an ans\n`,
     )
   })
 
@@ -3141,7 +3141,7 @@ describe('continuable settlement delivery', () => {
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} declined the task.\nIt left no closing message.`,
+      `Background subagent ${started.name} declined the task.\nIt left no closing message.\n`,
     )
   })
 
@@ -3171,8 +3171,9 @@ describe('continuable settlement delivery', () => {
     const child = await loadStoredSession(ctx.sessionPersistence, started.childId)
     expect(hasUserText(child.events, 'second task')).toBe(false)
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} failed before it finished.\nIts closing message:\nthe answer\n`
-      + 'Child execution failed [UNKNOWN]. Inspect the child session before retrying.',
+      `Background subagent ${started.name} failed before it finished.\n`
+      + 'Child execution failed [UNKNOWN]. Inspect the child session before retrying.\n'
+      + `${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`,
     )
   })
 
@@ -3207,7 +3208,7 @@ describe('continuable settlement delivery', () => {
     // task had finished.
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} was stopped before it finished.\nIts closing message:\nthe answer`,
+      `Background subagent ${started.name} was stopped before it finished.\n${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`,
     )
   })
 
@@ -3233,7 +3234,7 @@ describe('continuable settlement delivery', () => {
     // that genuinely finished with no output.
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.`,
+      `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.\n`,
     )
   })
 
@@ -3259,7 +3260,7 @@ describe('continuable settlement delivery', () => {
 
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.`,
+      `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.\n`,
     )
   })
 
@@ -3296,7 +3297,7 @@ describe('continuable settlement delivery', () => {
     expect(hasUserText(child.session.snapshotEvents(), 'never runs')).toBe(false)
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} was stopped before it finished.\nIts closing message:\nthe answer`,
+      `Background subagent ${started.name} was stopped before it finished.\n${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`,
     )
   })
 
@@ -3318,7 +3319,7 @@ describe('continuable settlement delivery', () => {
     await waitNoActivation(ctx, started.childId)
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} finished and will do no further work unless you send it more.\nIts closing message:\nthe answer`,
+      `Background subagent ${started.name} finished and will do no further work unless you send it more.\n${MARK_EXPLANATION}\nIts closing message:\n> the answer\n`,
     )
     await expect(started.result).resolves.toMatchObject({ stopReason: 'completed' })
     await expect(started.dispose()).rejects.toThrow('scope unwind failed')
@@ -3394,7 +3395,7 @@ describe('continuable settlement delivery', () => {
     // message when that parent is disposed next is pinned by the test below.
     expect(settlementNotices(parent)).toHaveLength(1)
     expect(settlementNotices(parent)[0]!.text).toBe(
-      `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.`,
+      `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.\n`,
     )
     expect(parent.session.snapshotEvents().some(event => event.type === 'agent/inbox/spliced')).toBe(true)
     expect(parent.session.snapshotEvents().some(event => event.type === 'turn/start')).toBe(false)

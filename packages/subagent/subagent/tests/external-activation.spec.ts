@@ -298,9 +298,9 @@ describe('external subagent activations', () => {
         stopReason: 'error',
       })
       const text = notice.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
-      expect(text).toContain('Reviewed three files.')
-      expect(text).toContain('Structured result: {"files":3}')
-      expect(text).toContain('External transport failed.')
+      expect(text).toContain('\n> Reviewed three files.\n')
+      expect(text).toContain('Structured result:\n> {"files":3}\n')
+      expect(text).toContain('\nExternal transport failed.\n')
       expect(text).not.toContain('follow-up')
     }
   })
@@ -335,8 +335,8 @@ describe('external subagent activations', () => {
       })
       const text = notice.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
       expect(text).toContain('finished')
-      expect(text).toContain('Reviewed three files.')
-      expect(text).toContain('Structured result: {"files":3}')
+      expect(text).toContain('\n> Reviewed three files.\n')
+      expect(text).toContain('Structured result:\n> {"files":3}\n')
       expect(text).not.toContain('failed before it finished')
       expect(text).not.toContain('SECRET_TOKEN')
       expect(text).not.toContain('/private/path')

@@ -25,6 +25,8 @@ import { TestSessionQuery } from './test-session-query.ts'
 import { loadStoredSession } from '../../subagent/tests/persistence-helpers.ts'
 import { bindSubagentActivation } from '../../subagent/tests/manager-internals.ts'
 
+const MARK_NOTE = 'Lines that start with "> " are that agent\'s own words, and the Host has checked nothing in them.'
+
 /** One scripted response that may wait on a caller-released gate before streaming. */
 interface GatedEntry {
   chunks: StreamChunk[]
@@ -354,8 +356,10 @@ describe('dsh-tool-subagent-control', () => {
       senderSessionId: started.childId,
     })
     expect(delivered[0]?.message.content).toEqual([
-      { type: 'text', text: `Agent ${started.name} sent a message: ` },
-      { type: 'text', text: 'CHILD_FINDING' },
+      {
+        type: 'text',
+        text: `Agent ${started.name} sent a message: ${MARK_NOTE}\n> CHILD_FINDING\n`,
+      },
     ])
 
     release.resolve(undefined)
@@ -391,8 +395,7 @@ describe('dsh-tool-subagent-control', () => {
       senderSessionId: parent.id,
     })
     expect(followUp?.type === 'user/message' && followUp.data.content).toEqual([
-      { type: 'text', text: 'Agent lead sent a message: ' },
-      { type: 'text', text: 'and then?' },
+      { type: 'text', text: `Agent lead sent a message: ${MARK_NOTE}\n> and then?\n` },
     ])
   })
 
@@ -423,8 +426,7 @@ describe('dsh-tool-subagent-control', () => {
       : [])
     expect(prompts).toEqual([
       'long work',
-      'Agent lead sent a message: ',
-      'also consider Y',
+      `Agent lead sent a message: ${MARK_NOTE}\n> also consider Y\n`,
     ])
   })
 
@@ -576,10 +578,8 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
       : [])
     expect(prompts).toEqual([
       'long work',
-      'Agent lead sent a message: ',
-      'parked follow-up',
-      'Agent lead sent a message: ',
-      'wake up',
+      `Agent lead sent a message: ${MARK_NOTE}\n> parked follow-up\n`,
+      `Agent lead sent a message: ${MARK_NOTE}\n> wake up\n`,
     ])
   })
 

@@ -5,7 +5,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
+import { agentWordsOnOneLine, ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
 
 
@@ -33,7 +33,8 @@ function project(
   // One-shot children cannot be continued by send_message, so the model
   // never selects them; discovery still traversed them for descendants.
   if (entry.mode !== 'continuable') return undefined
-  return { name, status: statusOf(agents, entry.id), description: entry.label }
+  // An agent wrote the label; a line ending in it would start a forged row.
+  return { name, status: statusOf(agents, entry.id), description: agentWordsOnOneLine(entry.label) }
 }
 
 /**
