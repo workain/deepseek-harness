@@ -511,6 +511,22 @@ describe('SessionProjectionCache listing read', () => {
     }
   })
 
+  it('serves the stored state of one unit to its owner by header alone', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    await seedRecord(root, 'state', { 'cache-test/secret': { ver: 1, seq: SessionSeq(4), val: 'kept' } })
+    const { cache } = await harness({ root })
+    const header = headerOf(SessionId('state'))
+
+    expect(cache.cachedState(header, secretUnit)).toBe('kept')
+    // Another Session, another lifecycle, another version, another shape, and a unit that never stored a row.
+    expect(cache.cachedState(headerOf(SessionId('unknown')), secretUnit)).toBeUndefined()
+    expect(cache.cachedState({ ...header, createdAt: 1 }, secretUnit)).toBeUndefined()
+    expect(cache.cachedState(header, { ...secretUnit, stateVersion: 2 })).toBeUndefined()
+    expect(cache.cachedState(header, { ...secretUnit, stateSchema: z.number() })).toBeUndefined()
+    expect(cache.cachedState(header, marksUnit())).toBeUndefined()
+  })
+
   it('serves a seeded lifecycle by header alone while the fold face still refuses another cut', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
     roots.push(root)

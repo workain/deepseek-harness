@@ -56,6 +56,7 @@ import {
 import { fileCallContained, pathAdmitted, workspaceFolder, type Realpath } from './files.ts'
 import { SCHEDULE_WORKSPACE_REQUIRED, scheduleCallAllowed } from './schedule-calls.ts'
 import { guardSessionFolders } from './session-folders.ts'
+import { guardEmptySessions } from './empty-sessions.ts'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
 export {
@@ -80,6 +81,10 @@ export {
 export { containedIn, fileCallContained, hostTarget, isRealSpelling, pathAdmitted, workspaceFolder, type Realpath } from './files.ts'
 export { SCHEDULE_WORKSPACE_REQUIRED, scheduleCallAllowed } from './schedule-calls.ts'
 export { guardSessionFolders } from './session-folders.ts'
+export {
+  emptySessionProjection, guardEmptySessions, OWN_SESSIONS_OFFERED, reuseOf, STARTED_BY_RECORD,
+  type EmptySessionOptions, type EmptySessionProjection, type EmptySessionState, type StartedByRecord,
+} from './empty-sessions.ts'
 export { CORE_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience, type RouteGrantMap } from './routes.ts'
 export {
   collectRouteGrants, MANIFEST_FIELD, parseRouteDeclaration, RESERVED_NAMESPACES,
@@ -108,11 +113,17 @@ export interface Config {
    * folders and workspaces (harness-control#2270), e.g. the organization's project directory.
    */
   readonly workspaceRoots: string[]
+  /**
+   * Whether the session list shows an empty session that has a title from a person or was started in another mode than
+   * the default, to everyone in the organization (harness-control#3011). Every page follows this one switch.
+   */
+  readonly listPreparedSessions: boolean
 }
 
 export const Config: z<Config> = z.object({
   refreshMs: z.natural().min(1).default(10_000),
   workspaceRoots: z.array(z.string()).default([]),
+  listPreparedSessions: z.boolean().default(false),
 })
 
 /**
@@ -289,6 +300,8 @@ export function apply(ctx: Context, config: Config): void {
       ? undefined : ctx.get('workspaceRegistry')?.list().map(workspace => workspace.path),
     forbidden,
   )
+  // harness-control#2977: also before the early return, so that such a Host reuses nobody's session.
+  guardEmptySessions(ctx, { listPrepared: config.listPreparedSessions })
   // harness-control#2270: an admin's browse with no path starts at its first admitted root, not at the
   // Host account's home (which it may not list). Everyone else keeps the default.
   ctx.provide('directoryPickerStart', {

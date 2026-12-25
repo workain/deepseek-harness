@@ -222,7 +222,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-gateway`
 
 - `inject`: `typert` · `remoteAccess`
-- `source`: [`packages/api/gateway/src/index.ts:159`](../packages/api/gateway/src/index.ts)
+- `source`: [`packages/api/gateway/src/index.ts:161`](../packages/api/gateway/src/index.ts)
 
 ```ts config-catalog
 /** Gateway transport configuration. */
@@ -262,7 +262,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:110`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:111`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -3325,7 +3325,7 @@ export type JsonlCompression = 'zstd' | 'none'
 ## `@deepseek-ai/dsh-session-projection-cache`
 
 - `inject`: `storageDomain` · `sessionProjections` · `sessions`
-- `source`: [`packages/session/session-projection-cache/src/index.ts:76`](../packages/session/session-projection-cache/src/index.ts)
+- `source`: [`packages/session/session-projection-cache/src/index.ts:77`](../packages/session/session-projection-cache/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -4891,7 +4891,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-user-approval`
 
 - `inject`: `sessionProjections`
-- `source`: [`packages/interaction/user-approval/src/index.ts:152`](../packages/interaction/user-approval/src/index.ts)
+- `source`: [`packages/interaction/user-approval/src/index.ts:179`](../packages/interaction/user-approval/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */
@@ -5117,7 +5117,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-workain-identity`
 
 - `inject`: `connection`
-- `source`: [`packages/experimental/workain-identity/src/index.ts:100`](../packages/experimental/workain-identity/src/index.ts)
+- `source`: [`packages/experimental/workain-identity/src/index.ts:108`](../packages/experimental/workain-identity/src/index.ts)
 
 ```ts config-catalog
 /** Deployment configuration. */
@@ -5143,7 +5143,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-workain-org-scope`
 
 - `inject`: `tenantScope` · `tenantBindings` · `workainIdentity`
-- `source`: [`packages/experimental/workain-org-scope/src/index.ts:90`](../packages/experimental/workain-org-scope/src/index.ts)
+- `source`: [`packages/experimental/workain-org-scope/src/index.ts:95`](../packages/experimental/workain-org-scope/src/index.ts)
 
 ```ts config-catalog
 /** Deployment configuration. */
@@ -5155,6 +5155,11 @@ export interface Config {
    * folders and workspaces (harness-control#2270), e.g. the organization's project directory.
    */
   readonly workspaceRoots: string[]
+  /**
+   * Whether the session list shows an empty session that has a title from a person or was started in another mode than
+   * the default, to everyone in the organization (harness-control#3011). Every page follows this one switch.
+   */
+  readonly listPreparedSessions: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-org-scope -->

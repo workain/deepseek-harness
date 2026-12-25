@@ -12,6 +12,7 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-typert-registry'
+import type { BlankSessionReuse, BlankSessionSource } from './blank-session-policy.ts'
 
 /** Cold Session identity absent from persistence. */
 export class ApiSessionNotFound extends Error {}
@@ -66,6 +67,17 @@ export interface ApiSessionCreateRequest {
    * @returns whether that Session may be reused.
    */
   readonly reusable: (sessionId: SessionId) => boolean
+  /**
+   * Decision about the caller's right to one empty Session; omitted when every caller may reuse it.
+   * @param source - the empty Session the request would reuse.
+   * @returns the preset it runs then, or undefined to leave it unchanged.
+   */
+  readonly admitReuse?: (source: BlankSessionSource) => BlankSessionReuse | undefined
+  /**
+   * Other Sessions to reuse once the named one was declined, best first.
+   * @returns Session identities, each checked like the named one.
+   */
+  readonly alternatives?: () => Promise<readonly SessionId[]>
 }
 
 /** The Session one creation request created or reused. */
@@ -74,7 +86,20 @@ export interface ApiSessionCreated {
   readonly agent: Agent
   /** Preset the Session ran when the request finished, before a later request for the same identity; absent without a roster. */
   readonly agentPreset: string | undefined
+  /** Whether an existing Session was reused; absent for a new one. */
+  readonly reused?: true
 }
+
+/** One attempt to run a request in an existing Session, or under the identity it names. */
+type ApiSessionClaim =
+  | { readonly kind: 'reused' | 'new'; readonly agent: Agent }
+  /** Nothing was changed; `composition` is what the request already resolved for a new Session. */
+  | { readonly kind: 'declined'; readonly composition?: ApiSessionComposition }
+
+/** A claim whose Session, if any, is described for the caller. */
+type ApiSessionClaimed =
+  | { readonly kind: 'reused' | 'new'; readonly value: ApiSessionCreated }
+  | Extract<ApiSessionClaim, { kind: 'declined' }>
 
 /** Resolved preset and pre-publication Agent setup for one create or resume. */
 interface ApiSessionComposition {
@@ -110,6 +135,27 @@ export function apiSessionSubagentOwnershipError(sessionId: SessionId): ApiSessi
     `session "${sessionId}" is owned by subagent routing`,
     { reason: 'use subagent delivery for this child session' },
   )
+}
+
+/** The caller's right to one empty Session; without a decision to ask, the request's own preset applies. */
+function admission(request: ApiSessionCreateRequest, source: BlankSessionSource): BlankSessionReuse | undefined {
+  if (request.admitReuse !== undefined) return request.admitReuse(source)
+  return request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }
+}
+
+/** Whether a preset no longer exists or no longer starts. */
+function presetUnusable(error: unknown): boolean {
+  const code = remoteErrorOf(error)?.code
+  return code === 'agent-preset/not-found' || code === 'agent-preset/invalid'
+}
+
+/** A Session left unchanged; what was resolved for it serves a new Session when both run the same preset. */
+function declined(
+  request: ApiSessionCreateRequest,
+  admitted: BlankSessionReuse,
+  composition: ApiSessionComposition,
+): ApiSessionClaim {
+  return { kind: 'declined', ...(admitted.agentPreset === request.agentPreset ? { composition } : {}) }
 }
 
 /** Owns every operation that may create, resume, or configure a Web Agent. */
@@ -215,8 +261,8 @@ export class ApiSessionAgentController {
    * the configured default when the request names none; the preset it recorded
    * is not resolved, and a change is logged as `agent-preset/selected` before
    * the Agent is published. A named Session that has started a turn, fails the
-   * caller's placement rule, or is written by another owner stays unchanged,
-   * and a new Session is created instead. Requests naming one identity run in
+   * caller's placement rule or `admitReuse`, or is written by another owner stays unchanged,
+   * and the first reusable one of `alternatives` or a new Session is used instead. Requests naming one identity run in
    * arrival order, including their preset resolution, and check the named
    * Session's directory and ownership before resolving the preset.
    * @param request - optional Session to reuse, directory, preset, and placement rule.
@@ -229,7 +275,48 @@ export class ApiSessionAgentController {
   async createSession(request: ApiSessionCreateRequest): Promise<ApiSessionCreated> {
     const named = request.sessionId
     if (named === undefined) return this.created(await this.createMinted(request.cwd, await this.composeAgent(request.agentPreset)))
-    return this.inOrder(named, async () => this.created(await this.claim(named, request)))
+    const claimed = await this.claimed(named, request)
+    if (claimed.kind !== 'declined') return claimed.value
+    // The named Session's turn has ended: two requests that each wait for the other's Session must not hold one.
+    return await this.reuseAlternative(named, request)
+      ?? this.created(await this.createMinted(request.cwd, claimed.composition ?? await this.composeAgent(request.agentPreset)))
+  }
+
+  /**
+   * Reuse the first alternative that serves the request. The caller named none of them, so one that cannot be read or
+   * opened is passed over: it must not keep the caller from a new Session.
+   * @returns the reused Session, or undefined when none serves.
+   */
+  private async reuseAlternative(named: SessionId, request: ApiSessionCreateRequest): Promise<ApiSessionCreated | undefined> {
+    let candidates: readonly SessionId[] = []
+    try {
+      candidates = await request.alternatives?.() ?? []
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`api-session: the search for an empty session to reuse failed: ${String(error)}`)
+    }
+    for (const candidate of candidates) {
+      if (candidate === named) continue
+      try {
+        const other = await this.claimed(candidate, request)
+        if (other.kind !== 'declined') return other.value
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`api-session: empty session "${candidate}" cannot be reused: ${String(error)}`)
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * Read the preset a new Session runs when its request names none.
+   * @returns the configured default, or undefined without a roster or a usable default.
+   */
+  async defaultPreset(): Promise<string | undefined> {
+    try {
+      return (await this.ctx.get('agentPresets')?.resolve(undefined))?.id
+    } catch {
+      // A default that no longer resolves is no preset anyone could have chosen against.
+      return undefined
+    }
   }
 
   /**
@@ -328,8 +415,20 @@ export class ApiSessionAgentController {
     }
   }
 
-  /** @returns the reused Session, a new Session under `sessionId` when none is stored, or a new Session under a minted identity. */
-  private async claim(sessionId: SessionId, request: ApiSessionCreateRequest): Promise<Agent> {
+  /**
+   * Run one claim in the arrival order of its Session, and read its preset before the next one starts.
+   * @returns the claim, with the created value of a Session that serves the request.
+   */
+  private claimed(sessionId: SessionId, request: ApiSessionCreateRequest): Promise<ApiSessionClaimed> {
+    return this.inOrder(sessionId, async () => {
+      const claim = await this.claim(sessionId, request)
+      if (claim.kind === 'declined') return claim
+      return { kind: claim.kind, value: { ...this.created(claim.agent), ...(claim.kind === 'reused' ? { reused: true } : {}) } }
+    })
+  }
+
+  /** @returns the reused Session, a new Session under `sessionId` when none is stored, or that it stays unchanged. */
+  private async claim(sessionId: SessionId, request: ApiSessionCreateRequest): Promise<ApiSessionClaim> {
     const attached = this.ctx.sessions.get(sessionId)
     const live = this.ctx.agents.get(sessionId)
     if (attached !== undefined && hasApiSessionSubagentOwner(attached)) {
@@ -339,17 +438,22 @@ export class ApiSessionAgentController {
       if (live.session.header.cwd !== request.cwd) {
         throw new ApiSessionCwdConflict(live.id, request.cwd, live.session.header.cwd)
       }
-      const composition = await this.composeAgent(request.agentPreset)
-      return await this.reuseLive(live, request, composition) ?? this.createMinted(request.cwd, composition)
+      const admitted = admission(request, { live: live.session })
+      if (admitted === undefined) return { kind: 'declined' }
+      const composition = await this.composeAdmitted(request, admitted)
+      if (composition === undefined) return { kind: 'declined' }
+      const agent = await this.reuseLive(live, request, composition)
+      return agent === undefined ? declined(request, admitted, composition) : { kind: 'reused', agent }
     }
     let observation: SessionObservation
     try {
       observation = await this.ctx.sessionQuery.observeSession(sessionId)
     } catch (error: unknown) {
       if (!(error instanceof SessionQueryError) || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
-      return this.createAgent(sessionId, request.cwd, await this.composeAgent(request.agentPreset))
+      return { kind: 'new', agent: await this.createAgent(sessionId, request.cwd, await this.composeAgent(request.agentPreset)) }
     }
     let reusable: boolean
+    let admitted: BlankSessionReuse | undefined
     {
       using observed = observation
       if (hasApiSessionSubagentOwner({ header: observed.header })) {
@@ -359,23 +463,40 @@ export class ApiSessionAgentController {
         throw new ApiSessionCwdConflict(sessionId, request.cwd, observed.header.cwd)
       }
       reusable = request.reusable(sessionId) && !observed.events.some(event => event.type === 'turn/start')
+      admitted = admission(request, { stored: observed })
     }
-    const composition = await this.composeAgent(request.agentPreset)
-    if (!reusable) return this.createMinted(request.cwd, composition)
+    if (admitted === undefined) return { kind: 'declined' }
+    const composition = await this.composeAdmitted(request, admitted)
+    if (composition === undefined) return { kind: 'declined' }
+    if (!reusable) return declined(request, admitted, composition)
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
-      return (await this.ctx.agents.resume({
+      return { kind: 'reused', agent: (await this.ctx.agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
         setup: this.reuseSetup(composition),
-      })).agent
+      })).agent }
     } catch (error: unknown) {
-      if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
+      if (admitted.agentPreset !== request.agentPreset && presetUnusable(error)) return { kind: 'declined' }
+      if (error instanceof ApiSessionStartedSinceObserved) return declined(request, admitted, composition)
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
       // Another resume in this process may hold the writer for the Agent it published.
       return this.ctx.agents.get(sessionId) === undefined
-        ? this.createMinted(request.cwd, composition)
+        ? declined(request, admitted, composition)
         : this.claim(sessionId, request)
+    }
+  }
+
+  /** @returns the admitted composition, or undefined when it keeps a preset the caller did not name and that is gone. */
+  private async composeAdmitted(
+    request: ApiSessionCreateRequest,
+    admitted: BlankSessionReuse,
+  ): Promise<ApiSessionComposition | undefined> {
+    try {
+      return await this.composeAgent(admitted.agentPreset)
+    } catch (error: unknown) {
+      if (admitted.agentPreset !== request.agentPreset && presetUnusable(error)) return undefined
+      throw error
     }
   }
 
