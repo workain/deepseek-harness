@@ -88,12 +88,34 @@ export interface RemoteAccessRequest<P extends Principal> {
  */
 export interface RemoteAccessPolicy<P extends Principal> {
   /**
+   * Calls of these principals must leave a sleeping Session asleep: a Remote method that could start an Agent on
+   * the way to its answer asks `remoteAccess.passive()` and does without.
+   */
+  readonly passive?: boolean
+  /**
    * List the principal's bindings. Called once per `decide()`, once per
    * `allows()`, and once per snapshot computation; never cached.
    * @param principal - non-owner caller of this policy's kind.
    * @returns every binding the principal holds now.
    */
   bindings(principal: P): readonly RemoteAccessBinding[]
+  /**
+   * Load what the synchronous members need to answer one call, from outside the Host for example. The Gateway
+   * awaits it before it decides a concrete call. It decides nothing: whatever it could not load, `bindings()` and
+   * the conditions must refuse. Events, snapshots, and list filtering are decided without it.
+   * @param request - the call about to be decided.
+   */
+  prepare?(request: RemoteAccessRequest<P>): Promise<void>
+  /**
+   * Leave out of one allowed value what the principal may not see: the result of a call, one item of a stream, or
+   * the argument list of a forwarded event. The Gateway calls it for each value before it leaves the Host. The value
+   * is shared with other readers, so return a changed copy or the value itself. A throw refuses the value.
+   * @param principal - the caller, or the recipient of the event.
+   * @param action - the endpoint, or `event:<name>`.
+   * @param value - what the Host is about to send.
+   * @returns what is sent instead, of the same type.
+   */
+  narrow?(principal: P, action: RemoteAccessAction, value: unknown): unknown
   /**
    * Name the reason for a request no binding allows; called only after the
    * decision is already a deny, so it never changes the decision.

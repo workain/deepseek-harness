@@ -150,6 +150,8 @@ describe('workspace-changes in a repository', () => {
     // A snapshot blob beyond the byte cap keeps its git counts but serves no lines.
     expect(recorded!.files[4]).toMatchObject({ path: 'long.txt', added: 1, deleted: 0 })
     expect(await diff(4)).toEqual({ kind: 'oversized', path: 'long.txt', display: 'long.txt' })
+    expect(recorded!.files[5]).toMatchObject({ path: 'moved.txt', oldPath: 'same.txt' })
+    expect(recorded!.files.filter(file => 'oldPath' in file)).toHaveLength(1)
     // A rename compares the old path's turn-start content with the new path's turn-end content.
     expect(await diff(5)).toEqual({ kind: 'text', path: 'moved.txt', display: 'moved.txt', before: true, after: true, coarse: false, hunks: [] })
     expect(await diff(6)).toMatchObject({ kind: 'text', path: 'new.txt', before: false, after: true, hunks: [{ lines: ['+n1'] }] })

@@ -197,9 +197,12 @@ export class ApiSessionList {
    * Search current visible message content without activating any matching Session.
    * @param query - literal message-content query.
    * @param signal - cancellation for list and search reads.
+   * @param allowed - whether the caller may see a Session. Others count neither toward the result limit nor for `hasMore`.
    * @returns authorized bounded Session search results.
    */
-  async search(query: string, signal: AbortSignal): Promise<SessionSearchValue> {
+  async search(
+    query: string, signal: AbortSignal, allowed: (sessionId: SessionId) => boolean = () => true,
+  ): Promise<SessionSearchValue> {
     const normalizedQuery = normalizeSearchQuery(query)
     signal.throwIfAborted()
     const provider = this.ctx.get('sessionQuery')
@@ -223,6 +226,14 @@ export class ApiSessionList {
       let cursor: SessionSearchCursor | undefined
       let providerCalls = 0
       let pageLimit = SESSION_SEARCH_RESULT_LIMIT
+      /** Once a hit was hidden from the caller: the Sessions they may see, so that the others use up no page. */
+      let onlyIds: SessionId[] | undefined
+      const restart = (): void => {
+        authorized.length = 0
+        acceptedIds.clear()
+        seenCursors.clear()
+        cursor = undefined
+      }
       while (authorized.length <= SESSION_SEARCH_RESULT_LIMIT) {
         signal.throwIfAborted()
         if (providerCalls >= SEARCH_PROVIDER_CALL_LIMIT) {
@@ -235,6 +246,7 @@ export class ApiSessionList {
         try {
           page = await provider.searchSessions({
             query: normalizedQuery,
+            ...(onlyIds === undefined ? {} : { sessionFilters: [{ kind: 'id', values: onlyIds }] }),
             eventFilters: [
               { kind: 'type', values: ['user/message', 'assistant/message'] },
               { kind: 'surface', values: ['current'] },
@@ -255,10 +267,7 @@ export class ApiSessionList {
           if (requestedCursor !== undefined
             && error instanceof SessionQueryError
             && error.code === 'SESSION_QUERY_STALE_CURSOR') {
-            authorized.length = 0
-            acceptedIds.clear()
-            seenCursors.clear()
-            cursor = undefined
+            restart()
             continue
           }
           throw error
@@ -266,13 +275,20 @@ export class ApiSessionList {
         if (page.items.length > requestedLimit) {
           throw new Error(`session search provider returned ${String(page.items.length)} items; maximum is ${String(requestedLimit)}`)
         }
+        if (onlyIds === undefined && page.items.some(hit => visibleIds.has(hit.header.id) && !allowed(hit.header.id))) {
+          onlyIds = [...visibleIds].filter(allowed)
+          if (onlyIds.length === 0) return { items: [], hasMore: false }
+          restart()
+          continue
+        }
         for (const hit of page.items) {
           if (authorized.length > SESSION_SEARCH_RESULT_LIMIT) continue
           if (!visibleIds.has(hit.header.id)
             || hit.bestMatch.sessionId !== hit.header.id
             || hit.bestMatch.surface !== 'current'
             || !MESSAGE_TYPES.has(hit.bestMatch.type)
-            || acceptedIds.has(hit.header.id)) continue
+            || acceptedIds.has(hit.header.id)
+            || !allowed(hit.header.id)) continue
           acceptedIds.add(hit.header.id)
           authorized.push({
             sessionId: hit.header.id,
