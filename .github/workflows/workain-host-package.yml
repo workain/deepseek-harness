@@ -275,25 +275,24 @@ jobs:
             --outputFile.json="$RUNNER_TEMP/built-lib.json" packages/api/remotes/tests/built-lib.e2e.ts
           node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("passed",r.numPassedTests,"of",r.numTotalTests);process.exit(r.numTotalTests>0&&r.numPassedTests===r.numTotalTests?0:1)' "$RUNNER_TEMP/built-lib.json"
 
-      - name: Publish GitHub prerelease
-        if: ${{ github.event_name == 'push' || inputs.publish_release }}
+      # Pre-build only: no release is published. This commit lives under a tag, on no branch.
+      # The four end-to-end tests that no pull request run covers (#94). A skipped test counts as a failure.
+      - name: Install the test browser
+        run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium
+
+      - name: End-to-end tests of subagent notices and teams
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
+          DSH_SNAPSHOT: replay
         run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/out"
-          {
-            echo "dsh Host package \`$VERSION\`, built by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} from \`$SOURCE_SHA\`."
-            echo
-            echo "Install on a box with harness-control's \`deploy/install-dsh-host-build.sh\`; launcher:"
-            echo "\`<install dir>/node_modules/@deepseek-ai/dsh/lib/bin.js\`. Not published to npm."
-            echo
-            echo '```json'
-            node -e 'const m=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(JSON.stringify({version:m.version,source:m.source,toolchain:m.toolchain,bundled_plugins:m.bundled_plugins.map(p=>({name:p.name,version:p.version,source:p.source,sha256:p.sha256})),pending_plugins:m.pending_plugins,external_plugins:m.external_plugins},null,2))' < BUILD-MANIFEST.json
-            echo '```'
-          } > notes.md
-          gh release create "dsh-host-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease \
-            --title "dsh Host $VERSION" --notes-file notes.md \
-            "dsh-host-$VERSION-linux-x64.tar.gz" "dsh-host-$VERSION-linux-x64.tar.gz.sha256" BUILD-MANIFEST.json
+          set -uo pipefail
+          bad=0
+          run() {
+            local name="$1"; shift
+            pnpm exec vitest run --retry=0 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/$name.json" "$@" || bad=1
+            node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[2],"utf8"));const min=Number(process.argv[3]);console.log("RESULT",process.argv[1],"passed",r.numPassedTests,"failed",r.numFailedTests,"total",r.numTotalTests);process.exit(r.numPassedTests>=min&&r.numFailedTests===0?0:1)' "$name" "$RUNNER_TEMP/$name.json" "$MIN" || bad=1
+          }
+          MIN=2 run notice --config vitest.web.config.ts apps/web/tests/subagent-result-notice.e2e.ts
+          MIN=3 run bundle --config vitest.web.config.ts apps/web/tests/official-subagent-bundle.e2e.ts
+          MIN=1 run team --config vitest.e2e.config.ts apps/cli/tests/agent-team-headless.e2e.ts
+          MIN=1 run team-keyless --config vitest.expected.config.ts apps/cli/tests/profiles/headless/tests/headless.expected.e2e.ts -t "runs a keyless Agent Team"
+          exit "$bad"
