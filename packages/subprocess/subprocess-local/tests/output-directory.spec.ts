@@ -1,5 +1,5 @@
 /** The configured folder for complete command output: where files land, what is refused, and what the cleanup leaves alone. */
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -20,25 +20,26 @@ afterEach(() => { rmSync(base, { recursive: true, force: true }) })
 
 function age(path: string, days: number): void {
   const time = new Date(Date.now() - days * DAY_MS)
-  utimesSync(path, time, time)
+  lutimesSync(path, time, time) // of a link itself, not of what it names
 }
 
-/** Run a command that prints more than its limit; returns what is left in the result. */
-async function run(config: Config | undefined, during?: (ctx: Context) => void) {
+/** Run a command that prints `length` characters, by default more than its limit; returns what is left in the result. */
+async function run(config: Config | undefined, during?: (ctx: Context) => void, length = 4096) {
   const ctx = new Context()
   const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
   const fiber = await ctx.plugin(LocalSubprocessRuntime, config)
   during?.(ctx)
   const handle = ctx.subprocess.spawn({
-    argv: [process.execPath, '-e', 'process.stdout.write("x".repeat(4096))'], cwd: base, graceMs: 1000,
+    argv: [process.execPath, '-e', `process.stdout.write("x".repeat(${length}))`], cwd: base, graceMs: 1000,
     stdio: { stdin: 'ignore', stdout: { maxBytes: 16, spill: { maxBytes: 1_000_000 } }, stderr: { maxBytes: 16 } },
   })
   const result = await handle.done
   const out = handle.collected.stdout!.readFrom(0)
   const stored = out.spillPath === undefined ? undefined : readFileSync(out.spillPath, 'utf8')
+  const folders = config?.outputDirectory !== undefined && existsSync(config.outputDirectory) ? readdirSync(config.outputDirectory) : []
   await fiber.dispose()
   const errors = error.mock.calls.map(call => String(call[0]) + String(call[1]))
-  return { exitCode: result.exitCode, text: out.text, path: out.spillPath, stored, errors }
+  return { exitCode: result.exitCode, text: out.text, path: out.spillPath, stored, folders, errors }
 }
 
 describe('where complete output is kept', () => {
@@ -65,6 +66,13 @@ describe('where complete output is kept', () => {
     const folder = output.current()
     expect(output.current()).toBe(folder)
     output.release()
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('removes its own folder when the runtime stops after short output only', async () => {
+    const out = await run({ outputDirectory: root }, undefined, 8)
+    expect(out).toMatchObject({ text: 'x'.repeat(8), path: undefined, errors: [] })
+    expect(out.folders).toHaveLength(1)
     expect(readdirSync(root)).toEqual([])
   })
 
@@ -147,11 +155,13 @@ describe('cleanup', () => {
   it.skipIf(process.platform === 'win32')('deletes nothing behind a link, wherever the link is', async () => {
     const elsewhere = join(base, 'dsh-subprocess-aaaaaa'); mkdirSync(elsewhere)
     const kept = join(elsewhere, FILE); writeFileSync(kept, 'x'); age(kept, 40)
-    symlinkSync(elsewhere, join(folder('.'), 'dsh-subprocess-bbbbbb'), 'dir') // in place of a process folder
-    const link = join(folder('dsh-subprocess-cccccc'), FILE); symlinkSync(kept, link) // in place of a file
+    const folderLink = join(folder('.'), 'dsh-subprocess-bbbbbb')
+    symlinkSync(elsewhere, folderLink, 'dir'); age(folderLink, 40) // in place of a process folder
+    const link = join(folder('dsh-subprocess-cccccc'), FILE); symlinkSync(kept, link); age(link, 40) // in place of a file
     await sweep()
     expect(existsSync(kept)).toBe(true)
     expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(lstatSync(folderLink).isSymbolicLink()).toBe(true)
 
     rmSync(root, { recursive: true }); symlinkSync(base, root, 'dir') // in place of the directory
     expect(await sweep()).toHaveBeenCalledOnce()

@@ -28,6 +28,15 @@ export type { SavedText, SaveTextOptions } from './store.ts'
 /** Milliseconds in one day — converts the `cleanupPeriodDays` config to the sweep cutoff. */
 const MS_PER_DAY = 24 * 60 * 60 * 1000
 
+/** Whether `path` is a symbolic link now. False when it cannot be looked at: then each save reports why it failed. */
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
 /** Plugin config (all optional — `static Config` supplies the defaults). */
 export interface Config {
   /**
@@ -92,8 +101,7 @@ export class LocalSpillStore extends SpillStore {
     // cast records that runtime fact for exactOptionalPropertyTypes.
     this.config = config as ResolvedConfig
     this.root = config.root !== undefined ? resolve(config.root) : privateRoot()
-    this.refuseRootLink = config.root === undefined
-      || lstatSync(this.root, { throwIfNoEntry: false })?.isSymbolicLink() !== true
+    this.refuseRootLink = config.root === undefined || !isLink(this.root)
 
     // One best-effort startup sweep, owned by the fiber. The generator body runs
     // at activation but does NOT await the sweep — it launches it and yields an

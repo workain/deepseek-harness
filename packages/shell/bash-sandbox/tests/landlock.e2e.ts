@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,6 +11,7 @@ import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { SandboxBashExecutor } from '@deepseek-ai/dsh-bash-sandbox'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import { saveTextFile } from '@deepseek-ai/dsh-spill-local'
 import type { ShellExecSpec, ShellExecution, ShellRunResult } from '@deepseek-ai/dsh-shell'
 
 /** Historical foreground shorthand over the unified execute() seam. */
@@ -32,12 +33,20 @@ function start(x: { execute(spec: ShellExecSpec): Promise<ShellExecution> }, spe
  * facts; the backend-only confinement proofs live with
  * `@deepseek-ai/dsh-sandbox-local`.
  *
- * Self-skips when the running kernel does not enforce Landlock. CI builds the launcher from
+ * Self-skips when the running kernel does not enforce Landlock; a launcher that is missing on a kernel with Landlock fails. CI builds the launcher from
  * `native/system` before running this file.
  */
 
 const probe = spawnSync(launcherPath(), ['--probe'], { timeout: 5_000, encoding: 'utf8' })
 const landlockUsable = probe.status === 0
+/** Whether this kernel has Landlock switched on, asked without the launcher. */
+const kernelHasLandlock = ((): boolean => {
+  try {
+    return readFileSync('/sys/kernel/security/lsm', 'utf8').trim().split(',').includes('landlock')
+  } catch {
+    return false
+  }
+})()
 /** The kernel's enforcement level from the probe report — stamped facts below must match it. */
 const enforcement = /partially enforced/.test(probe.stdout ?? '') ? 'partial' : 'full'
 
@@ -70,6 +79,10 @@ async function sandboxedBash(
   await ctx.plugin(SandboxBashExecutor, { cwd: workspace, timeoutMs: 30_000 })
   return ctx.shell as SandboxBashExecutor
 }
+
+it.skipIf(!kernelHasLandlock)('the launcher starts on a kernel with Landlock, so a missing one does not only skip the tests below', () => {
+  expect(probe.error, launcherPath()).toBeUndefined()
+})
 
 describe.skipIf(!landlockUsable)('bash-sandbox: real Landlock confinement through ctx.shell', () => {
   it('read-only denies a write — the file must NOT exist, the result carries denial + enforcement facts', async () => {
@@ -145,5 +158,36 @@ describe.skipIf(!landlockUsable)('bash-sandbox: real Landlock confinement throug
       expect(result.exitCode, command).not.toBe(0)
     }
     expect(readFileSync(stored, 'utf8').startsWith('1\n2\n')).toBe(true)
+  })
+
+  it('a command reads a stored tool result and cannot change it or its folders', async () => {
+    const workdir = await tempDir(homedir())
+    const base = await tempDir(homedir())
+    const root = join(base, 'cache', 'tool-results')
+    const bash = await sandboxedBash(workdir, 'workspace-write')
+    const save = () => saveTextFile({ root, sessionId: 's', suggestedName: 'a.txt', content: 'one\n', refuseRootLink: true })
+    const { path } = await save()
+    const folder = dirname(path)
+
+    // The same shell can write in its workspace, so a refusal below is the sandbox's.
+    expect((await run(bash, bash.resolve({ command: `mkdir '${workdir}/target'` }))).exitCode).toBe(0)
+    expect((await run(bash, bash.resolve({ command: `cat '${path}'` }))).stdout.text).toBe('one\n')
+
+    for (const command of [
+      `echo changed > '${path}'`,
+      `rm '${path}'`,
+      `touch '${folder}/new'`,
+      `mv '${folder}' '${folder}-moved'`,
+      `ln -s '${workdir}/target' '${root}/session-000000000000'`,
+      `mv '${root}' '${root}-moved'`,
+      `ln '${path}' '${workdir}/hard'`,
+    ]) {
+      const result = await run(bash, bash.resolve({ command }))
+      expect(result.exitCode, command).not.toBe(0)
+    }
+    expect(readFileSync(path, 'utf8')).toBe('one\n')
+    expect(readdirSync(folder)).toHaveLength(1)
+    expect(readdirSync(root)).toHaveLength(1)
+    expect(dirname((await save()).path)).toBe(folder)
   })
 })
