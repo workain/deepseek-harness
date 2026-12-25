@@ -53,6 +53,7 @@
   },
   "dependencies": {
     "@deepseek-ai/dsh-lazy-require": "workspace:*",
+    "@deepseek-ai/dsh-stored-files": "workspace:*",
     "@deepseek-ai/dsh-win32-process": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "koffi": "3.1.1",

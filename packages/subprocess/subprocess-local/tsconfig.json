@@ -28,6 +28,9 @@
     },
     {
       "path": "../../util/lazy-require"
+    },
+    {
+      "path": "../../util/stored-files"
     }
   ]
 }

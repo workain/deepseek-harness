@@ -577,14 +577,14 @@ describe('execution through the bash seam', () => {
     expect(text(timedOut)).toBe('(no output)\n[timed out after 500ms]\n[killed by signal: SIGTERM]')
   })
 
-  it('renders the truncation notice with (unavailable) when no spill path exists', async () => {
+  it('renders the truncation notice that nothing was kept when no spill path exists', async () => {
     const { ctx, bash } = await setup()
     bash.handler = () => runResult('tail', {
       stdout: { text: 'tail', truncated: true },
       stderr: { text: '', truncated: false },
     })
     const result = await call(ctx, 'pwsh', { command: 'noisy', description: 'noise' })
-    expect(text(result)).toBe('tail\n[output truncated; full output: (unavailable)]')
+    expect(text(result)).toBe('tail\n[output truncated; the full output was not kept]')
   })
 
   it('translates an aborted run into the TOOL_ABORTED HarnessError', async () => {
@@ -1174,9 +1174,9 @@ describe('renderPwshJobRead', () => {
       .toBe('out\n[some output was dropped from memory; full output: C:\\spill\\out.log, C:\\spill\\err.log]')
   })
 
-  it('reports (unavailable) when a lossy read has no safe spill path', () => {
+  it('says that nothing was kept when a lossy read has no safe spill path', () => {
     expect(renderPwshJobRead('out\n', true, []))
-      .toBe('out\n[some output was dropped from memory; full output: (unavailable)]')
+      .toBe('out\n[some output was dropped from memory; the full output was not kept]')
   })
 
   it('an empty lossy delta is the notice alone', () => {
@@ -1186,9 +1186,9 @@ describe('renderPwshJobRead', () => {
 
   it('inserts the separating newline only when the delta lacks one', () => {
     expect(renderPwshJobRead('tail', true, []))
-      .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
+      .toBe('tail\n[some output was dropped from memory; the full output was not kept]')
     expect(renderPwshJobRead('tail\n', true, []))
-      .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
+      .toBe('tail\n[some output was dropped from memory; the full output was not kept]')
   })
 
   it('appends the runner-failed notice (denial outranked)', () => {

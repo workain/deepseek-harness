@@ -108,6 +108,7 @@ const PACKAGE_LIBRARIES: Readonly<Record<string, string>> = {
   'packages/util/plugin-detail': 'Plugin detail document library.',
   'packages/util/plugin-market-index': 'Plugin market index validation library.',
   'packages/util/ripgrep': 'Packaged executable resolution and caller-owned subprocess streaming without a plugin entry.',
+  'packages/util/stored-files': 'Size limit for a folder of stored files.',
   'packages/util/time': 'Zero-dependency time-zone canonicalization utility.',
   'packages/util/timeout': 'Zero-dependency timeout utility.',
   'packages/util/values': 'Stateless lossless-JSON and immutable-value helpers.',

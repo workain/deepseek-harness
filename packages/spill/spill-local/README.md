@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-spill-local` saves a caller's oversized text to a private, session-scoped file on the host filesystem and returns that file's path as the locator, with retrieval guidance telling the model to read or grep it. Mount it whenever a composition needs spill storage on the same machine the agent runs on. Files are private to the current user, names are unpredictable, and each session's files group under a stable directory, and a symbolic link in place of that directory is refused. Configuration selects the root and the startup-cleanup retention period; previews and spill decisions live in other packages.
+`dsh-spill-local` saves a caller's oversized text to a private, session-scoped file on the host filesystem and returns that file's path as the locator, with retrieval guidance telling the model to read or grep it. Mount it whenever a composition needs spill storage on the same machine the agent runs on. Files are private to the current user, names are unpredictable, and each session's files group under a stable directory, and a symbolic link in place of that directory is refused. Configuration selects the root, the retention period, and the size limit; previews and spill decisions live in other packages.
 
 ## Table of Contents
 
@@ -36,12 +36,14 @@ Loading the plugin with no config is safe: files land in a lazily-created privat
   config:
     root: /absolute/path/to/spill
     cleanupPeriodDays: 30
+    maxTotalBytes: 2147483648
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `root` | private 0700 temp dir | Root directory for spill files; set to keep them under a known location |
-| `cleanupPeriodDays` | `30` | File age in days before the one-shot startup cleanup may delete it; `0` disables cleanup |
+| `cleanupPeriodDays` | `30` | File age in days before the cleanup may delete it; `0` disables cleanup |
+| `maxTotalBytes` | `2147483648` (2 GiB) | Most bytes a configured `root` may hold, all files together; `0` means no limit |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-spill-local) is the exhaustive source for every accepted field.
 
@@ -56,9 +58,14 @@ Files are stored at `<root>/session-<hash>/<random>-<safeName>`, where `session-
 <a id="startup-cleanup"></a>
 ### Startup cleanup
 
-One best-effort sweep starts after activation without delaying service availability. It scans the configured root and prior default `dsh-spill-*` roots under the OS temp directory, deletes regular files whose modification time is strictly older than the configured cutoff, prunes empty session directories, and removes only empty prior-default roots. A long-lived process does not sweep again until restart. Disposal waits for the sweep, and a concurrent write recreates a session directory if cleanup removes it.
+One best-effort sweep starts after activation without delaying service availability. It scans the configured root and prior default `dsh-spill-*` roots under the OS temp directory, deletes regular files whose modification time is strictly older than the configured cutoff, prunes empty session directories, and removes only empty prior-default roots. With a configured `root`, the sweep runs again once a day; without one, a long-lived process does not sweep again until restart. Disposal waits for a running sweep, and a concurrent write recreates a session directory if cleanup removes it.
 
 The sweep resolves filesystem identities, never follows or deletes symlinks, and skips unrelated entries. On POSIX it admits only roots and session directories owned by the current user, not writable by group or others, and protected from replacement through their ancestor path; writable sticky temporary directories such as `/tmp` are permitted. Unsafe paths produce a warning and remain untouched. Filesystem and warning-sink failures are contained, so cleanup cannot fail activation or a concurrent spill write.
+
+<a id="size-limit"></a>
+### Size limit
+
+A configured `root` holds at most `maxTotalBytes`. The first save waits until the files from before the start are counted. When the root is full, the oldest files that are at least one day old are deleted. If that is not enough, the save is refused with `SpillRefusedError`, nothing is left behind, and the tool result says that the full text could not be stored. Reading a file that was deleted reports that the output is no longer kept.
 
 ### Failures and recovery
 
@@ -85,7 +92,7 @@ The backend owns storage details only, on one principle: **a spilled artifact mu
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `Config`, the `LocalSpillStore` service, cleanup lifecycle, locator and retrieval-hint assembly |
-| [`src/cleanup.ts`](src/cleanup.ts) | One-shot age sweep, filesystem-identity checks, symlink and ownership safeguards |
+| [`src/cleanup.ts`](src/cleanup.ts) | Age sweep, filesystem-identity checks, symlink and ownership safeguards |
 | [`src/store.ts`](src/store.ts) | Cordis-free storage mechanics: private root, session directory, safe-name encoding, exclusive write |
 
 ### File naming and write
@@ -125,7 +132,8 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 
 These limits define when the local backend is a poor fit or needs operational care. They are current package constraints.
 
-- **A long-lived deployment is not swept until restart** — the one-shot sweep runs only after activation, so files that cross the age cutoff during a run are reclaimed on the next start.
+- **The size limit covers only a configured `root`** — it is no limit for the disk, and several processes on one root see each other's files only at startup and once a day.
+- **Without a configured `root`, a long-lived deployment is not swept until restart** — the sweep runs only after activation, so files that cross the age cutoff during a run are reclaimed on the next start.
 - **Locators require a co-located filesystem consumer** — a remote or virtual deployment needs another `SpillStore` backend whose locator and retrieval hint are meaningful there.
 
 <a id="dev-note"></a>

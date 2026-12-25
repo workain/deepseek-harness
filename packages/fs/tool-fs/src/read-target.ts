@@ -6,6 +6,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-spill'
+import type {} from '@deepseek-ai/dsh-subprocess'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { sessionResolveOptions } from './session-cwd.ts'
 
@@ -25,7 +27,12 @@ export async function resolveRegularReadTarget(
   const info = await ctx.fs.stat(target, exec.signal)
   if (info === undefined) {
     ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
-    throw new FsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND')
+    // Only the place and the form of the name are judged, so this tells nothing about which files existed.
+    const stored = ctx.get('subprocess')?.isStoredOutput(requestedPath) === true
+      || ctx.get('spillStore')?.isStoredText(requestedPath) === true
+    throw new FsError(stored
+      ? `cannot read "${target.displayPath}": this stored output is no longer kept`
+      : `cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND')
   }
   if (info.type !== 'file') {
     throw new FsError(`cannot read "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')

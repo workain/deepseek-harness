@@ -8,10 +8,11 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
-import { lstat, mkdir, open } from 'node:fs/promises'
+import { lstat, mkdir, open, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { SpillRefusedError } from '@deepseek-ai/dsh-spill'
+import type { StoredFiles } from '@deepseek-ai/dsh-stored-files'
 
 /** Prefix shared by default-root creation and startup discovery. */
 export const DEFAULT_ROOT_PREFIX = 'dsh-spill-'
@@ -93,6 +94,8 @@ export interface SaveTextOptions {
   content: string
   /** Refuse a symbolic link in place of the root itself. A link in place of the session directory is always refused. */
   refuseRootLink?: boolean
+  /** The size limit of the root; omitted means none. */
+  files?: StoredFiles | undefined
 }
 
 /** A written spill file. */
@@ -132,11 +135,27 @@ async function refuseShared(path: string): Promise<void> {
  * programs cannot change rules out a replacement between the check and the write.
  * @param options The save request.
  * @returns The saved path and UTF-8 byte length.
- * @throws SpillRefusedError when a directory on the way was replaced by a link or is not private.
+ * @throws SpillRefusedError when a directory on the way was replaced by a link or is not private, or the store is full.
  */
 export async function saveTextFile(options: SaveTextOptions): Promise<SavedText> {
   const dir = sessionDir(options.root, options.sessionId)
   const path = join(dir, `${randomBytes(6).toString('hex')}-${encodeSegment(options.suggestedName)}`)
+  const bytes = Buffer.byteLength(options.content, 'utf8')
+  if (options.files?.reserve(path, bytes) === false) {
+    throw new SpillRefusedError(`spill-local: ${options.root} is full; nothing was written there`)
+  }
+  try {
+    await writeNew(options, dir, path)
+  } catch (error: unknown) {
+    options.files?.drop(path)
+    throw error
+  }
+  options.files?.finish(path)
+  return { path, bytes }
+}
+
+/** Create the file and write the whole text; an incomplete file is removed again. */
+async function writeNew(options: SaveTextOptions, dir: string, path: string): Promise<void> {
   let handle
   for (;;) {
     if (options.refuseRootLink === true) await refuseLink(options.root)
@@ -157,8 +176,11 @@ export async function saveTextFile(options: SaveTextOptions): Promise<SavedText>
   }
   try {
     await handle.writeFile(options.content)
+  } catch (error: unknown) {
+    /* v8 ignore next 2 -- requires a write that fails after the open, for example on a full disk. */
+    await unlink(path).catch(() => {})
+    throw error
   } finally {
     await handle.close()
   }
-  return { path, bytes: Buffer.byteLength(options.content, 'utf8') }
 }

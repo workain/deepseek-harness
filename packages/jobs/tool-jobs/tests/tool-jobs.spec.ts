@@ -276,7 +276,7 @@ describe('tool-jobs setup', () => {
 
   it('renders a model delta as stdout, one stderr section, and a dropped-output notice', () => {
     expect(renderModelDelta([], false, [])).toBe('')
-    expect(renderModelDelta([], true, [])).toBe('[some output was dropped from memory; full output: (unavailable)]')
+    expect(renderModelDelta([], true, [])).toBe('[some output was dropped from memory; the full output was not kept]')
     expect(renderModelDelta([
       { at: 0, text: 'a' },
       { at: 1, text: 'e1\n', channel: 'stderr' },
@@ -284,8 +284,8 @@ describe('tool-jobs setup', () => {
       { at: 13, text: 'b', channel: 'stdout' },
       { at: 14, text: 'e2', channel: 'stderr' },
     ], false, [])).toBe('ab\n[stderr]\ne1\ne2')
-    expect(renderModelDelta([{ at: 0, text: 'tail' }], true, [])).toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
-    expect(renderModelDelta([{ at: 0, text: 'line\n' }], true, [])).toBe('line\n[some output was dropped from memory; full output: (unavailable)]')
+    expect(renderModelDelta([{ at: 0, text: 'tail' }], true, [])).toBe('tail\n[some output was dropped from memory; the full output was not kept]')
+    expect(renderModelDelta([{ at: 0, text: 'line\n' }], true, [])).toBe('line\n[some output was dropped from memory; the full output was not kept]')
     // Ring eviction names the files the job's sources keep, whether or not a retained chunk carries a gap.
     expect(renderModelDelta([{ at: 8, text: 'tail' }], true, ['/spill/out.log', '/spill/err.log']))
       .toBe('tail\n[some output was dropped from memory; full output: /spill/out.log, /spill/err.log]')
@@ -301,7 +301,7 @@ describe('tool-jobs setup', () => {
     ], false, ['/spill/out.log', '/spill/err.log'])).toBe('o\n[stderr]\ne\n[some output was dropped from memory; full output: /spill/out.log, /spill/err.log]')
     // A gap while no source keeps a file yields the generic notice.
     expect(renderModelDelta([{ at: 0, text: 'tail', gapBefore: true }], false, []))
-      .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
+      .toBe('tail\n[some output was dropped from memory; the full output was not kept]')
     // A gap on observer-only narration never reaches the model.
     expect(renderModelDelta([{ at: 0, text: 'phase', channel: 'log', gapBefore: true }], false, ['/spill/log'])).toBe('')
   })
@@ -396,7 +396,7 @@ describe('job_output', () => {
     const id = ctx.jobs.start(p.spec)
     p.append('x'.repeat(40))
     const first = text(await call(ctx, 'job_output', { job_id: startedId(ctx, 'bash-1') }))
-    expect(first).toContain('[some output was dropped from memory; full output: (unavailable)]')
+    expect(first).toContain('[some output was dropped from memory; the full output was not kept]')
     expect(first).toContain('[status: running]')
     expect(first).not.toContain('x'.repeat(17))
     // The cursor now sits at the ring's end: the next read is clean.

@@ -4,6 +4,7 @@ import { closeSync, mkdtempSync, openSync, rmdirSync, unlinkSync, writeSync } fr
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { CollectedOutput } from '@deepseek-ai/dsh-subprocess'
+import type { StoredFiles } from '@deepseek-ai/dsh-stored-files'
 import { assertPrivateFolder, OUTPUT_FOLDER_PREFIX } from './output-directory.ts'
 
 /**
@@ -24,6 +25,8 @@ export interface SpillOptions {
   dir: string
   /** Owner-side report of a spill open or write failure. */
   onFailure: SpillFailureReporter
+  /** The size limit of the folder; omitted means none. */
+  files?: StoredFiles | undefined
 }
 
 let spillCounter = 0
@@ -92,6 +95,8 @@ export interface ManagedProcessBinding {
   spillDir: string
   /** Receives a spill open or write failure. */
   onSpillFailure: SpillFailureReporter
+  /** The size limit of a configured spill directory. */
+  spillFiles?: StoredFiles | undefined
 }
 
 /**
@@ -103,11 +108,12 @@ export interface ManagedProcessBinding {
  * @returns binding inputs whose spill directory is ready for use.
  */
 export function prepareManagedProcessBinding(
-  internals: { spillDir?: string; onSpillFailure?: SpillFailureReporter } = {},
+  internals: { spillDir?: string; onSpillFailure?: SpillFailureReporter; spillFiles?: StoredFiles | undefined } = {},
 ): ManagedProcessBinding {
   return {
     spillDir: internals.spillDir ?? privateSpillDir(),
     onSpillFailure: internals.onSpillFailure ?? reportSpillFailureToStderr,
+    spillFiles: internals.spillFiles,
   }
 }
 
@@ -207,10 +213,19 @@ export class OutputCollector {
           `dsh-subprocess-${process.pid}-${++spillCounter}-${randomBytes(6).toString('hex')}-${this.label}.log`,
         )
         assertPrivateFolder(spill.dir)
-        const fd = openSync(file, 'wx', 0o600)
+        this.reserve(spill, file, this.bytes + chunk.length)
+        let fd: number
+        try {
+          fd = openSync(file, 'wx', 0o600)
+        } catch (error) {
+          spill.files?.drop(file)
+          throw error
+        }
         this.spillFile = file
         this.spillFd = fd
         for (const prior of this.chunks) writeSync(fd, prior)
+      } else {
+        this.reserve(spill, this.spillFile as string, chunk.length)
       }
       writeSync(this.spillFd, chunk)
     } catch (error) {
@@ -225,6 +240,13 @@ export class OutputCollector {
         // must not become the uncaught exception this path exists to prevent.
         process.stderr.write(`dsh-subprocess-local: spill failure reporter threw: ${String(reporterFailure)}\n`)
       }
+    }
+  }
+
+  /** Count `bytes` for the file, or throw when the store is full: an incomplete copy is not kept. */
+  private reserve(spill: SpillOptions, file: string, bytes: number): void {
+    if (spill.files?.reserve(file, bytes) === false) {
+      throw new Error(`the store for complete output is full: ${spill.dir}`)
     }
   }
 
@@ -246,8 +268,10 @@ export class OutputCollector {
     if (file !== undefined) {
       try {
         unlinkSync(file)
+        this.spill?.files?.drop(file)
       } catch {
-        // A failed unlink leaves at most maxSpillBytes behind, never an unbounded file.
+        // A failed unlink leaves at most maxSpillBytes behind, never an unbounded file. It still counts.
+        this.spill?.files?.finish(file)
       }
     }
   }
@@ -290,6 +314,7 @@ export class OutputCollector {
    */
   seal(): void {
     if (this.spillFd === undefined) return
+    if (this.spillFile !== undefined) this.spill?.files?.finish(this.spillFile)
     try {
       closeSync(this.spillFd)
     } catch {

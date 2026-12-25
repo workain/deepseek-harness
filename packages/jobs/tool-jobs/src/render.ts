@@ -79,6 +79,6 @@ export function renderModelDelta(chunks: readonly JobChunk[], lossy: boolean, sp
   const separator = out.length > 0 && !out.endsWith('\n') ? '\n' : ''
   const body = out + (err.length > 0 ? `${separator}[stderr]\n${err}` : '')
   if (!lossy && !visible.some(chunk => chunk.gapBefore === true)) return body
-  const notice = `[some output was dropped from memory; full output: ${spillPaths.length > 0 ? spillPaths.join(', ') : '(unavailable)'}]`
+  const notice = `[some output was dropped from memory; ${spillPaths.length > 0 ? `full output: ${spillPaths.join(', ')}` : 'the full output was not kept'}]`
   return `${body}${body.length > 0 && !body.endsWith('\n') ? '\n' : ''}${notice}`
 }
