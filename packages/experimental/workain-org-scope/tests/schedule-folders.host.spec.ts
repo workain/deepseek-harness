@@ -99,7 +99,7 @@ async function host({ tasks = [], registered = [...REGISTERED], scope = 'mounted
       ctx.provide('workainIdentity', { organizationId: ORG } as never)
       await ctx.plugin(RemoteAccessService)
       await ctx.plugin(Tenancy)
-      mountScope = async () => { await ctx.plugin(OrgScope, { refreshMs: 10_000, workspaceRoots: [join(base, 'outside')] }) }
+      mountScope = async () => { await ctx.plugin(OrgScope, { refreshMs: 10_000, workspaceRoots: [join(base, 'outside')], listPreparedSessions: false }) }
       if (scope === 'mounted') await mountScope()
       before?.(ctx)
       const controller = new ApiSessionAgentController(ctx)
