@@ -217,6 +217,33 @@ describe('session.search', () => {
     expect(searchSessions).not.toHaveBeenCalled()
   })
 
+  it('counts only what the caller may see, however many other Sessions rank higher', async () => {
+    const ctx = await baseContext()
+    ctx.provide('attachments', { imageLimits: TEST_IMAGE_LIMITS } as never)
+    const ranked = [...Array.from({ length: 2500 }, (_, index) => hit(`other-${index}`, index)), ...Array.from({ length: 21 }, (_, index) => hit(`own-${index}`))]
+    for (const item of ranked) ctx.sessions.create(item.header.id, { meta: item.header })
+    const searchSessions = vi.fn((asked: SessionSearchRequest) => {
+      const ids = asked.sessionFilters?.flatMap(filter => filter.kind === 'id' ? filter.values : [])
+      const items = ranked.filter(item => ids?.includes(item.header.id) ?? true)
+      const offset = Number(asked.cursor ?? 0)
+      const end = offset + asked.limit!
+      return Promise.resolve({ items: items.slice(offset, end), ...end < items.length ? { nextCursor: String(end) } : {} })
+    })
+    installSearchQuery(ctx, searchSessions)
+    const list = new ApiSessionList(ctx, 8)
+    const signal = new AbortController().signal
+    const own = await list.search('needle', signal, id => id.startsWith('own-'))
+    expect(own.items.map(item => item.sessionId)).toEqual(ranked.slice(2500, 2520).map(item => item.header.id))
+    expect(own.hasMore).toBe(true)
+    expect(searchSessions).toHaveBeenCalledTimes(3)
+    await expect(list.search('needle', signal, id => id === 'own-3')).resolves.toMatchObject({ items: [{ sessionId: 'own-3' }], hasMore: false })
+    await expect(list.search('needle', signal, () => false)).resolves.toEqual({ items: [], hasMore: false })
+    // Who may see everything asks as before.
+    searchSessions.mockClear()
+    await expect(list.search('needle', signal)).resolves.toMatchObject({ hasMore: true })
+    expect(searchSessions.mock.calls.some(([asked]) => 'sessionFilters' in asked)).toBe(false)
+  })
+
   it('rejects snippets whose recorded provider violates the Host filters', async () => {
     const ctx = await baseContext()
     const visible = hit('visible')

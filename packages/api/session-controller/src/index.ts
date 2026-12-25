@@ -286,16 +286,15 @@ export class SessionController extends TypertRemoteService {
 
   /**
    * Search visible Session content without resuming an Agent. A non-owner
-   * receives only the hits whose Session `allows()` admits; `hasMore`
-   * describes the bounded result before that filtering.
+   * receives only the hits whose Session `allows()` admits, and neither the
+   * result limit nor `hasMore` counts the others.
    * @param request - literal message-content query.
    * @param signal - cancellation for list and search reads.
    * @returns authorized bounded Session search results.
    */
   @Remote('search')
   async search(request: SessionSearchRequest, signal: AbortSignal): Promise<SessionSearchValue> {
-    const result = await this.listState.search(request.query, signal)
-    return { ...result, items: result.items.filter(item => this.ctx.remoteAccess.allows({ kind: 'session', id: item.sessionId })) }
+    return this.listState.search(request.query, signal, id => this.ctx.remoteAccess.allows({ kind: 'session', id }))
   }
 
   /**
@@ -606,7 +605,8 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
-   * Follow one Session log from its opening or resume cursor.
+   * Follow one Session log from its opening or resume cursor. `activate` is ignored for a caller whose reads must
+   * leave a sleeping Session asleep.
    * @param request - durable address and last committed sequence already held by the caller.
    * @param signal - cancellation owned by the Remote stream carrier.
    * @returns a complete opening snapshot followed by gap-free durable event
@@ -614,7 +614,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote({ mode: 'stream' })
   follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
-    return this.webController.follow(request, signal)
+    return this.webController.follow(this.ctx.remoteAccess.passive() ? { ...request, activate: false } : request, signal)
   }
 
   /**

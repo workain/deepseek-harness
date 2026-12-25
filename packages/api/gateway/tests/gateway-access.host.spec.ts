@@ -714,6 +714,34 @@ describe('Gateway forwarded events for non-owner Peers', () => {
     expect(ctx.typertGateway.hasLiveClient()).toBe(false)
   })
 
+  it('lets the recipient\'s policy leave parts of an event out, and drops the event when that fails', async () => {
+    const { ctx, hold } = await setup({ connection: true })
+    hold(shelf('s1'))
+    const narrow = vi.spyOn(RemoteAccessService.prototype, 'narrow').mockImplementation((_principal, _action, value) => {
+      const [first, detail] = value as string[]
+      if (detail === 'faulty') throw new Error('faulty')
+      return detail === undefined ? value : [first]
+    })
+    try {
+      const push = eventSource(ctx)
+      const abort = new AbortController()
+      const open = async (peer: PeerScope) => {
+        const events = (await ctx.typertGateway.wireStream.open('$events', { args: {} }, (async function* () {})(), peer, abort.signal))[Symbol.asyncIterator]()
+        await events.next()
+        return events
+      }
+      const guest = await open(ctx.connection.createPeer({ principal: GUEST }))
+      const owner = await open(ctx.connection.browserPeer)
+      const resources = { 'test-shelf': (shelfId: unknown) => shelfId }
+      for (const args of [['s1', 'faulty'], ['s1', 'secret'], ['s1']]) push({ event: 'fixture/shelf', args, resources })
+      for (const args of [['s1'], ['s1']]) await expect(guest.next()).resolves.toMatchObject({ value: { type: 'emit', args } })
+      for (const args of [['s1', 'faulty'], ['s1', 'secret'], ['s1']]) await expect(owner.next()).resolves.toMatchObject({ value: { args } })
+      expect(narrow).toHaveBeenCalledTimes(3)
+      expect(narrow).toHaveBeenCalledWith(GUEST, 'event:fixture/shelf', ['s1', 'secret'])
+      abort.abort()
+    } finally { narrow.mockRestore() }
+  })
+
   it('delivers only allowed broadcasts and no answerable waterfall to a non-owner, and refuses its results', async () => {
     const { ctx, hold } = await setup({ connection: true })
     hold(shelf('s1'))

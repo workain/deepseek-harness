@@ -12,6 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import {
   Remote,
+  RemoteError,
   TypertRemoteService,
   principalOf,
   type Principal,
@@ -199,6 +200,29 @@ export class RemoteAccessService extends TypertRemoteService {
   }
 
   /**
+   * Let the principal's policy load what it needs to decide one call. Await it before `decide()`, and take no other
+   * step in between that could make the loaded answer old.
+   * @param request - the call about to be decided.
+   * @returns `undefined` when the policy has nothing to load; otherwise settles when it is done, and never rejects:
+   *   a failure is logged, and the decision then refuses.
+   */
+  prepare(request: RemoteAccessRequest<Principal>): Promise<void> | undefined {
+    const entry = this.policies.get(request.principal.kind)
+    if (entry?.policy.prepare === undefined) return undefined
+    return entry.policy.prepare(request).catch((error: unknown) => { this.report(entry, `prepare ${request.action}`, error) })
+  }
+
+  /**
+   * Whether the current Remote call must leave a sleeping Session asleep. Like `allows()`, it reads the invocation
+   * from the Context that accessed this service.
+   * @returns the `passive` answer of the caller's policy; false for the owner and outside a Remote call.
+   */
+  passive(): boolean {
+    const principal = principalOf(this.ctx.invocation)
+    return principal !== undefined && this.policies.get(principal.kind)?.policy.passive === true
+  }
+
+  /**
    * Decide one access request. The Gateway calls this for browser calls and
    * forwarded events, and Host plugins may call it to apply a principal's
    * access to work they run themselves, with or without a Remote invocation.
@@ -265,6 +289,27 @@ export class RemoteAccessService extends TypertRemoteService {
       }
     }
     return ALLOW
+  }
+
+  /**
+   * Apply the `narrow()` of the principal's policy to a value that an allowed call or event is about to send.
+   * @param principal - the caller, or the recipient of the event.
+   * @param action - the endpoint, or `event:<name>`.
+   * @param value - what the Host is about to send.
+   * @returns the policy's answer; the value itself for the owner and for a policy without `narrow()`.
+   * @throws RemoteError `remote-access/denied` with `policy-failed` when the policy throws, logged like its other failures.
+   */
+  narrow(principal: Principal, action: RemoteAccessAction, value: unknown): unknown {
+    const entry = this.policies.get(principal.kind)
+    if (entry?.policy.narrow === undefined) return value
+    try {
+      return entry.policy.narrow(principal, action, value)
+    } catch (error) {
+      this.report(entry, `narrow ${action}`, error)
+      throw new RemoteError('remote-access/denied', `remote access: ${action}: access denied (policy-failed)`, {
+        action, reason: 'policy-failed',
+      })
+    }
   }
 
   /**

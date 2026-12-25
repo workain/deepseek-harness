@@ -17,6 +17,8 @@
  *
  * - the namespace is one or more lowercase segments; a route is *under* it when its path is
  *   `/api/<namespace>`, or continues it with `/` or `.` (`/api/dsh-board.mutate` is under `dsh-board`);
+ * - `"view": true` also opens a route to an admin who views a person's work (`views.ts`). It must be a read, so only
+ *   `GET` and `HEAD` may carry it, and its answer must not name other people's sessions;
  * - every route is an exact path under the plugin's own namespace, with one or more of the methods an
  *   exact route can own (`GET`, `HEAD`, `POST`) and an audience of `member` or `admin`;
  * - no namespace may overlap a core namespace ({@link RESERVED_NAMESPACES}) or another mounted
@@ -44,6 +46,8 @@ export interface FetchRouteGrant {
   readonly audience: RouteAudience
   /** Package or plugin that registers the route. */
   readonly owner: string
+  /** Whether a view of a person's work may read it too; absent means no. */
+  readonly view?: true
 }
 
 /** Granted exact routes, by path. */
@@ -52,7 +56,12 @@ export type RouteGrantMap = Readonly<Record<string, FetchRouteGrant>>
 /** A validated declaration of one package. */
 export interface RouteDeclaration {
   readonly namespace: string
-  readonly routes: readonly { readonly path: string; readonly methods: readonly string[]; readonly audience: RouteAudience }[]
+  readonly routes: readonly {
+    readonly path: string
+    readonly methods: readonly string[]
+    readonly audience: RouteAudience
+    readonly view?: true
+  }[]
 }
 
 /** One mounted package, as org-scope sees it. */
@@ -178,8 +187,8 @@ export function parseRouteDeclaration(value: unknown): RouteDeclaration {
   const parsed = routes.map((route: unknown, index) => {
     const where = `${MANIFEST_FIELD}.routes[${index}]`
     if (!isRecord(route)) throw new Error(`${where} must be an object`)
-    onlyKeys(route, ['path', 'methods', 'audience'], where)
-    const { path, methods, audience } = route
+    onlyKeys(route, ['path', 'methods', 'audience', 'view'], where)
+    const { path, methods, audience, view } = route
     if (typeof path !== 'string' || path.length > MAX_PATH || !PATH.test(path)
       || path.endsWith('/') || path.endsWith('.') || path.includes('//') || path.includes('..')
       || path.split('/').some(segment => segment === '.' || segment.startsWith('.'))) {
@@ -193,7 +202,10 @@ export function parseRouteDeclaration(value: unknown): RouteDeclaration {
       throw new Error(`${where}.methods must be distinct values among GET, HEAD and POST`)
     }
     if (typeof audience !== 'string' || !AUDIENCES.has(audience)) throw new Error(`${where}.audience must be "member" or "admin"`)
-    return { path, methods: [...methods as string[]], audience: audience as RouteAudience }
+    if (view !== undefined && (view !== true || methods.includes('POST'))) {
+      throw new Error(`${where}.view must be true, on a route with only GET and HEAD`)
+    }
+    return { path, methods: [...methods as string[]], audience: audience as RouteAudience, ...view === true ? { view: true as const } : {} }
   })
   return { namespace, routes: parsed }
 }
@@ -271,7 +283,10 @@ export function collectRouteGrants(
   for (const { name, source, declaration } of accepted) {
     if (clashing.has(name)) continue
     sources[name] = source
-    for (const route of declaration.routes) grants[route.path] = { methods: route.methods, audience: route.audience, owner: name }
+    for (const route of declaration.routes) {
+      const { path, ...grant } = route
+      grants[path] = { ...grant, owner: name }
+    }
   }
   return { grants, refusals, sources }
 }

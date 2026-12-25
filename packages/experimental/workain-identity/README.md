@@ -16,6 +16,7 @@ Mounted only by `workain/host-package/roles.patch.yml`; see [ROLES.md](../../../
 | `accessCheckMs` | How often open connections are compared with the members list. Default 1000. |
 | `membersSettleMs` | How long a members list must stand before it counts against an assertion issued shortly before it. Default 5000. |
 | `maxUnconfirmedMs` | How long a connection lasts without a new assertion for its person. Default 15 minutes. |
+| `hcUrl` | harness-control base URL, asked about every view. Without it no view is admitted. |
 
 An unreadable or invalid key file is logged, without any of its content, and every request is refused. The plugin never throws at load, because a Host with no resolver admits everyone as the owner.
 
@@ -30,6 +31,20 @@ An assertion is checked when a request arrives, and a WebSocket outlives it. So 
 - **Without a new assertion for 15 minutes a connection ends, whatever the file says.** Every HTTP request of any tab brings one, so this meets only people who read without doing anything; their page connects again by itself, with the first attempt after at most half a second. Uploads and downloads in progress finish, except a JSON request whose body takes longer than that to arrive; a call that only waits for its answer is cut off.
 
 An ephemeral assertion is not checked against the list, and its connections end at the maximum. Ending is `ctx.connection.endPeers`; anything else that must end somebody's connections can call it too.
+
+## Views
+
+An organization admin can look at a person's work, read only (harness-control#2938). The assertion then has the role `view-as` and `view: { id, person, expires }`, with the admin's own `uid`. It is admitted as a principal of its own kind, `tenant-view`, never as a `tenant`: so whatever asks about a person or a role does not find one. The Peer is keyed by the view. A view moves nobody's role or last-seen time, and neither the view nor the admin's own tabs end the other.
+
+Being admitted opens nothing. `ctx.workainViews` asks harness-control about one object at a time, by its contract `docs/view-as-user-api.md`:
+
+- **A yes lasts at most 10 seconds**, from when it was asked for. While a view has one, the Host asks again every 3 seconds for the view and each open session. `expires` in the assertion is not used; the view may have been confirmed since.
+- **Without a new yes the view's connections end**, and each call is refused until there is one again. A refusal of something that was open ends them at once. No refusal is remembered.
+- **A yes is checked** against the key of this launch, the random value of the question, the view, the admin, the person, the object, the organization and the launch.
+- `ctx.workainViews.confirmBy(view)` is when the view closes unless the admin confirms it, from the last yes, for a banner in the page.
+- At most 20 sessions stay open in a view. One more ends its connections; its page connects again and asks for what it still shows.
+
+`workain-org-scope` decides what a view may read. The service is absent when `hcUrl` or the key file is missing.
 
 ## Service
 
