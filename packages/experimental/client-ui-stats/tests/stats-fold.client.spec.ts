@@ -1,6 +1,7 @@
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'agent-message': { readonly kind: 'agent-message' }
+    'subagent-settled': { readonly kind: 'subagent-settled' }
   }
 }
 
