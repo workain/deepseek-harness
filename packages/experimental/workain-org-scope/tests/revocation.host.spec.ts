@@ -128,6 +128,7 @@ async function boot(identity: Partial<WorkainIdentity.Config> = {}) {
   await loop.create(SESSION, { provider: 'fixture', model: 'small' }, { cwd: root })
   new PluginManagerStandIn(ctx)
   ctx.provide('sessionPersistence', { list: () => Promise.resolve([]) } as never)
+  ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
   await vi.waitFor(() => {
     expect(ctx.tenantScope.isFresh(String(ORGANIZATION), Date.now())).toBe(true)
     expect(ctx.tenantScope.allowsSession(String(ORGANIZATION), SESSION)).toBe(true)

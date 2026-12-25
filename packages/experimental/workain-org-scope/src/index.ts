@@ -372,13 +372,21 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   let workspaces: readonly string[] = []
+  /**
+   * Whether the workspaces were read once. Until then nothing is published (harness-control#3002): a page's workspace
+   * stream filters its opening list by the scope of that moment and gets no other one, while a refused page tries again.
+   */
+  let complete = false
   const publish = (): void => {
+    if (!complete) return
     store.put({ tenantId, sessionIds: [...sessions], workspaceIds: workspaces, roles: {}, fetchedAtMs: Date.now() })
   }
   const readWorkspaces = (): void => {
+    // Absent while it loads, too.
     const registry = ctx.get('workspaceRegistry')
     if (registry === undefined) return
     const list = registry.list()
+    complete = true
     workspaces = list.map(workspace => String(workspace.id))
     for (const workspace of list) for (const id of workspace.sessionIds) sessions.add(String(id))
   }
@@ -425,6 +433,10 @@ export function apply(ctx: Context, config: Config): void {
     const timer = setInterval(() => { void rebuild() }, config.refreshMs)
     return () => { clearInterval(timer) }
   }, 'workain-org-scope: refresh timer')
+  // The first scope waits for the registry, not for the timer. A rebuild that is running reads it at its end.
+  ctx.inject(['workspaceRegistry'], () => { void rebuild() })
+  // Stored sessions are listed as soon as they can be.
+  ctx.inject(['sessionQuery'], () => { void rebuild() })
   void rebuild()
 }
 

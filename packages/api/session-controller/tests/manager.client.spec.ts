@@ -421,6 +421,54 @@ describe('SessionManager query lifetime', () => {
     }
   })
 
+  // harness-control#3002: a Host that has just started refuses every call of a page until it has read its workspaces.
+  describe('a refused list', () => {
+    const refused = new RemoteError('remote-access/denied', 'refused', { action: 'session/list', reason: 'tenant-scope-stale' })
+
+    it.for(['returned', 'rejected'] as const)('is asked for again until the Host answers (%s)', async (how, { mock, remote }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => { vi.useRealTimers() })
+      const manager = makeManager(mock, remote)
+      onTestFinished(() => manager.dispose())
+      for (let i = 0; i < 2; i++) {
+        if (how === 'returned') remote.session.list.mockResolvedValueOnce({ ok: false, error: refused } as never)
+        else remote.session.list.mockRejectedValueOnce(refused)
+      }
+      remote.session.list.mockResolvedValueOnce(ok({ items: [summary(S1)] }))
+      await manager.refreshList()
+      expect(manager.getListSnapshot()).toMatchObject({ state: 'error', error: refused })
+      await vi.advanceTimersByTimeAsync(1_300)
+      expect(remote.session.list).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2_500)
+      expect(manager.getListSnapshot()).toMatchObject({ state: 'idle', error: null, items: [{ sessionId: S1 }] })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(remote.session.list).toHaveBeenCalledTimes(3)
+    })
+
+    it('is not asked for again after another failure, a reconnect or the end of the page', async ({ mock, remote }) => {
+      vi.useFakeTimers()
+      onTestFinished(() => { vi.useRealTimers() })
+      const manager = makeManager(mock, remote)
+      remote.session.list.mockRejectedValueOnce(new RemoteError('gateway/internal', 'list unavailable', {}))
+      await manager.refreshList()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(remote.session.list).toHaveBeenCalledTimes(1)
+
+      remote.session.list.mockRejectedValueOnce(refused)
+      await manager.refreshList()
+      remote.session.list.mockResolvedValueOnce(ok({ items: [] }))
+      manager.handleConnected()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(remote.session.list).toHaveBeenCalledTimes(3)
+
+      remote.session.list.mockRejectedValueOnce(refused)
+      await manager.refreshList()
+      await manager.dispose()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(remote.session.list).toHaveBeenCalledTimes(4)
+    })
+  })
+
   it.for([false, true])('preserves a rejected Remote projection failure with prior values %s', async (warm, { mock, remote }) => {
     const manager = makeManager(mock, remote)
     const failure = new RemoteError('gateway/internal', 'projection unavailable', {})
