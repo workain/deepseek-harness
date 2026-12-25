@@ -94,6 +94,11 @@ export interface SessionControlStreamOptions {
   readonly carrierFailed?: (error: RemoteStreamCarrierError) => void
   /** Publish a terminal business or protocol failure. */
   readonly failed: (error: unknown) => void
+  /**
+   * Backoff after the n-th consecutive terminal failure. When given, the stream reopens after it;
+   * without it a terminal failure ends the stream for good.
+   */
+  readonly resubscribeDelayMs?: (attempt: number) => number
 }
 
 /** Domain sinks used by one addressed Session event journal. */
@@ -116,7 +121,7 @@ export function createSessionControlStream(
   remote: SessionRemotes,
   options: SessionControlStreamOptions,
 ): SessionControlStream {
-  const stream = remote.$stream<SessionControlFrame>({
+  const open = () => remote.$stream<SessionControlFrame>({
     name: 'session control stream',
     open: signal => remote.session.control(signal),
     ended: accepted => accepted
@@ -124,12 +129,14 @@ export function createSessionControlStream(
       : new Error('session control stream ended before its opening snapshot'),
     ...(options.carrierFailed === undefined ? {} : { carrierFailed: options.carrierFailed }),
   })
-  return new RemoteSnapshotStream(stream, {
+  const delayMs = options.resubscribeDelayMs
+  return new RemoteSnapshotStream<SessionControlBaselineFrame, SessionControlDeltaFrame>(open(), {
     name: 'session control stream',
     isSnapshot: (frame): frame is SessionControlBaselineFrame => frame.type === 'baseline',
     replace: options.accept,
     update: options.accept,
     failed: options.failed,
+    ...(delayMs === undefined ? {} : { resubscribe: { reopen: open, delayMs: (_error: unknown, attempt: number) => delayMs(attempt) } }),
   })
 }
 
