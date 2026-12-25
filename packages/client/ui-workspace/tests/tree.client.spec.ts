@@ -336,6 +336,28 @@ describe('deriveGroups', () => {
     expect(strayGroups.map(group => group.key)).toEqual(['first'])
   })
 
+  describe('an empty session the Host lists', () => {
+    const prepared = (listedWhileEmpty: boolean) => ({
+      ...summary('prepared', 2), title: 'Annual accounts', blank: true, projectionValues: { listedWhileEmpty },
+    })
+    const workspaces = [workspace('first', ['shown', 'prepared'])]
+
+    it('is a row like any other, with its title, below pinned rows and found by search', () => {
+      const sessions = list(summary('shown', 3), prepared(true))
+      const [group] = deriveGroups(sessions, workspaces, rowState({ pinned: ['shown'] }), noAttention, view(['first']))
+      expect(group!.sessions.map(({ id, title, blank }) => ({ id, title, blank }))).toEqual([
+        { id: sid('shown'), title: 'shown', blank: false }, { id: sid('prepared'), title: 'Annual accounts', blank: false },
+      ])
+      expect(deriveSearchResults(sessions, workspaces, 'annual', noArchive, 'default', noAttention, { items: [], hasMore: false }, 10).items
+        .map(item => item.id)).toEqual([sid('prepared')])
+    })
+
+    it('stays hidden while the Host does not list it', () => {
+      const [group] = deriveGroups(list(summary('shown', 3), prepared(false)), workspaces, noRows, noAttention, view(['first']))
+      expect(group!.sessions.map(session => session.id)).toEqual([sid('shown')])
+    })
+  })
+
   it('projects the completion reminder into session and search rows (absent = false)', () => {
     const done = summary('done', 3)
     const plain = summary('plain', 2)

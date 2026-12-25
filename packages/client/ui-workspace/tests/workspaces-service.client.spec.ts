@@ -1166,6 +1166,32 @@ describe('UiWorkspaceService', () => {
     })
   })
 
+  it('reopens a saved empty Session that the Host lists as it is', async () => {
+    persistSelection({ sessionId: sid('prepared') })
+    const b = bench({
+      sessions: sessionState([summary('prepared', {
+        blank: true, cwd: '/w/a', projectionValues: { agentPreset: 'ptc', listedWhileEmpty: true },
+      })]),
+      workspaces: workspaceState([workspace('a', [sid('prepared')])]),
+    })
+    await vi.waitFor(() => {
+      expect(b.sessions.retain).toHaveBeenCalledExactlyOnceWith(sid('prepared'), { source: 'mainView' })
+    })
+    expect(b.sessions.create).not.toHaveBeenCalled()
+  })
+
+  it('asks the Host for a saved empty Session that it does not list', async () => {
+    persistSelection({ sessionId: sid('prepared') })
+    const b = bench({
+      sessions: sessionState([summary('prepared', {
+        blank: true, cwd: '/w/a', projectionValues: { agentPreset: 'ptc', listedWhileEmpty: false },
+      })]),
+      workspaces: workspaceState([workspace('a', [sid('prepared')])]),
+    })
+    await vi.waitFor(() => { expect(b.sessions.create).toHaveBeenCalledOnce() })
+    expect(b.sessions.create.mock.calls).toEqual([[{ workspaceId: wid('a'), sessionId: sid('prepared'), agentPreset: 'ptc' }]])
+  })
+
   it('restores a saved blank under the preset it recorded', async () => {
     persistSelection({ sessionId: sid('saved') })
     const b = bench({
