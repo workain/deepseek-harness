@@ -159,7 +159,9 @@ export function apply(ctx: Context): void {
 
   /** Remove rounds no reservation owns: pre-step rejects them, which strands the input queued behind them. */
   function withdrawWaitingRounds(agent: Agent): void {
-    for (const message of agent.inbox.nextTurn.filter(({ source }) => isGoalRoundSource(source))) {
+    // The queue's steer action can move a round to the next step.
+    const waiting = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
+    for (const message of waiting.filter(({ source }) => isGoalRoundSource(source))) {
       agent.inbox.remove(message.id)
     }
   }
