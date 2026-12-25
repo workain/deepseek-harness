@@ -19,6 +19,14 @@ import { checkExtraWrites, checkRedirectedRoot } from './extra-roots.ts'
 
 const probe = spawnSync(launcherPath(), ['--probe'], { timeout: 5_000, encoding: 'utf8' })
 const landlockUsable = probe.status === 0
+/** Whether this kernel has Landlock switched on, asked without the launcher. */
+const kernelHasLandlock = ((): boolean => {
+  try {
+    return readFileSync('/sys/kernel/security/lsm', 'utf8').trim().split(',').includes('landlock')
+  } catch {
+    return false
+  }
+})()
 /** The running kernel's enforcement level, from the launcher's probe report — every wrap below must carry exactly this. */
 const enforcement = /partially enforced/.test(probe.stdout ?? '') ? 'partial' : 'full'
 
@@ -51,6 +59,10 @@ async function runConfined(sandbox: LocalSandboxProvider, command: string, polic
   const result = spawnSync(confined.argv[0] as string, confined.argv.slice(1), { timeout: 30_000, encoding: 'utf8' })
   return { result, enforcement: confined.enforcement }
 }
+
+it.skipIf(!kernelHasLandlock)('the launcher starts on a kernel with Landlock, so a missing one does not only skip the tests below', () => {
+  expect(probe.error, launcherPath()).toBeUndefined()
+})
 
 describe.skipIf(!landlockUsable)('sandbox-local: real Landlock confinement through the bundled launcher', () => {
   it('grants explicit directories while denying unrelated and read-only writes', async () => {
