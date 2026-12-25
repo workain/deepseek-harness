@@ -33,8 +33,8 @@ function start(x: { execute(spec: ShellExecSpec): Promise<ShellExecution> }, spe
  * facts; the backend-only confinement proofs live with
  * `@deepseek-ai/dsh-sandbox-local`.
  *
- * Self-skips when the running kernel does not enforce Landlock; a launcher that is missing on a kernel with Landlock fails. CI builds the launcher from
- * `native/system` before running this file.
+ * Self-skips when the running kernel does not enforce Landlock; a launcher that is missing on a kernel with
+ * Landlock fails. CI builds the launcher from `native/system` before running this file.
  */
 
 const probe = spawnSync(launcherPath(), ['--probe'], { timeout: 5_000, encoding: 'utf8' })
