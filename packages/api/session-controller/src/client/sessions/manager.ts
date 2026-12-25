@@ -12,7 +12,7 @@ import type {
   SessionSummary,
 } from '../../types.ts'
 import { mergeOrderedBaseline } from '../ordered-baseline.ts'
-import { isRemoteFailure } from '@deepseek-ai/dsh-api-gateway/client'
+import { isRemoteFailure, resubscribeBackoff } from '@deepseek-ai/dsh-api-gateway/client'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionListEntry, TitledSessionSummary } from './lineage.ts'
@@ -21,11 +21,15 @@ import { flattenLineage } from './lineage.ts'
 // the 'title' projection key this manager projects into list rows (and any
 // useProjection('title') consumer reads). Zero value imports by construction.
 import type {} from '@deepseek-ai/dsh-session-title/client'
+// Type-only: declares the 'remote-access/denied' error code that failList() reads.
+import type {} from '@deepseek-ai/dsh-api-remote-access/types'
 import { Notifier } from './notifier.ts'
 import { ProjectionValueStore } from './projection-store.ts'
 import { Session } from './session.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { SessionTarget } from '../contract/sessions.ts'
+
+const listRetryDelayMs = resubscribeBackoff()
 
 function sessionSeqCursor(value: number): SessionSeqCursor {
   return value === -1 ? -1 : SessionSeq(value)
@@ -118,6 +122,9 @@ export class SessionManager {
   private listInflight: Promise<void> | null = null
   /** Active list request's mutation log; its identity also fences completion after reconnect. */
   private listMutations: SessionListMutation[] | null = null
+  /** Consecutive refused list requests, and the pending request that follows the last one. */
+  private listRefusals = 0
+  private listRetry: ReturnType<typeof setTimeout> | undefined
   private readonly addresses = new Map<SessionId, SubagentAddress>()
   private readonly projectionLoads = new Map<SessionId, ProjectionLoad>()
   private readonly projectionInflight = new Map<SessionId, ProjectionInflight>()
@@ -209,6 +216,7 @@ export class SessionManager {
    */
   async dispose(): Promise<void> {
     this.disposed = true
+    clearTimeout(this.listRetry)
     this.listMutations = null
     this.listInflight = null
     this.engagedSessions.clear()
@@ -398,9 +406,13 @@ export class SessionManager {
 
   // ---- List API ----
 
-  /** Full refresh via session.list (single-flight within one Host generation). */
+  /**
+   * Full refresh via session.list (single-flight within one Host generation). A refused request is
+   * repeated with backoff: a Host that has just started refuses until it knows what this Peer may see.
+   */
   refreshList(): Promise<void> {
     if (this.listInflight !== null) return this.listInflight
+    clearTimeout(this.listRetry)
     this.listState = 'loading'
     this.listError = null
     const established = this.summaries
@@ -433,6 +445,7 @@ export class SessionManager {
           for (const sessionId of this.engagedSessions) this.pruneEngagement(sessionId, retained)
           this.listState = 'idle'
           this.listPhase = 'ready'
+          this.listRefusals = 0
 
           // Resident Sessions and list rows share one display blank, reconciled with the metadata projection.
           for (const s of this.summaries) {
@@ -449,14 +462,12 @@ export class SessionManager {
             if (s.projections !== undefined) this.applyListBlock(s.sessionId, s.projections)
           }
         } else {
-          this.listState = 'error'
-          this.listError = result.error
+          this.failList(result.error)
         }
       } catch (error) {
         if (!isRemoteFailure(error)) throw error
         if (this.listMutations !== mutations) return
-        this.listState = 'error'
-        this.listError = error
+        this.failList(error)
       } finally {
         if (this.listMutations === mutations) {
           this.listMutations = null
@@ -466,6 +477,18 @@ export class SessionManager {
       }
     })()
     return this.listInflight
+  }
+
+  /** Publish a failed list request; a refused one is repeated until the Host answers or the page reconnects. */
+  private failList(error: RemoteFailure): void {
+    this.listState = 'error'
+    this.listError = error
+    if (error.code !== 'remote-access/denied') {
+      this.listRefusals = 0
+      return
+    }
+    this.listRefusals++
+    this.listRetry = setTimeout(() => { void this.refreshList() }, listRetryDelayMs(this.listRefusals))
   }
 
   /**
@@ -749,6 +772,7 @@ export class SessionManager {
     for (const store of this.projectionStores.values()) store.clear()
     this.listMutations = null
     this.listInflight = null
+    this.listRefusals = 0
     void this.refreshList()
     const parents = new Set(this.projectionLoads.keys())
     for (const id of this.sessions.keys()) {

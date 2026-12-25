@@ -23,19 +23,21 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteAccessBinding } from '@deepseek-ai/dsh-api-remote-access/types'
 import type {} from '@deepseek-ai/dsh-client-connection'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-storage-domain'
+import type {} from '@deepseek-ai/dsh-api-remote-access'
 import { workspaceDomainSpec, workspaceDomainState, workspaceRecord } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-experimental-tenancy'
 import { hasRole, tenantOf, type TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
-import type {} from '@deepseek-ai/dsh-workain-identity'
+import { viewOf } from '@deepseek-ai/dsh-workain-identity'
 import z from '@deepseek-ai/schemastery'
-import { createFetchAdmission } from './routes.ts'
+import { createFetchAdmission, routeGrantOf } from './routes.ts'
 import { mountedPackages, pluginGrantSource, type LoaderEntryLike, type PluginPackagesLike } from './mounted.ts'
 import { VETTED_ROUTE_OVERLAY } from './vetted-routes.ts'
+import { createViewAdmission, viewPolicy, type ViewHost } from './views.ts'
 import {
   containedPathArgument,
   ORG_ADMIN_CONTAINED_PATH_ROLE,
@@ -89,7 +91,18 @@ export {
   type MountedPackage, type OverlayEntry, type RouteDeclaration, type RouteGrantRefusal,
 } from './route-grants.ts'
 export { mountedPackages, packageNameOf, pluginGrantSource } from './mounted.ts'
+export { VIEW_REFUSED_READS, VIEW_ROLES } from './views.ts'
 export { VETTED_ROUTE_OVERLAY } from './vetted-routes.ts'
+
+/** The part of the core's `workspaceChanges` service a view needs, which not every Host mounts. */
+interface ChangeSummaries {
+  summary(sessionId: string, seq: number): { readonly files: readonly { readonly path: string; readonly oldPath?: string }[] } | undefined
+}
+
+/** The part of the core's `jobs` service a view needs, which not every Host mounts. */
+interface JobOwners {
+  get(jobId: string, sessionId: string): { readonly owner?: string }
+}
 
 /** Deployment configuration. */
 export interface Config {
@@ -321,21 +334,72 @@ export function apply(ctx: Context, config: Config): void {
       granted: (sources) => { ctx.logger.info(`workain-org-scope: plugin route grants from ${JSON.stringify(sources)}`) },
     },
   )
+  const sessions = new Set<string>()
+  /** The session that started a subagent's session. */
+  const startedBy = new Map<string, string>()
+  const know = ({ id, origin, parentSession }: Pick<SessionHeader, 'id' | 'origin' | 'parentSession'>): void => {
+    sessions.add(String(id))
+    if (origin === 'subagent' && parentSession !== undefined) startedBy.set(String(id), String(parentSession))
+  }
+  const peopleAdmission = createFetchAdmission(store, tenantId, () => Date.now(), pluginGrants, admitFile(tenantId))
+  const views = ctx.get('workainViews')
+  const viewHost: ViewHost | undefined = views && {
+    views,
+    sessions: () => sessions,
+    rootOf: (sessionId) => {
+      if (!startedBy.has(sessionId)) return sessions.has(sessionId) ? sessionId : undefined
+      let root = sessionId
+      const seen = new Set<string>()
+      for (let parent = startedBy.get(root); parent !== undefined; parent = startedBy.get(root)) {
+        if (seen.has(root)) return undefined
+        seen.add(root)
+        root = parent
+      }
+      return sessions.has(sessionId) && sessions.has(root) ? root : undefined
+    },
+    workspaces: () => ctx.get('workspaceRegistry')?.list() ?? [],
+    folderOf: sessionId => fileRootOf(ctx, sessionId),
+    admitFile: admitFile(tenantId),
+    changedFile: (sessionId, seq, index) =>
+      (ctx.get('workspaceChanges') as ChangeSummaries | undefined)?.summary(sessionId, seq)?.files[index],
+    ownsJob: (sessionId, jobId) => {
+      try {
+        return (ctx.get('jobs') as JobOwners | undefined)?.get(jobId, sessionId).owner === sessionId
+      } catch {
+        // It throws for a job of another session and for one it does not know.
+        return false
+      }
+    },
+  }
+  const viewAdmission = viewHost && createViewAdmission(viewHost, path => routeGrantOf(path, pluginGrants()))
   ctx.inject(['connection'], (scope) => {
     scope.effect(() => scope.connection.fetch.registerAdmission(
-      createFetchAdmission(store, tenantId, () => Date.now(), pluginGrants, admitFile(tenantId)),
+      request => viewOf(request.peer.principal) === undefined ? peopleAdmission(request) : viewAdmission?.(request) ?? false,
     ), 'workain-org-scope: exact-route admission')
   })
+  if (viewHost !== undefined) {
+    ctx.inject(['remoteAccess'], (scope) => {
+      scope.effect(() => scope.remoteAccess.registerPolicy('tenant-view', viewPolicy(viewHost)), 'workain-org-scope: views')
+      scope.effect(() => viewHost.views.onChange((view) => { scope.remoteAccess.invalidate(view) }), 'workain-org-scope: view changes')
+    })
+  }
 
-  const sessions = new Set<string>()
   let workspaces: readonly string[] = []
+  /**
+   * Whether the workspaces were read once. Until then nothing is published (harness-control#3002): a page's workspace
+   * stream filters its opening list by the scope of that moment and gets no other one, while a refused page tries again.
+   */
+  let complete = false
   const publish = (): void => {
+    if (!complete) return
     store.put({ tenantId, sessionIds: [...sessions], workspaceIds: workspaces, roles: {}, fetchedAtMs: Date.now() })
   }
   const readWorkspaces = (): void => {
+    // Absent while it loads, too.
     const registry = ctx.get('workspaceRegistry')
     if (registry === undefined) return
     const list = registry.list()
+    complete = true
     workspaces = list.map(workspace => String(workspace.id))
     for (const workspace of list) for (const id of workspace.sessionIds) sessions.add(String(id))
   }
@@ -349,7 +413,7 @@ export function apply(ctx: Context, config: Config): void {
     try {
       const query = ctx.get('sessionQuery')
       if (query !== undefined) {
-        for (const record of await query.listSessions(lifetime.signal)) sessions.add(String(record.header.id))
+        for (const record of await query.listSessions(lifetime.signal)) know(record.header)
       }
       readWorkspaces()
       publish()
@@ -363,7 +427,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   ctx.on('session/created', (session) => {
-    sessions.add(String(session.id))
+    know(session.header)
     publish()
   })
   // The workspace domain emits during the registry's write, before `workspaceRegistry.list()`
@@ -382,6 +446,10 @@ export function apply(ctx: Context, config: Config): void {
     const timer = setInterval(() => { void rebuild() }, config.refreshMs)
     return () => { clearInterval(timer) }
   }, 'workain-org-scope: refresh timer')
+  // The first scope waits for the registry, not for the timer. A rebuild that is running reads it at its end.
+  ctx.inject(['workspaceRegistry'], () => { void rebuild() })
+  // Stored sessions are listed as soon as they can be.
+  ctx.inject(['sessionQuery'], () => { void rebuild() })
   void rebuild()
 }
 

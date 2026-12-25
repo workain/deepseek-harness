@@ -1,3 +1,4 @@
+import { MARK_EXPLANATION } from '../src/agent-words.ts'
 import { listChildren } from '../src/list-children.ts'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -144,7 +145,7 @@ describe('subagent sibling messages', () => {
 
     await ctx.subagents.sendMessage(sender, b, [{ type: 'text', text: 'hello' }], { signal })
     const delivered = (await storedUserMessages(ctx, b)).find(event => event.data.source.kind === 'agent-message')!
-    expect(textOf(delivered)).toBe('Agent agent-1 sent a message: hello')
+    expect(textOf(delivered)).toBe(`Agent agent-1 sent a message: ${MARK_EXPLANATION}\n> hello\n`)
     expect(delivered.data.source).toEqual({ kind: 'agent-message', form: 'relay', senderSessionId: a })
     ctx.subagents.interrupt(a, { kind: 'ancestor', agent: parent })
     await settled(ctx, a)
@@ -210,9 +211,9 @@ describe('tree-wide messages', () => {
     await ctx.subagents.sendMessage(parent, leafId, [{ type: 'text', text: 'grandchild' }], { signal })
     await ctx.subagents.sendMessage(leaf, parent.id, [{ type: 'text', text: 'grandparent' }], { signal })
     expect(received).toEqual([
-      { target: leafId, sender: a, text: 'Agent agent-1 sent a message: cousin' },
-      { target: leafId, sender: parent.id, text: 'Agent lead sent a message: grandchild' },
-      { target: parent.id, sender: leafId, text: 'Agent agent-2/agent-1 sent a message: grandparent' },
+      { target: leafId, sender: a, text: `Agent agent-1 sent a message: ${MARK_EXPLANATION}\n> cousin\n` },
+      { target: leafId, sender: parent.id, text: `Agent lead sent a message: ${MARK_EXPLANATION}\n> grandchild\n` },
+      { target: parent.id, sender: leafId, text: `Agent agent-2/agent-1 sent a message: ${MARK_EXPLANATION}\n> grandparent\n` },
     ])
     expect(() => { ctx.subagents.interrupt(leafId, { kind: 'ancestor', agent: sender }) })
       .toThrow(expect.objectContaining({ code: 'UNAUTHORIZED' }))
@@ -238,7 +239,7 @@ describe('tree-wide messages', () => {
 
     const messages = await storedUserMessages(ctx, leafId)
     const delivered = messages.find(event => event.data.source.kind === 'agent-message')!
-    expect(textOf(delivered)).toBe('Agent agent-2 sent a message: cold cousin')
+    expect(textOf(delivered)).toBe(`Agent agent-2 sent a message: ${MARK_EXPLANATION}\n> cold cousin\n`)
     expect(delivered.data.source).toEqual({ kind: 'agent-message', form: 'relay', senderSessionId: a })
     await settled(ctx, branchId)
     expect(resumed).toEqual([{ id: leafId, parent: branchId }])
@@ -367,7 +368,7 @@ describe('tree-wide messages', () => {
       expect(ctx.agents.get(branchId)).toBe(branch)
       release.resolve(undefined)
       const messages = await storedUserMessages(ctx, leafId)
-      expect(messages.some(message => textOf(message) === 'Agent lead sent a message: after close')).toBe(true)
+      expect(messages.some(message => textOf(message) === `Agent lead sent a message: ${MARK_EXPLANATION}\n> after close\n`)).toBe(true)
       await settled(ctx, branchId)
     } finally {
       release.resolve(undefined)

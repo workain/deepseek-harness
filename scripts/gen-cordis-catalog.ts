@@ -153,6 +153,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   tenantScope: 'typert.md',
   tenantBindings: 'typert.md',
   workainIdentity: 'typert.md',
+  workainViews: 'typert.md',
   userQuestions: 'user-questions.md',
   web: 'web.md',
   workflowEngine: 'workflow.md',

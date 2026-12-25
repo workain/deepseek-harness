@@ -8,6 +8,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import { MARK_EXPLANATION, frameAgentContent, markAgentJson, markAgentWords } from './agent-words.ts'
 import type { SubagentResult } from './types.ts'
 
 /** Durable attribution for one model-authored message between Agents. */
@@ -56,6 +57,7 @@ function agentMessageSource(sender: Agent): AgentMessageSource {
 
 /**
  * Build the model-visible and durable representation of one Agent message.
+ * Each line of the sender's text is marked, so it cannot pass for a Host line.
  * @param sender - exact live Agent that authored the message.
  * @param senderName - the sender's model-facing name in its subagent tree.
  * @param content - model-visible message blocks supplied by the sender.
@@ -67,10 +69,7 @@ export function createAgentMessage(
   content: ContentBlock[],
 ): ReturnType<typeof createUserMessage> {
   return createUserMessage({
-    content: [
-      { type: 'text' as const, text: `Agent ${senderName} sent a message: ` },
-      ...content,
-    ],
+    content: frameAgentContent(`Agent ${senderName} sent a message: ${MARK_EXPLANATION}`, content),
     source: agentMessageSource(sender),
   })
 }
@@ -130,6 +129,8 @@ function settlementSummary(childName: string, stopReason: SubagentResult['stopRe
 
 /**
  * Build the runtime-owned settlement notice from the child's nonempty closing text.
+ * Each line of the closing text and of the structured result is marked. The
+ * diagnostic is fixed Host wording, so it stands unmarked above them.
  * @param childId - durable child session id recorded as the sender.
  * @param childName - model-facing child name used in the notice text.
  * @param terminal - recorded terminal state for the settled Activation.
@@ -150,21 +151,29 @@ export function createSettlementMessage(
   // nontext assistant blocks. Keep this conversion local so SDK/UI consumers
   // retain the complete child output.
   const closingText = terminal.output.flatMap(block =>
-    block.type === 'text' && block.text.length > 0 ? [block] : [],
+    block.type === 'text' && block.text.length > 0 ? [markAgentWords(block.text)] : [],
   )
+  const ending = omitClosingText
+    ? ['It sent you a message just before finishing, so its closing message is omitted.']
+    : closingText.length === 0
+      ? ['It left no closing message.']
+      : ['Its closing message:', ...closingText]
+  const structured = terminal.structured === undefined
+    ? [] : ['Structured result:', markAgentJson(terminal.structured)]
+  const quotesChild = structured.length > 0 || !omitClosingText && closingText.length > 0
   return createUserMessage({
-    content: [
-      { type: 'text' as const, text: summary },
-      ...omitClosingText
-        ? [{ type: 'text' as const, text: 'It sent you a message just before finishing, so its closing message is omitted.' }]
-        : closingText.length === 0
-          ? [{ type: 'text' as const, text: 'It left no closing message.' }]
-          : [{ type: 'text' as const, text: 'Its closing message:' }, ...closingText],
-      ...terminal.structured !== undefined
-        ? [{ type: 'text' as const, text: `Structured result: ${JSON.stringify(terminal.structured)}` }] : [],
-      ...terminal.diagnostic !== undefined
-        ? [{ type: 'text' as const, text: terminal.diagnostic }] : [],
-    ],
+    // One block with a final line break: some model adapters join text blocks without a separator.
+    content: [{
+      type: 'text' as const,
+      text: [
+        summary,
+        ...terminal.diagnostic === undefined ? [] : [terminal.diagnostic],
+        ...quotesChild ? [MARK_EXPLANATION] : [],
+        ...ending,
+        ...structured,
+        '',
+      ].join('\n'),
+    }],
     source: {
       kind: 'subagent-settled' as const,
       form: 'notice' as const,

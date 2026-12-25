@@ -1068,7 +1068,47 @@ describe('multi-tenant principal resolver', () => {
       await Promise.resolve()
       expect((await get('?allowed')).status).toBe(403)
       expect(reached).toEqual(['?owner', '?allowed'])
+
+      // An admission may have to ask first; the route waits, and nothing but `true` opens it.
+      let release = (_admitted: boolean): void => {}
+      connection.fetch.registerAdmission(({ url }) => {
+        if (url.searchParams.has('reject')) return Promise.reject(new Error('admission failure'))
+        return new Promise<boolean>((resolve) => { release = resolve })
+      })
+      const waiting = get('?later')
+      await Promise.resolve()
+      expect(reached).toEqual(['?owner', '?allowed'])
+      release(true)
+      expect((await waiting).status).toBe(200)
+      const refused = get('?no')
+      release(false)
+      expect((await refused).status).toBe(403)
+      expect((await get('?reject')).status).toBe(403)
+      // A caller whose Peer ended while the admission asked gets nothing.
+      const ended = get('?ended')
+      await tenant.dispose()
+      release(true)
+      expect((await ended).status).toBe(403)
+      expect(reached).toEqual(['?owner', '?allowed', '?later'])
       await removeRoute()
+    } finally { await dispose() }
+  })
+
+  it('lets no cache keep a response that was admitted with no-store, and opens nothing for an unknown answer', async () => {
+    const { connection, dispose } = await mounted()
+    try {
+      connection.fetch.register({
+        path: '/api/admission.cache', methods: ['GET'], requestBody: 'buffered',
+        fetch: () => Promise.resolve(new Response('ok', { status: 203, headers: { 'cache-control': 'private, max-age=31536000, immutable', 'x-kept': 'yes' } })),
+      })
+      connection.fetch.registerAdmission(({ url }) => (url.search === '?view' ? 'no-store' : url.search === '?person' ? true : undefined) as boolean)
+      const tenant = connection.createPeer({ principal: { kind: 'test-tenant', tenant: 'a' } })
+      const get = (query: string) => connection.createSharedFetchHandler('/api')
+        .fetch(new Request(`http://localhost/api/admission.cache${query}`), tenant)
+      const view = await get('?view')
+      expect([view.status, view.headers.get('cache-control'), view.headers.get('x-kept'), await view.text()]).toEqual([203, 'no-store', 'yes', 'ok'])
+      expect((await get('?person')).headers.get('cache-control')).toContain('immutable')
+      expect((await get('?other')).status).toBe(403)
     } finally { await dispose() }
   })
 })

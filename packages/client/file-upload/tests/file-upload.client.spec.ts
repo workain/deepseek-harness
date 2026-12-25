@@ -299,6 +299,31 @@ describe('file upload service', () => {
     await fiber.dispose()
   })
 
+  it('adds the headers the serving page defines to a Worker upload', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:worker')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const workers: { readonly postMessage: ReturnType<typeof vi.fn>; onmessage: ((event: MessageEvent) => void) | null }[] = []
+    vi.stubGlobal('Worker', class {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      readonly postMessage = vi.fn()
+      readonly terminate = vi.fn()
+      constructor() { workers.push(this) }
+    })
+    vi.stubGlobal('document', { baseURI: 'https://harness.test/mount/' })
+    vi.stubGlobal('__DSH_UPLOAD_HEADERS__', { 'x-page': 'one' })
+    const ctx = new Context()
+    const fiber = ctx.plugin(FileUploadRuntime)
+    await fiber
+    const body = new Blob(['bytes'])
+    const pending = (ctx.fileUpload as FileUploadRuntime).post({ path: 'api/upload', body, headers: { 'x-test': 'yes' } })
+    expect(workers[0]?.postMessage).toHaveBeenCalledWith({
+      url: 'https://harness.test/mount/api/upload', body, headers: { 'x-test': 'yes', 'x-page': 'one' },
+    })
+    workers[0]?.onmessage?.({ data: { kind: 'complete', status: 200, body: 'done' } } as MessageEvent)
+    await pending
+    await fiber.dispose()
+  })
+
   it('transfers stream ownership to the dedicated Worker', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:worker')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
