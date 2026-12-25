@@ -67,6 +67,7 @@ import type {
 } from './types.ts'
 
 export type * from './types.ts'
+export type * from './blank-session-policy.ts'
 export { ApiSessionNotFound } from './agent.ts'
 export { SessionFileReferences } from './file-references.ts'
 export { SessionSkillCatalog } from './skill-catalog.ts'
@@ -305,7 +306,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('create')
   create(request: SessionCreateRequest): Promise<SessionCreateValue> {
-    return this.commands.create(request)
+    return this.commands.create(request, principalOf(this.ctx.invocation))
   }
 
   /**

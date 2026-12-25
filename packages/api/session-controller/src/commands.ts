@@ -28,6 +28,7 @@ import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
+import type { BlankSessionPolicy } from './blank-session-policy.ts'
 import { admitSessionDirectory } from './directory-admission.ts'
 import {
   ApiSessionAgentController,
@@ -102,6 +103,8 @@ export class SessionCommandController {
     requests: Set<SessionRequestId>
   }>()
 
+  /** Creations of one caller in one Workspace, in arrival order. */
+  private readonly creations = new Map<string, Promise<void>>()
   private continuation!: ProjectionHandle<ContinuationState>
 
   /** Register complete-history empty-prompt eligibility. @returns when command admission is ready. */
@@ -123,10 +126,31 @@ export class SessionCommandController {
   /**
    * Create one ordinary Session for a new conversation, reusing the named
    * blank Session while it is an unarchived member of the requested Workspace.
+   * A caller other than the owner reuses only what `ctx.blankSessionPolicy` admits, and nothing while it is absent.
    * @param request - optional blank Session to reuse, location, and Agent preset.
+   * @param caller - verified principal of a Remote call by someone else than the owner.
    * @returns the created or reused Session identity and its preset when configured.
    */
-  async create(request: SessionCreateRequest): Promise<SessionCreateValue> {
+  async create(request: SessionCreateRequest, caller?: Principal): Promise<SessionCreateValue> {
+    const policy = this.ctx.get('blankSessionPolicy')
+    if (caller === undefined || policy === undefined) return this.createFor(request, caller, policy)
+    // Two pages of one person that ask together must see each other's result, or each makes its own Session.
+    const key = JSON.stringify([policy.callerKey(caller), request.workspaceId])
+    const result = (this.creations.get(key) ?? Promise.resolve()).then(() => this.createFor(request, caller, policy))
+    const settled = result.then(() => undefined, () => undefined)
+    this.creations.set(key, settled)
+    try {
+      return await result
+    } finally {
+      if (this.creations.get(key) === settled) this.creations.delete(key)
+    }
+  }
+
+  private async createFor(
+    request: SessionCreateRequest,
+    caller: Principal | undefined,
+    policy: BlankSessionPolicy | undefined,
+  ): Promise<SessionCreateValue> {
     if (request.workspaceId !== undefined && request.cwd !== undefined) {
       throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
     }
@@ -149,11 +173,20 @@ export class SessionCommandController {
         ...(request.agentPreset === undefined ? {} : { agentPreset: request.agentPreset }),
         reusable: sessionId => !this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
           && (workspace === undefined || workspace.sessionIds.includes(sessionId)),
+        ...(caller === undefined ? {} : {
+          admitReuse: source => policy?.reuse(source, caller, request.agentPreset),
+          ...(policy === undefined || workspace === undefined ? {} : {
+            alternatives: () => this.ownBlanks(policy, caller, workspace, request),
+          }),
+        }),
       })
     } catch (error) {
       this.rejectCreation(error)
     }
     const sessionId = created.agent.id
+    if (caller !== undefined && created.reused === undefined) {
+      await this.recordStart(created.agent.session, caller, policy)
+    }
     if (workspace !== undefined) {
       try {
         await workspace.attachSession(sessionId)
@@ -166,6 +199,36 @@ export class SessionCommandController {
       }
     }
     return { sessionId, ...(created.agentPreset === undefined ? {} : { agentPreset: created.agentPreset }) }
+  }
+
+  /**
+   * The caller's own empty Sessions in the Workspace. The Gateway checked access to the named Session only, so each
+   * one found here is checked for the same call.
+   */
+  private async ownBlanks(
+    policy: BlankSessionPolicy,
+    caller: Principal,
+    workspace: Workspace,
+    request: SessionCreateRequest,
+  ): Promise<readonly SessionId[]> {
+    const archived = this.ctx.workspaceRegistry.archivedSessionIds
+    const members = workspace.sessionIds.filter(id => !archived.includes(id))
+    return (await policy.own(caller, members, request.agentPreset)).filter(id => this.ctx.remoteAccess.decide({
+      principal: caller,
+      action: 'session/create',
+      resources: [{ kind: 'workspace', id: workspace.id }, { kind: 'session', id }],
+      args: { request: { ...request, sessionId: id } },
+    }).kind === 'allow')
+  }
+
+  /** Record who started a new Session. A Session without the record is nobody's, so a failure only costs its reuse. */
+  private async recordStart(session: Session, caller: Principal, policy: BlankSessionPolicy | undefined): Promise<void> {
+    try {
+      if (policy === undefined) throw new Error('no policy for empty Sessions is mounted')
+      policy.started(session, caller, await this.agents.defaultPreset())
+    } catch (error) {
+      this.ctx.logger.warn(`api-session: who started session "${session.id}" is not recorded, so nobody reuses it while it is empty: ${String(error)}`)
+    }
   }
 
   /**
