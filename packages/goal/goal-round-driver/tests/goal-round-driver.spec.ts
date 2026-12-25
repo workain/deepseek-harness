@@ -1142,7 +1142,42 @@ describe('same-session goal driving', () => {
     expect(requestText(test.adapter.requests[1]!)).not.toContain('stale round')
   })
 
-  it('drops a waiting round when the driver mounts over a live agent', async () => {
+  it('drops a round an earlier process left for the next step, and only that', async () => {
+    const test = await harness([textResponse('person'), textResponse('wake')])
+    const message = (value: string, source: UserMessage['source']) => createUserMessage({ content: [{ type: 'text', text: value }], source })
+    const round = message('stale round', { kind: 'goal', goalId: GoalId('goal-earlier-process'), revision: 1, round: 1 })
+    const steered = message('steered earlier', { kind: 'user' })
+    const person = message('from a person', { kind: 'user' })
+    const { agent } = await test.ctx.agents.create({
+      sessionId: SessionId('goal-session-steered-round'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+      seed: [{
+        type: 'agent/inbox/spliced', seq: SessionSeq(0), time: 1,
+        data: { target: 'next-step', start: 0, inserted: [round, steered] },
+      }, {
+        type: 'agent/inbox/spliced', seq: SessionSeq(1), time: 1,
+        data: { target: 'next-turn', start: 0, inserted: [person] },
+      }],
+    })
+
+    expect(agent.inbox.nextStep.map(({ id }) => id)).toEqual([steered.id])
+    expect(agent.inbox.nextTurn.map(({ id }) => id)).toEqual([person.id])
+    expect(test.adapter.requests).toHaveLength(0)
+    agent.followup(message('wake', { kind: 'user' }))
+    await agent.whenIdle()
+
+    expect([...agent.inbox.nextStep, ...agent.inbox.nextTurn]).toEqual([])
+    expect(test.adapter.requests).toHaveLength(2)
+    const first = requestText(test.adapter.requests[0]!)
+    expect(first).toContain('steered earlier')
+    expect(first).toContain('from a person')
+    expect(first).not.toContain('wake')
+    const last = requestText(test.adapter.requests[1]!)
+    expect(last).not.toContain('stale round')
+    for (const text of ['steered earlier', 'from a person', 'wake']) expect(last.split(text)).toHaveLength(2)
+  })
+
+  it.each(['next-turn', 'next-step'] as const)('drops a round waiting for the %s when the driver mounts over a live agent', async (target) => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
@@ -1153,11 +1188,12 @@ describe('same-session goal driving', () => {
     const person = createUserMessage({ content, source: { kind: 'user' } })
     agent.send(createUserMessage({
       content, source: { kind: 'goal', goalId: GoalId('goal-earlier-driver'), revision: 1, round: 1 },
-    }), 'next-turn', false)
+    }), target, false)
     agent.send(person, 'next-turn', false)
 
     await ctx.plugin(goalSession)
 
+    expect(agent.inbox.nextStep).toEqual([])
     expect(agent.inbox.nextTurn.map(message => message.id)).toEqual([person.id])
   })
 
