@@ -140,6 +140,8 @@ A plugin's exact Fetch routes are granted by the plugin that owns them, not by a
 
 `audience: member` admits members and admins; `admin` admits admins only. There is nothing wider: no "everyone", no owner.
 
+`"view": true` also opens a route to an admin who views a person's work ([below](#view-as-user-harness-control2938)). It is for reads: only a route with nothing but `GET` and `HEAD` may carry it, and the answer must not contain other people's work. No list of this Host's plugins meets that today, so none is open. A Host from before harness-control#2938 does not know the field and refuses the whole declaration, so a plugin that uses it needs this Host version.
+
 **Why in `package.json` and not a separate grants file.** It is the manifest the Host already reads for every mounted package (the boot `pluginPackages` service, the same file the Loader resolved the package from), it travels inside the release tarball the plugin store hashes, and it needs no second file lookup with its own path-containment rules. `dsh` is the manifest's author namespace; `workainRoutes` is ignored by everything except org-scope.
 
 **What org-scope does with it** (`workain-org-scope/src/route-grants.ts`, `mounted.ts`):
@@ -187,6 +189,32 @@ Census of the plugins in `plugins.json` at their pinned SHAs, plus upstream `sch
 | `dsh-telegram-bot` | none (outbound polling only) | — | — | — | Nothing to decide for HTTP. |
 
 **UI-alive run (AC1.3)** must include, as a member: a prompt round-trip, an attachment upload round-trip, and opening the Board.
+
+## View as user (harness-control#2938)
+
+An organization admin or session debugger can look at one person's work, with a reason and on record. harness-control decides who may do it, for whom and until when, and writes the record; the Host asks it and enforces the answer. The [workain-identity README](../../packages/experimental/workain-identity/README.md#views) has the rules of the yes.
+
+A view is not a role of a person. It is a caller of its own, with a closed list of reads (`workain-org-scope/src/views.ts`). Everything else is refused, also what a plugin adds later.
+
+| | In a view |
+|---|---|
+| sessions | those in which the person drove a turn; a subagent's session belongs to the session that started it |
+| names, titles, states of these sessions, and the workspaces that hold them | yes |
+| content: messages, also queued ones, open questions, goals, tool results, jobs of the session and their output, feedback, changes, presented results | yes, after harness-control has the session on record |
+| search | yes, after harness-control has the text on record |
+| files in the folder of an opened session | yes; of files that hold secrets by their name (`.env`, keys, tokens, `.git`, `.ssh`, ..., and copies such as `.env.bak`) only the name, also after a rename in the same turn. The browser keeps no copy |
+| agent presets, permission presets, models | yes |
+| Board and Forge | no: their lists hold everybody's work, and reading them is not on record |
+| goals, slash commands, skills, `@` completion | no: reading them can wake a session or write to its log |
+| schedules, `extendedSchedules/invoke` | no: they answer with everybody's tasks, or write through the same action |
+| settings, credentials, accounts, terminals (not even that one is open), plugins, session export | no |
+| every write, answers to the agent included | no |
+
+- **A view wakes nothing.** `session/follow` ignores `activate`, and the log of a viewed session stays byte for byte the same.
+- **Without a yes from harness-control** for 10 seconds, everything is refused and the view's connections end. That covers the end of the view, a lost right and an outage. The page comes back by itself when there is a yes again.
+- **To switch it off,** switch it off in harness-control. Without `WORKAIN_HC_URL` the Host admits no view.
+
+Not covered: a secret that is in the session itself, in a job's output, or in a file with an ordinary name; and a process under the Host's uid, which can read the key file and ask harness-control about an open view.
 
 ## When access ends
 

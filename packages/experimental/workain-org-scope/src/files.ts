@@ -243,16 +243,34 @@ function field(value: unknown, key: string): unknown {
 /**
  * readBytes with a `baseFile`: the Host locates the base (a realpath), then joins `path` LEXICALLY
  * onto that real base's directory (`posix.resolve`), then locates the result. Compute the same thing.
+ * @returns the joined path, or `undefined` when the base or the result is outside the root.
  */
-function baseRelativeContained(root: string, baseFile: unknown, path: unknown, realpath: Realpath): boolean {
+function baseRelative(root: string, baseFile: unknown, path: unknown, realpath: Realpath): string | undefined {
   const realRoot = realRootOf(root, realpath)
-  if (realRoot === undefined || !plainSpelling(baseFile)) return false
+  if (realRoot === undefined || !plainSpelling(baseFile)) return undefined
   // The Host refuses an absolute, empty or scheme-like `path` here; `..` is how relative assets climb.
-  if (!plainSpelling(path, true) || posix.isAbsolute(path)) return false
+  if (!plainSpelling(path, true) || posix.isAbsolute(path)) return undefined
   const realBase = hostTarget(root, baseFile, realpath)
-  if (!within(realRoot, realBase)) return false
+  if (!within(realRoot, realBase)) return undefined
   const joined = posix.resolve(posix.dirname(realBase), path)
-  return within(realRoot, hostTarget(root, joined, realpath))
+  return within(realRoot, hostTarget(root, joined, realpath)) ? joined : undefined
+}
+
+/**
+ * The file a call that {@link fileCallContained} allows will open.
+ * @param args - wire arguments with a `path`, and for readBytes maybe an `options.baseFile`.
+ * @param root - the session's workspace root.
+ * @param realpath - physical symlink resolution.
+ * @returns the path as asked for and the real one, or `undefined` when there is no such file in the root.
+ */
+export function fileCallTarget(
+  args: Readonly<Record<string, unknown>> | undefined, root: string, realpath: Realpath = nativeRealpath,
+): { readonly spelled: string; readonly real: string } | undefined {
+  const baseFile = field(args?.options, 'baseFile')
+  const spelled = baseFile === undefined ? args?.path : baseRelative(root, baseFile, args?.path, realpath)
+  if (typeof spelled !== 'string') return undefined
+  const real = hostTarget(root, spelled, realpath)
+  return real === undefined ? undefined : { spelled, real }
 }
 
 /**
@@ -283,7 +301,7 @@ export function fileCallContained(
       const baseFile = field(args.options, 'baseFile')
       return baseFile === undefined
         ? containedIn(root, args.path, realpath)
-        : baseRelativeContained(root, baseFile, args.path, realpath)
+        : baseRelative(root, baseFile, args.path, realpath) !== undefined
     }
     case 'workspaceFiles/search': {
       const excluded = field(args.request, 'excludedPaths')

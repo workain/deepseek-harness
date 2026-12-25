@@ -79,6 +79,9 @@ class Notes extends TypertRemoteService {
   @Remote
   hidden(): string { return 'hidden' }
 
+  @Remote({ mode: 'stream' })
+  async *pages(): AsyncIterable<string> { yield 'one'; yield 'two' }
+
   /** A list method: a global call, then one `allows()` check per item. */
   @Remote
   rooms(): string[] {
@@ -169,6 +172,77 @@ interface SpiedListenerMethod {
 function abortListenerCalls(spy: SpiedListenerMethod): number {
   return spy.mock.calls.filter((args, index) => args[0] === 'abort' && spy.mock.contexts[index] instanceof AbortSignal).length
 }
+
+describe('a policy that loads its answers', () => {
+  it('is waited for before each call is decided, and refuses when loading fails', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    const prepare = vi.fn(async (request: RemoteAccessRequest<Guest>) => {
+      await Promise.resolve()
+      if (request.principal.guest === 'b') throw new Error('not reachable')
+      policy.hold(request.principal, { role: READER, resource: GLOBAL })
+    })
+    access.registerPolicy('test-guest', Object.assign(policy, { prepare }))
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    await expect(call(ctx, GUEST, 'read')).resolves.toBe('read')
+    expect(prepare).toHaveBeenCalledWith({ principal: GUEST, action: 'notes/read', resources: [GLOBAL], args: {} })
+    await expect(call(ctx, OTHER, 'read')).rejects.toMatchObject({ code: 'remote-access/denied', details: { reason: 'no-allow' } })
+    warn.mockRestore()
+    expect(access.prepare(ask(OWNER, 'notes/read', GLOBAL))).toBeUndefined()
+  })
+
+  it('does not admit a caller whose Peer ended in the meantime', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    policy.hold(GUEST, { role: READER, resource: GLOBAL })
+    const peer = new Peer(ctx, { principal: GUEST })
+    access.registerPolicy('test-guest', Object.assign(policy, { prepare: () => peer.dispose() }))
+    await expect(ctx.typertGateway.invoke({ peer, namespace: 'notes', method: 'read', args: {} })).rejects.toThrow()
+    expect(policy.bindings).not.toHaveBeenCalled()
+  })
+
+  it('says whether the current caller must leave Sessions asleep', async () => {
+    const { ctx, access } = await setup()
+    access.registerPolicy('test-guest', Object.assign(new GuestPolicy(), { passive: true }))
+    const asks = (principal: Principal) => ctx.extend({ invocation: invocationOf(ctx, principal) }).remoteAccess.passive()
+    expect([asks(GUEST), asks(CREW), asks(OWNER), access.passive()]).toEqual([true, false, false, false])
+  })
+})
+
+describe('a policy that leaves parts out', () => {
+  it('changes the result of a call and each item of a stream, for its own callers only', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    const role: RemoteAccessRole<'global'> = { name: 'pages', resource: 'global', actions: ['notes/read', 'notes/pages'] }
+    policy.hold(GUEST, { role, resource: GLOBAL })
+    const narrow = vi.fn((_principal: Guest, action: string, value: unknown) => `${action}: ${String(value).slice(0, 2)}`)
+    access.registerPolicy('test-guest', Object.assign(policy, { narrow }))
+    const pages = async (principal: Principal) => {
+      const items: unknown[] = []
+      const stream = await ctx.typertGateway.stream({ peer: new Peer(ctx, { principal }), namespace: 'notes', method: 'pages', args: {} })
+      for await (const item of stream) items.push(item)
+      return items
+    }
+    await expect(call(ctx, GUEST, 'read')).resolves.toBe('notes/read: re')
+    expect(await pages(GUEST)).toEqual(['notes/pages: on', 'notes/pages: tw'])
+    narrow.mockClear()
+    await expect(call(ctx, OWNER, 'read')).resolves.toBe('read')
+    expect(await pages(OWNER)).toEqual(['one', 'two'])
+    expect(narrow).not.toHaveBeenCalled()
+    expect(access.narrow(CREW, 'notes/read', 'whole')).toBe('whole')
+  })
+
+  it('sends nothing when it throws', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    policy.hold(GUEST, { role: READER, resource: GLOBAL })
+    access.registerPolicy('test-guest', Object.assign(policy, { narrow: () => { throw new Error('faulty') } }))
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    await expect(call(ctx, GUEST, 'read')).rejects.toMatchObject({ code: 'remote-access/denied', details: { action: 'notes/read', reason: 'policy-failed' } })
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+})
 
 describe('RemoteAccessService registrations', () => {
   it('removes a policy with its disposer and with the plugin fiber that registered it', async () => {

@@ -13,6 +13,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { end, MODEL, server, sse, start } from '../../../llm/llm-deepseek/tests/helpers.ts'
+import { MARK_EXPLANATION } from '../src/agent-words.ts'
 import SubagentRuntime, { type SubagentRunEndInfo } from '../src/index.ts'
 import { loadStoredSession } from './persistence-helpers.ts'
 
@@ -79,9 +80,11 @@ it('continues the parent through default Messages after a reasoning-bearing cont
     expect(requests.map(request => request.path)).toEqual(['/anthropic/v1/messages', '/anthropic/v1/messages'])
     const notice = parent.session.deriveMessages().find(message => message.source.kind === 'subagent-settled')
     const closingContent = [
-      { type: 'text', text: 'Background subagent agent-1 finished and will do no further work unless you send it more.' },
-      { type: 'text', text: 'Its closing message:' },
-      { type: 'text', text: 'child answer' },
+      {
+        type: 'text',
+        text: 'Background subagent agent-1 finished and will do no further work unless you send it more.\n'
+          + `${MARK_EXPLANATION}\nIts closing message:\n> child answer\n`,
+      },
     ]
     expect(notice?.content).toEqual(closingContent)
     expect(notice?.source).toMatchObject({

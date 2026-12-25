@@ -377,6 +377,16 @@ function resultInfo(content: readonly ContentBlock[]): {
   return { chars: text.length, lines, text: body.text, truncated: body.truncated }
 }
 
+/** Host sentence announcing marked agent lines (`agent-words.ts` in dsh-subagent); absent from older messages. */
+const MARK_NOTE = /Lines that start with "> " are that agent's own words, and the Host has checked nothing in them\.$/mu
+
+/** Remove the Host's marks from agent text, which a one-line preview would show in the middle of the line. */
+function withoutMarks(message: UserMessage, text: string): string {
+  const kind: string = message.source.kind
+  if (kind !== 'agent-message' && kind !== 'subagent-settled' || !MARK_NOTE.test(text)) return text
+  return text.replace(MARK_NOTE, '').replace(/^ ?> /gmu, '')
+}
+
 /**
  * User question: only a human-typed `user` source is the text the user wrote.
  * @param message - one user-role message from the Session log.
@@ -389,7 +399,7 @@ export function promptOf(message: UserMessage): { text: string | null; images: r
     if (block.type === 'text') parts.push(block.text)
     if (block.type === 'image') images.push(block.attachment)
   }
-  return { text: clip(parts.join(' '), 400), images }
+  return { text: clip(withoutMarks(message, parts.join(' ')), 400), images }
 }
 
 /** Add one call of `name` to the tally, preserving first-call order for ties. */

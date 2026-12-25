@@ -6,6 +6,11 @@ export interface WorkspaceChangedFile {
   /** Path relative to the Session working directory, or an absolute Host path outside it. */
   path: string
   /**
+   * The path before a rename git detected, in the form of `path`; absent for a file that kept its path. The
+   * comparison then shows the turn-start content of this path.
+   */
+  oldPath?: string
+  /**
    * Sort key and label: the relative path inside the working directory, a
    * `../` path for repository files above it, a `~` path under the home
    * directory, otherwise the absolute path. Always slash-separated.

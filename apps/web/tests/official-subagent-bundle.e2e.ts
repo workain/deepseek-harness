@@ -160,7 +160,7 @@ describe.skipIf(MODE === 'record')('web snapshot: Official native subagent bundl
     const notice = events.filter(event => event.type === 'user/message').find(event => event.data.source.kind === 'subagent-settled')
     if (notice?.data.source.kind !== 'subagent-settled') throw new Error('Native completion was not delivered to the parent')
     expect(notice.data.source.senderSessionId).toBe(catalog[0]?.childId)
-    expect(notice.data.content).toContainEqual({ type: 'text', text: RESPONSE })
+    expect(notice.data.content).toEqual([{ type: 'text', text: expect.stringContaining(`\nIts closing message:\n> ${RESPONSE}\n`) as string }])
     expect(dispatches[0]?.content).toEqual([{ type: 'text', text: 'started subagent agent-1' }])
     expect(events.filter(event => event.type === 'turn/end')).toHaveLength(2)
     expect(server.requests).toHaveLength(1)
