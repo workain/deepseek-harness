@@ -48,7 +48,7 @@ async function host(listSessions?: () => Promise<unknown[]>) {
   await ctx.plugin(RemoteAccessService)
   await ctx.plugin(Tenancy)
   const put = vi.spyOn(ctx.tenantScope, 'put')
-  await ctx.plugin(OrgScope, { refreshMs: REFRESH_MS, workspaceRoots: [] })
+  await ctx.plugin(OrgScope, { refreshMs: REFRESH_MS, workspaceRoots: [], listPreparedSessions: false })
   /** Mount a registry that loads until the returned gate opens. */
   const registry = (): Gate => {
     const loading = gate()
@@ -81,7 +81,7 @@ describe('before the workspaces were read once', () => {
 
   it('publishes nothing for a new session or a stored workspace change, and keeps both for the first read', async () => {
     const { ctx, put, registry, scope } = await host()
-    ctx.emit('session/created', { id: 's3' } as never)
+    ctx.emit('session/created', { id: 's3', header: { id: 's3' } } as never)
     ctx.emit('domain/changed', {
       domain: workspaceDomainSpec.name, table: 'workspaces', key: 'w1', operation: 'put',
       value: { path: '/w1', title: 'w1', sessionIds: ['s4'], createdAt: '2026-12-24T00:00:00.000Z', updatedAt: '2026-12-24T00:00:00.000Z' },
@@ -109,7 +109,7 @@ describe('after the first read', () => {
     const { ctx, registry, scope } = await host()
     registry().open()
     await vi.waitFor(() => { expect(scope().workspaces).toEqual(['w1', 'w2']) })
-    ctx.emit('session/created', { id: 's5' } as never)
+    ctx.emit('session/created', { id: 's5', header: { id: 's5' } } as never)
     expect(scope().sessions).toEqual(['s1', 's5'])
   })
 
