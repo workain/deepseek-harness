@@ -15,6 +15,7 @@
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
+import type { ViewPrincipal } from './view-principal.ts'
 
 /** The assertion's version prefix; any other prefix is malformed. */
 export const ASSERTION_VERSION = 'v1'
@@ -45,11 +46,17 @@ const payloadSchema = z.object({
   uid: z.number().int().nonnegative(),
   username: z.string().min(1),
   ws: organizationId,
-  role: z.enum(['admin', 'member']),
+  role: z.enum(['admin', 'member', 'view-as']),
   iat: z.number().int(),
   exp: z.number().int(),
   hgen: z.number().int().nonnegative(),
   ephemeral: z.boolean().optional(),
+  // `expires` is not read: the view may have been confirmed since, and only harness-control's yes says until when it is open.
+  view: z.object({
+    id: z.string().regex(BASE64URL).max(200),
+    person: z.number().int().positive(),
+    expires: z.number().int(),
+  }).strict().optional(),
 })
 
 /** One Host launch's verification material. */
@@ -92,6 +99,8 @@ export type AssertionRefusal =
 /** Result of {@link verifyAssertion}. */
 export type AssertionResult =
   | { readonly ok: true; readonly assertion: VerifiedAssertion }
+  /** An admin who looks at a person's work: nothing here is a statement about the role of either. */
+  | { readonly ok: true; readonly view: ViewPrincipal }
   | { readonly ok: false; readonly refusal: AssertionRefusal }
 
 /**
@@ -161,13 +170,21 @@ export function verifyAssertion(value: string | undefined, hostKey: HostKey, now
   if (payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) return refuse('not-yet-valid')
   if (payload.ws !== hostKey.organizationId) return refuse('wrong-organization')
   if (payload.hgen !== hostKey.generation) return refuse('stale-generation')
+  const { role, view } = payload
+  if (role === 'view-as' || view !== undefined) {
+    if (role !== 'view-as' || view === undefined || payload.ephemeral !== undefined) return refuse('malformed')
+    return {
+      ok: true,
+      view: { kind: 'tenant-view', tenantId: payload.ws, viewId: view.id, adminId: String(payload.uid), personId: String(view.person) },
+    }
+  }
   return {
     ok: true,
     assertion: {
       userId: payload.uid,
       username: payload.username,
       organizationId: payload.ws,
-      role: payload.role,
+      role,
       issuedAt: payload.iat,
       expiresAt: payload.exp,
       ephemeral: payload.ephemeral,

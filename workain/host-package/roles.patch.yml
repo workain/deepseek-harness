@@ -35,6 +35,8 @@
       name: '@deepseek-ai/dsh-workain-identity'
       config:
         keyFile: !!js dshHomePath('.workain', 'identity.key')
+        # harness-control#2938: asked before anything of a view is shown. Unset, no view is admitted.
+        hcUrl: !!js process.env.WORKAIN_HC_URL
     - id: workain-org-scope
       name: '@deepseek-ai/dsh-workain-org-scope'
       config:

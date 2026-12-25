@@ -4,7 +4,8 @@
  * Registers the Host's principal resolver. Every HTTP request and WebSocket upgrade must carry
  * `X-Workain-Assertion`, minted per request by the harness-control gateway and forwarded by the
  * front door. The resolver verifies it against this launch's key and admits the caller as a
- * `tenant` principal whose role comes from the assertion; anything else is refused 401. No human is
+ * `tenant` principal whose role comes from the assertion, or as a `tenant-view` principal when an admin
+ * looks at a person's work (`views.ts`); anything else is refused 401. No human is
  * ever admitted as the Host owner: the owner principal stays reserved for in-process Host code.
  *
  * ## Failure direction
@@ -39,6 +40,9 @@ import { membersReader } from './members.ts'
 import { personSinceReader } from './person-since.ts'
 import { People, type CurrentRole, type PersonRef } from './people.ts'
 import { POLICY_FILE } from './policy-file.ts'
+import { viewCheck } from './view-check.ts'
+import { viewKeyOf, type ViewPrincipal } from './view-principal.ts'
+import { VIEW_TICK_MS, Views, type WorkainViews } from './views.ts'
 import { observeWrittenMessages } from './written-messages.ts'
 
 export {
@@ -53,6 +57,9 @@ export {
   type HostKey,
   type VerifiedAssertion,
 } from './assertion.ts'
+export { viewKeyOf, viewOf, type ViewPrincipal } from './view-principal.ts'
+export type { ViewObject } from './view-check.ts'
+export type { WorkainViews } from './views.ts'
 export { MAX_REMEMBERED_PEOPLE, type CurrentRole, type PersonRef } from './people.ts'
 
 /** The header the front door sets from the gateway's answer; the proxy strips any client copy. */
@@ -101,6 +108,8 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** The organization this Host admits callers for; see {@link WorkainIdentity}. */
     workainIdentity: WorkainIdentity
+    /** What harness-control said yes to in each open view. Absent when this Host cannot ask; it then admits no view. */
+    workainViews: WorkainViews
   }
 }
 
@@ -117,10 +126,15 @@ export interface Config {
   readonly membersSettleMs?: number
   /** How long a connection lasts without a new assertion for its person, in milliseconds. Default: 15 minutes. */
   readonly maxUnconfirmedMs?: number
+  /** harness-control base URL, asked about every view. Without it no view is admitted. */
+  readonly hcUrl?: string
 }
 
 /** The configuration after the schema supplied every default. */
-type ResolvedConfig = Required<Config>
+type ResolvedConfig = Required<Omit<Config, 'hcUrl'>> & Pick<Config, 'hcUrl'>
+
+/** Longest time one question about a view may take. Two fit into the life of a yes. */
+const VIEW_CHECK_TIMEOUT_MS = 4000
 
 /** Longest delay Node's timers take. */
 const MAX_TIMER_MS = 2_147_483_647
@@ -130,6 +144,7 @@ export const Config: z<Config> = z.object({
   accessCheckMs: z.natural().min(1).max(MAX_TIMER_MS).default(1000),
   membersSettleMs: z.natural().default(5000),
   maxUnconfirmedMs: z.natural().min(1).default(15 * 60 * 1000),
+  hcUrl: z.string(),
 })
 
 /**
@@ -165,6 +180,8 @@ function header(headers: ConnectionTrustRequest['headers'], name: string): strin
  * @param onVerified - observer of each admitted assertion, with the role it was admitted with and how long ago the
  *   request says its page was used, in milliseconds.
  * @param decide - the role to admit a verified assertion with, or `undefined` to refuse it.
+ * @param requested - told of each request in a view; without it every view is refused. None of the other observers
+ *   hears of a view, so it moves nobody's role or last-seen time.
  * @returns the resolver to register.
  */
 export function createResolver(
@@ -173,6 +190,7 @@ export function createResolver(
   onRefusal: (cause: string) => void = () => {},
   onVerified: (assertion: VerifiedAssertion, inputAgeMs: number | undefined) => void = () => {},
   decide: (assertion: VerifiedAssertion) => VerifiedAssertion['role'] | undefined = assertion => assertion.role,
+  requested?: (view: ViewPrincipal) => void,
 ): PeerPrincipalResolver {
   return (request) => {
     if (hostKey === undefined) {
@@ -183,6 +201,14 @@ export function createResolver(
     if (!result.ok) {
       onRefusal(result.refusal)
       return { rejection: 401 }
+    }
+    if ('view' in result) {
+      if (requested === undefined) {
+        onRefusal('views-unavailable')
+        return { rejection: 401 }
+      }
+      requested(result.view)
+      return { principal: result.view, peerKey: viewKeyOf(result.view) }
     }
     const role = decide(result.assertion)
     if (role === undefined) {
@@ -240,6 +266,8 @@ export function apply(ctx: Context, config: Config): void {
       personSinceReader(join(directory, POLICY_FILE), (cause) => {
         ctx.logger.warn(`workain-identity: the agent policy file is ${cause}; the last good personSince stays in use`)
       }), () => Date.now())
+  // Before `workainIdentity`: what waits for that one reads this one when it starts.
+  const views = hostKey === undefined ? undefined : provideViews(ctx, config as ResolvedConfig, hostKey)
   // Frozen, so no other plugin replaces an answer by accident. In-process code is trusted; this is no boundary.
   ctx.provide('workainIdentity', Object.freeze({
     organizationId: hostKey?.organizationId,
@@ -251,9 +279,39 @@ export function apply(ctx: Context, config: Config): void {
     const access = hostKey === undefined ? undefined : watchAccess(scope, config as ResolvedConfig, hostKey.organizationId)
     const resolver = createResolver(hostKey, () => Math.floor(Date.now() / 1000), (cause) => {
       scope.logger.debug(`workain-identity: refused a request (${cause})`)
-    }, (assertion, inputAgeMs) => { people?.verified(assertion, inputAgeMs) }, access && (assertion => access.admit(assertion)))
+    }, (assertion, inputAgeMs) => { people?.verified(assertion, inputAgeMs) }, access && (assertion => access.admit(assertion)),
+    views && ((view) => { views.requested(view) }))
     scope.effect(() => scope.connection.registerPrincipalResolver(resolver), 'workain-identity: principal resolver')
   })
+}
+
+/** Provide `workainViews`, for as long as `ctx` lives; nothing without a harness-control URL. */
+function provideViews(ctx: Context, config: ResolvedConfig, hostKey: HostKey): Views | undefined {
+  if (config.hcUrl === undefined || config.hcUrl === '') return undefined
+  const lifetime = new AbortController()
+  const views = new Views({
+    check: viewCheck({
+      baseUrl: config.hcUrl,
+      hostKey,
+      timeoutMs: VIEW_CHECK_TIMEOUT_MS,
+      signal: lifetime.signal,
+      onRefusal: (cause) => { ctx.logger.debug(`workain-identity: no yes for a view (${cause})`) },
+    }),
+    end: (key) => { ctx.connection.endPeers(({ peerKey }) => peerKey === key, { transfers: 'end' }) },
+    elapsed: () => performance.now(),
+    every: (run) => {
+      const timer = setInterval(run, VIEW_TICK_MS)
+      timer.unref()
+      return () => { clearInterval(timer) }
+    },
+    maxIdleMs: config.maxUnconfirmedMs,
+  })
+  ctx.effect(() => () => {
+    lifetime.abort()
+    views.dispose()
+  }, 'workain-identity: views')
+  ctx.provide('workainViews', views)
+  return views
 }
 
 /** End the connections of people who lost access or got another role, for as long as `scope` lives. */
