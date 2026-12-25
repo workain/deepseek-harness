@@ -21,6 +21,8 @@ import { flattenLineage } from './lineage.ts'
 // the 'title' projection key this manager projects into list rows (and any
 // useProjection('title') consumer reads). Zero value imports by construction.
 import type {} from '@deepseek-ai/dsh-session-title/client'
+// Type-only: declares the 'remote-access/denied' error code that failList() reads.
+import type {} from '@deepseek-ai/dsh-api-remote-access/types'
 import { Notifier } from './notifier.ts'
 import { ProjectionValueStore } from './projection-store.ts'
 import { Session } from './session.ts'
