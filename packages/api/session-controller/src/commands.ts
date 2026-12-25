@@ -164,6 +164,7 @@ export class SessionCommandController {
       }
     }
     const cwd = workspace?.path ?? request.cwd ?? this.defaultCwd
+    const presetIsDefault = request.agentPreset !== undefined && request.agentPresetIsDefault === true
     let created: ApiSessionCreated
     try {
       await admitSessionDirectory(this.ctx, { cwd, defaultCwd: this.defaultCwd })
@@ -174,9 +175,9 @@ export class SessionCommandController {
         reusable: sessionId => !this.ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
           && (workspace === undefined || workspace.sessionIds.includes(sessionId)),
         ...(caller === undefined ? {} : {
-          admitReuse: source => policy?.reuse(source, caller, request.agentPreset),
+          admitReuse: source => policy?.reuse(source, caller, request.agentPreset, presetIsDefault),
           ...(policy === undefined || workspace === undefined ? {} : {
-            alternatives: () => this.ownBlanks(policy, caller, workspace, request),
+            alternatives: () => this.ownBlanks(policy, caller, workspace, request, presetIsDefault),
           }),
         }),
       })
@@ -185,7 +186,7 @@ export class SessionCommandController {
     }
     const sessionId = created.agent.id
     if (caller !== undefined && created.reused === undefined) {
-      await this.recordStart(created.agent.session, caller, policy)
+      await this.recordStart(created.agent.session, caller, policy, presetIsDefault)
     }
     if (workspace !== undefined) {
       try {
@@ -210,10 +211,11 @@ export class SessionCommandController {
     caller: Principal,
     workspace: Workspace,
     request: SessionCreateRequest,
+    presetIsDefault: boolean,
   ): Promise<readonly SessionId[]> {
     const archived = this.ctx.workspaceRegistry.archivedSessionIds
     const members = workspace.sessionIds.filter(id => !archived.includes(id))
-    return (await policy.own(caller, members, request.agentPreset)).filter(id => this.ctx.remoteAccess.decide({
+    return (await policy.own(caller, members, request.agentPreset, presetIsDefault)).filter(id => this.ctx.remoteAccess.decide({
       principal: caller,
       action: 'session/create',
       resources: [{ kind: 'workspace', id: workspace.id }, { kind: 'session', id }],
@@ -222,10 +224,12 @@ export class SessionCommandController {
   }
 
   /** Record who started a new Session. A Session without the record is nobody's, so a failure only costs its reuse. */
-  private async recordStart(session: Session, caller: Principal, policy: BlankSessionPolicy | undefined): Promise<void> {
+  private async recordStart(
+    session: Session, caller: Principal, policy: BlankSessionPolicy | undefined, presetIsDefault: boolean,
+  ): Promise<void> {
     try {
       if (policy === undefined) throw new Error('no policy for empty Sessions is mounted')
-      policy.started(session, caller, await this.agents.defaultPreset())
+      policy.started(session, caller, await this.agents.defaultPreset(), presetIsDefault)
     } catch (error) {
       this.ctx.logger.warn(`api-session: who started session "${session.id}" is not recorded, so nobody reuses it while it is empty: ${String(error)}`)
     }

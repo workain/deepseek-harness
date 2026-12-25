@@ -33,7 +33,7 @@ const ORG = '7'
 const ADMIN: TenantPrincipal = { kind: 'tenant', tenantId: ORG, subjectId: 'person-a', roles: ['tenant-admin'] }
 const MEMBER: TenantPrincipal = { kind: 'tenant', tenantId: ORG, subjectId: 'person-b', roles: ['tenant-member'] }
 const OWNER: Principal = { kind: 'owner' }
-const PRESETS = ['standard', 'accountant', 'broken']
+const PRESETS = ['standard', 'accountant', 'lawyer', 'broken']
 
 const contexts: Context[] = []
 const folders: string[] = []
@@ -97,6 +97,11 @@ async function host({ listPrepared, organization = true, plugin = organization, 
   const unreadable = new Set<SessionId>()
   const persistence = testSessionPersistence(ctx, {
     list: async () => [...stored.values()].map(record => record.header),
+    // As with a real file, a log that has grown has another revision, so a copy read earlier is not used again.
+    stat: async (id: SessionId) => {
+      const record = stored.get(id)
+      return record === undefined ? undefined : { header: record.header, revision: `test:${id}:${record.events.length}` as never }
+    },
     inspect: async (id: SessionId) => {
       const record = stored.get(id)
       if (record === undefined) return undefined
@@ -489,6 +494,152 @@ describe('prepared sessions while they are listed', () => {
   })
 })
 
+/** The mode of the folder, as a caller of the session controller names it for a person who named none. */
+const folder = (agentPreset: string) => ({ agentPreset, agentPresetIsDefault: true })
+
+const STATES = ['awake', 'asleep', 'after a restart'] as const
+
+describe.each(STATES)('the mode of the folder and an empty session that is %s', (state) => {
+  type Test = Awaited<ReturnType<typeof host>>
+  const settle = async (test: Test, ...ids: SessionId[]): Promise<Test> => {
+    if (state === 'awake') return test
+    if (state === 'after a restart') return test.restart()
+    for (const id of ids) await test.sleep(id)
+    return test
+  }
+  const select = (test: Test, id: SessionId, mode: string) => {
+    test.live(id).append('agent-preset/selected', { agentPreset: mode })
+  }
+
+  it.each([
+    ['nobody chose anything', undefined, undefined, 'accountant', 'accountant'],
+    ['the person chose another mode', 'lawyer', undefined, 'accountant', 'lawyer'],
+    ['the person chose the standard mode', 'standard', undefined, 'accountant', 'standard'],
+    ['the person chose the mode of the folder, which changed later', 'accountant', undefined, 'lawyer', 'accountant'],
+    ['the person gave it a title', undefined, 'Annual accounts', 'accountant', 'accountant'],
+    ['the person gave it a title and the folder changed', undefined, 'Annual accounts', 'lawyer', 'accountant'],
+    ['the folder changed', undefined, undefined, 'lawyer', 'lawyer'],
+  ])('gives the person the same session back: %s', async (_what, chosen, title, next, expected) => {
+    let test = await host()
+    const mine = (await test.create(MEMBER, folder('accountant'))).sessionId
+    if (chosen !== undefined) select(test, mine, chosen)
+    if (title !== undefined) test.title(mine, title)
+    test = await settle(test, mine)
+    expect(await test.create(MEMBER, { sessionId: mine, ...folder(next) })).toEqual({ sessionId: mine, agentPreset: expected })
+    expect(test.modeOf(mine)).toBe(expected)
+    expect(test.workspace.sessionIds).toEqual([mine])
+  })
+
+  it('moves an untouched one again with every change of the folder', async () => {
+    let test = await host()
+    const mine = (await test.create(MEMBER, folder('accountant'))).sessionId
+    for (const mode of ['lawyer', 'standard', 'accountant']) {
+      test = await settle(test, mine)
+      expect(await test.create(MEMBER, { sessionId: mine, ...folder(mode) })).toEqual({ sessionId: mine, agentPreset: mode })
+    }
+    select(test, mine, 'lawyer')
+    test = await settle(test, mine)
+    expect((await test.create(MEMBER, { sessionId: mine, ...folder('standard') })).agentPreset).toBe('lawyer')
+  })
+
+  it('moves an untouched one that started before the folder had a mode', async () => {
+    let test = await host()
+    const mine = (await test.create(MEMBER)).sessionId
+    test = await settle(test, mine)
+    expect(await test.create(MEMBER, { sessionId: mine, ...folder('lawyer') })).toEqual({ sessionId: mine, agentPreset: 'lawyer' })
+  })
+
+  it('keeps the mode when the folder has none any more', async () => {
+    let test = await host()
+    const mine = (await test.create(MEMBER, folder('accountant'))).sessionId
+    test = await settle(test, mine)
+    expect(await test.create(MEMBER, { sessionId: mine })).toEqual({ sessionId: mine, agentPreset: 'accountant' })
+  })
+
+  it('takes a mode that a request without the mark names for the choice of a person', async () => {
+    let test = await host()
+    const mine = (await test.create(MEMBER, { agentPreset: 'lawyer' })).sessionId
+    test = await settle(test, mine)
+    expect((await test.create(MEMBER, { sessionId: mine, ...folder('accountant') }))).toEqual({ sessionId: mine, agentPreset: 'lawyer' })
+    test = await settle(test, mine)
+    const other = await test.create(MEMBER, { sessionId: mine, agentPreset: 'accountant' })
+    expect(other.sessionId).not.toBe(mine)
+    expect(other.agentPreset).toBe('accountant')
+  })
+
+  it('gives nobody the session of another person, and each their own', async () => {
+    let test = await host()
+    const theirs = (await test.create(ADMIN, folder('accountant'))).sessionId
+    const mine = (await test.create(MEMBER, { sessionId: theirs, ...folder('accountant') })).sessionId
+    expect(mine).not.toBe(theirs)
+    select(test, mine, 'lawyer')
+    test = await settle(test, theirs, mine)
+    expect(await test.create(MEMBER, { sessionId: theirs, ...folder('standard') })).toEqual({ sessionId: mine, agentPreset: 'lawyer' })
+    expect(await test.create(ADMIN, { sessionId: mine, ...folder('standard') })).toEqual({ sessionId: theirs, agentPreset: 'standard' })
+  })
+
+  it('answers as without the mark while prepared sessions are listed', async () => {
+    const outcome = async (mark: boolean, chosen: string | undefined, title: boolean, next: string) => {
+      const mode = (agentPreset: string) => mark ? folder(agentPreset) : { agentPreset }
+      let test = await host({ listPrepared: true })
+      const mine = (await test.create(MEMBER, mode('accountant'))).sessionId
+      if (chosen !== undefined) select(test, mine, chosen)
+      if (title) test.title(mine, 'Annual accounts')
+      test = await settle(test, mine)
+      const again = await test.create(MEMBER, { sessionId: mine, ...mode(next) })
+      return [again.sessionId === mine, again.agentPreset]
+    }
+    for (const [chosen, title, next, expected] of [
+      [undefined, false, 'accountant', [true, 'accountant']],
+      ['lawyer', false, 'accountant', [false, 'accountant']],
+      ['standard', false, 'accountant', [true, 'accountant']],
+      [undefined, true, 'accountant', [false, 'accountant']],
+      [undefined, false, 'lawyer', [false, 'lawyer']],
+    ] as const) {
+      expect(await outcome(false, chosen, title, next)).toEqual(expected)
+      expect(await outcome(true, chosen, title, next)).toEqual(expected)
+    }
+  })
+})
+
+describe('the mode of the folder', () => {
+  it('starts a new session in it when the kept mode is gone', async () => {
+    const test = await host()
+    const mine = (await test.create(MEMBER, { agentPreset: 'lawyer' })).sessionId
+    test.roster.removed.add('lawyer')
+    const next = await test.create(MEMBER, { sessionId: mine, ...folder('accountant') })
+    expect(next.sessionId).not.toBe(mine)
+    expect(next.agentPreset).toBe('accountant')
+  })
+
+  it('means nothing without a mode', async () => {
+    const test = await host()
+    const mine = (await test.create(MEMBER, { agentPresetIsDefault: true })).sessionId
+    expect(test.live(mine).snapshotEvents().map(event => event.type)).not.toContain(OrgScope.DEFAULT_MODE_RECORD)
+    test.live(mine).append('agent-preset/selected', { agentPreset: 'lawyer' })
+    expect(await test.create(MEMBER, { sessionId: mine, agentPresetIsDefault: true })).toEqual({ sessionId: mine, agentPreset: 'lawyer' })
+  })
+
+  it('gives the session back and says so once when the reason of the move cannot be recorded', async () => {
+    const test = await host()
+    const mine = (await test.create(MEMBER, folder('accountant'))).sessionId
+    const { reuse } = test.ctx.blankSessionPolicy
+    vi.spyOn(test.ctx.blankSessionPolicy, 'reuse').mockImplementation((...args) => {
+      const allowed = reuse(...args)
+      return allowed === undefined ? undefined : { ...allowed, presetChanged: () => { throw new Error('disk full') } }
+    })
+    expect(await test.create(MEMBER, { sessionId: mine, ...folder('lawyer') })).toEqual({ sessionId: mine, agentPreset: 'lawyer' })
+    expect(test.warn.mock.calls.filter(([text]) => String(text).includes('is not recorded'))).toHaveLength(1)
+  })
+
+  it('changes nothing for the owner of a Host without an organization', async () => {
+    const test = await host({ organization: false })
+    const first = await test.create(OWNER, { agentPreset: 'lawyer' })
+    expect(await test.create(OWNER, { sessionId: first.sessionId, ...folder('accountant') })).toEqual({ sessionId: first.sessionId, agentPreset: 'accountant' })
+    expect(test.live(first.sessionId).snapshotEvents().map(event => event.type)).toEqual(['agent-preset/selected'])
+  })
+})
+
 describe('other Hosts', () => {
   it('reuse an empty session as before without an organization', async () => {
     const test = await host({ organization: false })
@@ -520,6 +671,15 @@ describe('the record', () => {
     expect(fold(record(0, good), record(1, { ...good, subjectId: 'person-b' })).startedBy).toEqual(good)
   })
 
+  it('of a default mode counts only when it is whole and names the mode the session runs', () => {
+    const definition = OrgScope.emptySessionProjection(false)
+    const record = (seq: number, data: unknown) => ({ type: OrgScope.DEFAULT_MODE_RECORD, seq, time: 1, data, ignorable: true }) as unknown as SessionEvent
+    const start = definition.init({ agentPreset: 'standard' } as SessionHeader, SessionLogOffset(0))
+    expect(definition.apply(start, record(0, { mode: 'standard' })).modeFrom).toBe('default')
+    expect(definition.apply(start, record(0, { mode: 'lawyer' }))).toBe(start)
+    expect(definition.apply(start, record(0, { mode: 7 }))).toBe(start)
+  })
+
   it('changes no more once the session has started', () => {
     const definition = OrgScope.emptySessionProjection(true)
     const event = (seq: number, type: string, data: unknown) => ({ type, seq, time: 1, data }) as unknown as SessionEvent
@@ -531,17 +691,19 @@ describe('the record', () => {
   })
 
   it('names no default mode on a Host without modes, so a mode alone prepares nothing', () => {
-    const state = { inheritedEventCount: 0, empty: true, startedBy: { tenantId: ORG, subjectId: 'x', defaultMode: null }, mode: null, titled: false }
-    expect(OrgScope.reuseOf(state, true, undefined, true)).toEqual({})
-    expect(OrgScope.reuseOf(state, true, 'accountant', true)).toEqual({ agentPreset: 'accountant' })
-    expect(OrgScope.reuseOf({ ...state, titled: true }, true, undefined, false)).toEqual({})
+    const state = { inheritedEventCount: 0, empty: true, startedBy: { tenantId: ORG, subjectId: 'x', defaultMode: null }, mode: null, modeFrom: 'start' as const, titled: false }
+    expect(OrgScope.reuseOf(state, true, undefined, true, false)).toEqual({})
+    expect(OrgScope.reuseOf(state, true, 'accountant', true, false)).toEqual({ agentPreset: 'accountant' })
+    expect(OrgScope.reuseOf({ ...state, titled: true }, true, undefined, false, false)).toEqual({})
+    expect(OrgScope.reuseOf({ ...state, titled: true }, true, 'accountant', false, true)).toEqual({})
+    expect(OrgScope.reuseOf(state, true, 'accountant', false, true)).toEqual({ agentPreset: 'accountant' })
   })
 
   it('refuses a caller who is no person of an organization', async () => {
     const test = await host()
     const session = await test.create(ADMIN)
     const guest = { kind: 'share-viewer' } as unknown as Principal
-    expect(() => { test.ctx.blankSessionPolicy.started(test.live(session.sessionId), guest, undefined) }).toThrow(/no person/)
+    expect(() => { test.ctx.blankSessionPolicy.started(test.live(session.sessionId), guest, undefined, false) }).toThrow(/no person/)
     expect(test.ctx.blankSessionPolicy.callerKey(guest)).toBe('')
   })
 })
