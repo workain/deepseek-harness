@@ -275,6 +275,19 @@ jobs:
             --outputFile.json="$RUNNER_TEMP/built-lib.json" packages/api/remotes/tests/built-lib.e2e.ts
           node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("passed",r.numPassedTests,"of",r.numTotalTests);process.exit(r.numTotalTests>0&&r.numPassedTests===r.numTotalTests?0:1)' "$RUNNER_TEMP/built-lib.json"
 
+      # Two browser scenarios against the web app built above: Markdown images and context menus. A skipped test
+      # counts as a failure here too.
+      - name: Browser scenarios of the built web app
+        timeout-minutes: 20
+        env:
+          DSH_SNAPSHOT: replay
+        run: |
+          set -euo pipefail
+          pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium
+          pnpm exec vitest run --config vitest.web.config.ts --retry=0 --reporter=default --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/web-scenarios.json" apps/web/tests/markdown-images.e2e.ts apps/web/tests/context-menus.e2e.ts
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("passed",r.numPassedTests,"of",r.numTotalTests);process.exit(r.numTotalTests>0&&r.numPassedTests===r.numTotalTests?0:1)' "$RUNNER_TEMP/web-scenarios.json"
+
       - name: Publish GitHub prerelease
         if: ${{ github.event_name == 'push' || inputs.publish_release }}
         env:
