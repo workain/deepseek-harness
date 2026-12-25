@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent/types'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-file-upload/client'
+import { resubscribeBackoff } from '@deepseek-ai/dsh-api-gateway/client'
 import { typertOwnedValue } from '@deepseek-ai/dsh-typert-protocol'
 import { createSessionControlStream } from './transport.ts'
 import { ClientSessions } from './sessions/service.ts'
@@ -128,6 +129,8 @@ export function apply(ctx: Context): void {
   const control = createSessionControlStream(remotes, {
     accept: (frame) => { sessions.handleControlFrame(frame) },
     failed: (error) => { console.error('[session-controller] control stream failed:', error) },
+    // A Host that has just started refuses until it knows what this Peer may see.
+    resubscribeDelayMs: resubscribeBackoff(),
   })
   const connected = (): void => {
     if (connection.generation.getSnapshot() === undefined) return

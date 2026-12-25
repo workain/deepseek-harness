@@ -8,7 +8,7 @@ import { ok, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
 import { createClientTest, type TestClient, webApp } from '@deepseek-ai/dsh-client-test-runtime/src/assembly/index.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import { isTypertOwnedValue } from '@deepseek-ai/dsh-typert-protocol'
+import { isTypertOwnedValue, RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, vi, type MockInstance } from 'vitest'
 import { ClientSessions } from '../src/client/sessions/service.ts'
 import type { SessionListValue } from '../src/types.ts'
@@ -198,5 +198,16 @@ describe('Session Controller Client apply', () => {
     hostBack.resolve(undefined)
     await vi.waitFor(() => { expect(baselines(accept)).toBe(2) })
     expect(client.connection.generation.getSnapshot()).toMatchObject({ id: 2 })
+  })
+
+  // harness-control#3002: a Host that has just started refuses every call of a page until it has read its workspaces.
+  it('opens the control stream again after a refusal', async ({ mock, start }) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const accept = vi.spyOn(ClientSessions.prototype, 'handleControlFrame')
+    await start()
+    await vi.waitFor(() => { expect(baselines(accept)).toBe(1) })
+    mock.streams.fail(CONTROL, new RemoteError('remote-access/denied', 'refused', { action: CONTROL, reason: 'tenant-scope-stale' }))
+    await vi.waitFor(() => { expect(baselines(accept)).toBe(2) }, { timeout: 5_000 })
+    expect(mock.log.streams(CONTROL)).toHaveLength(2)
   })
 })
