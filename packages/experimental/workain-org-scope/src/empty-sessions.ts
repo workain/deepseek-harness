@@ -16,7 +16,8 @@
  * @module @deepseek-ai/dsh-workain-org-scope/src/empty-sessions
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type { BlankSessionPolicy, BlankSessionReuse } from '@deepseek-ai/dsh-api-session-controller'
 import type { Principal } from '@deepseek-ai/dsh-typert-protocol'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session'
