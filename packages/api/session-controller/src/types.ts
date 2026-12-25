@@ -21,6 +21,11 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     /** Persisted facts used to summarize a Session without activating it. */
     sessionListMetadata: SessionListMetadata
     /**
+     * Whether the Session tree lists this Session although it is empty, decided by a Host that serves several people.
+     * Absent on every other Host, where an empty Session shows only while it is open.
+     */
+    listedWhileEmpty: boolean
+    /**
      * Image-intake limits enforced by the Session prompt endpoint. Boot
      * constant, excluded from Session summary payloads: every Session shares
      * it, so a list row would repeat one host-wide fact.

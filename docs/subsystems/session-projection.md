@@ -271,6 +271,15 @@ The persisted projection cache service. Opens the `session_projcache` domain at 
 cachedSnapshot( meta: SessionHeader, keys?: ProjectionKeySelection, ): ProjectionSnapshot | undefined
 
 /**
+ * The zero-I/O read of one unit's stored state, for the owner of that unit: what {@link cachedSnapshot} is for client
+ * views, including the staleness it describes. The definition witnesses the ownership, since only its owner holds it.
+ * @param meta - the listed session's header (identity witness; no log read).
+ * @param definition - the unit whose state is read.
+ * @returns the state, or `undefined` when no row of this lifecycle, unit version and schema is stored.
+ */
+cachedState<S>( meta: SessionHeader, definition: Pick<ProjectionDefinition<string, S>, 'key' | 'stateVersion' | 'stateSchema'>, ): S | undefined
+
+/**
  * Read only a predecessor checkpoint's title as a zero-I/O listing hint.
  *
  * The authoritative Session header supplies the lifecycle identity. A cache
