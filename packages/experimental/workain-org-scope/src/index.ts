@@ -91,7 +91,12 @@ export { VETTED_ROUTE_OVERLAY } from './vetted-routes.ts'
 
 /** The part of the core's `workspaceChanges` service a view needs, which not every Host mounts. */
 interface ChangeSummaries {
-  summary(sessionId: string, seq: number): { readonly files: readonly { readonly path: string }[] } | undefined
+  summary(sessionId: string, seq: number): { readonly files: readonly { readonly path: string; readonly oldPath?: string }[] } | undefined
+}
+
+/** The part of the core's `jobs` service a view needs, which not every Host mounts. */
+interface JobOwners {
+  get(jobId: string, sessionId: string): { readonly owner?: string }
 }
 
 /** Deployment configuration. */
@@ -329,6 +334,7 @@ export function apply(ctx: Context, config: Config): void {
     views,
     sessions: () => sessions,
     rootOf: (sessionId) => {
+      if (!startedBy.has(sessionId)) return sessions.has(sessionId) ? sessionId : undefined
       let root = sessionId
       const seen = new Set<string>()
       for (let parent = startedBy.get(root); parent !== undefined; parent = startedBy.get(root)) {
@@ -341,7 +347,16 @@ export function apply(ctx: Context, config: Config): void {
     workspaces: () => ctx.get('workspaceRegistry')?.list() ?? [],
     folderOf: sessionId => fileRootOf(ctx, sessionId),
     admitFile: admitFile(tenantId),
-    changedFile: (sessionId, seq, index) => (ctx.get('workspaceChanges') as ChangeSummaries | undefined)?.summary(sessionId, seq)?.files[index]?.path,
+    changedFile: (sessionId, seq, index) =>
+      (ctx.get('workspaceChanges') as ChangeSummaries | undefined)?.summary(sessionId, seq)?.files[index],
+    ownsJob: (sessionId, jobId) => {
+      try {
+        return (ctx.get('jobs') as JobOwners | undefined)?.get(jobId, sessionId).owner === sessionId
+      } catch {
+        // It throws for a job of another session and for one it does not know.
+        return false
+      }
+    },
   }
   const viewAdmission = viewHost && createViewAdmission(viewHost, path => routeGrantOf(path, pluginGrants()))
   ctx.inject(['connection'], (scope) => {

@@ -35,6 +35,7 @@ kind: "package-reference"
 | `allows(resource)` | 读访问本服务的 Context 上的 invocation，因此列表方法对每一项调用 `this.ctx.remoteAccess.allows(resource)`。不带参数判定该调用的端点 action 在该资源上是否被允许，每次判定都重新读取 binding。owner 与 Remote 调用之外恒为 true。 |
 | `prepare(request)` | 让该 kind 的 policy 为判定一次调用预先载入所需内容，例如来自 Host 之外的内容。Gateway 在 `decide()` 之前等待它完成，随后确认 Peer 仍然存活。policy 没有 `prepare()` 时返回 `undefined`；从不 reject：失败会记入日志，随后的判定即为拒绝。事件、快照与 `allows()` 的判定不经过它。 |
 | `passive()` | 当前 Remote 调用是否必须让休眠的 Session 保持休眠：即调用方 policy 的 `passive` 字段，与 `allows()` 一样通过 invocation 读取。此时 `session/follow` 忽略 `activate`。owner 与 Remote 调用之外为 false。 |
+| `narrow(principal, action, value)` | 让该 kind 的 policy 从已放行的调用或事件即将发送的值中去掉一部分，例如列表行的某些字段。Gateway 对调用结果、stream 的每一项以及转发事件的参数列表调用它。policy 没有 `narrow()` 时返回原值。policy 抛错时，调用以 `policy-failed` 失败，事件则不送达该接收方。owner 的值从不经过它。 |
 | `sameCaller(left, right)` | 两个 principal 是否指同一调用方，供只允许调用方修改自己所记录内容的 Host 代码使用。由该 kind 的 policy 通过可选的 `sameCaller()` 回答，它忽略角色、显示名等可能变化的字段；未提供时要求所有字段相等。kind 不同或 policy 抛错时为 false。 |
 | `snapshotFor(principal)` | 页面打开时的 baseline：owner 为 `{ type: 'baseline', owner: true }`，否则为该 principal 当前的 grant。 |
 | `follow(signal)` | Remote stream `remoteAccess/follow`：一个 `baseline`，之后是 `upsert` 与 `remove` 帧。owner 只收到 `{ type: 'baseline', owner: true }`。`signal` abort 或服务卸载时流结束，因此重载后的服务从新的 baseline 回答每个读者。 |
@@ -53,7 +54,7 @@ policy 作者必须把 `session/attachment` 视为整个附件存储的读取权
 
 `bindings()`、condition 或 `explain()` 抛错时，本次判定以 `policy-failed` 拒绝；计算快照时，`bindings()` 抛错即该 principal 没有 grant，condition 抛错即该 action 不放行。有问题的规则因此不会破坏共享的 `$events` 事件源、快照流或页面渲染。每次 `invalidate()` 以及每次 policy 注册或撤回之后，服务日志对每个 policy 只报告第一次失败；此后该 policy 的失败不再记录，直到下一次上述变化。
 
-转发事件按其转发条目的读取函数指明的资源（条目未声明时为 `global`）判定 action `event:<name>`，对非 owner 整条送达或整条不送，从不裁剪 payload。事件携带其声明的每个资源，因此读取函数返回 `undefined` 时该事件的资源非法，Gateway 不询问 `decide()`，不送达任何非 owner。一个事件至多指明一个资源，因此集合类变化走 follow 类流（`session/follow`、`session/control`、`workspace/follow`），由这些方法内联经 `allows()` 逐项判定。
+转发事件按其转发条目的读取函数指明的资源（条目未声明时为 `global`）判定 action `event:<name>`，对非 owner 整条送达或整条不送，除非该 kind 的 policy 通过 `narrow()` 去掉其参数的一部分。事件携带其声明的每个资源，因此读取函数返回 `undefined` 时该事件的资源非法，Gateway 不询问 `decide()`，不送达任何非 owner。一个事件至多指明一个资源，因此集合类变化走 follow 类流（`session/follow`、`session/control`、`workspace/follow`），由这些方法内联经 `allows()` 逐项判定。
 
 本服务经 `webserver/index-inject` 为 webServer 渲染的每个 index 加入名为 `REMOTE_ACCESS_SNAPSHOT_KEY`（`__DSH_REMOTE_ACCESS__`）的 `global` 行，值为该次渲染所代表 Peer 的 `snapshotFor(peer.principal)`：owner 的浏览器页面以 `{ type: 'baseline', owner: true }` 打开，为非 owner Peer 渲染的页面（例如在 owner Host 上渲染的 liveshare 读者页）以该读者的 grant 打开。Client 入口在挂载时读取该全局。
 

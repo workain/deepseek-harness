@@ -22,6 +22,7 @@ export type {
   ConnectionFetchMethod,
   ConnectionFetchHandler,
   ConnectionFetchAdmission,
+  ConnectionFetchAdmissionAnswer,
   ConnectionFetchAdmissionRequest,
   ConnectionFetchRoute,
   ConnectionIndexRequest,

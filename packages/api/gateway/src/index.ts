@@ -448,7 +448,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     }
 
     try {
-      return await Reflect.apply(prepared.method, prepared.receiver, prepared.args) as unknown
+      return this.narrowed(prepared, await Reflect.apply(prepared.method, prepared.receiver, prepared.args) as unknown)
     } catch (error) {
       if (prepared.invocation.signal.aborted) throw remoteCancelled(prepared.endpoint, error)
       throw error
@@ -456,6 +456,13 @@ export class TypertGatewayService extends Service implements TypertGateway {
       // A unary call's uplink is readable only while the method runs.
       await prepared.invocation.close()
     }
+  }
+
+  /** What the caller may see of one value the method produced. */
+  private narrowed({ descriptor, invocation: { peer: { principal } } }: PreparedInvocation, value: unknown): unknown {
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+    if (principal.kind === 'owner') return value
+    return this.ctx.remoteAccess.narrow(principal, `${descriptor.namespace}/${descriptor.method}`, value)
   }
 
   /**
@@ -498,7 +505,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
         { field: 'result' },
       )
     }
-    return cancellableStream(source, prepared.endpoint, prepared.invocation)
+    return cancellableStream(source, prepared.endpoint, prepared.invocation, value => this.narrowed(prepared, value))
   }
 
   private async dispatchRpc(
@@ -641,7 +648,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     let resources: readonly RemoteAccessResource[] | undefined
     for (const client of this.remoteEventClients.values()) {
       if (!client.answers) {
-        // A non-owner receives the whole notification or nothing: its resources decide, payloads are never trimmed,
+        // A non-owner's resources decide whether it receives the notification, its policy may leave parts out,
         // and a notification with invalid resources reaches no non-owner.
         if (!resolved) {
           resources = eventResources(frame.resources, frame.args)
@@ -649,6 +656,15 @@ export class TypertGatewayService extends Service implements TypertGateway {
         }
         if (resources === undefined) continue
         if (this.ctx.remoteAccess.decide({ principal: client.principal, action: `event:${frame.event}`, resources }).kind === 'deny') continue
+        let args: TypertRemoteEventFrame['args']
+        try {
+          args = this.ctx.remoteAccess.narrow(client.principal, `event:${frame.event}`, frame.args) as TypertRemoteEventFrame['args']
+        } catch {
+          // The service reported it; the recipient goes without this one.
+          continue
+        }
+        client.queue.push(args === frame.args ? wire : { ...wire, args })
+        continue
       }
       client.queue.push(wire)
     }
@@ -1387,6 +1403,7 @@ async function *cancellableStream(
   source: Iterable<unknown> | AsyncIterable<unknown>,
   endpoint: string,
   invocation: GatewayInvocation,
+  narrow: (value: unknown) => unknown,
 ): AsyncGenerator {
   const { signal } = invocation
   const asyncFactory: unknown = Reflect.get(source, Symbol.asyncIterator)
@@ -1409,7 +1426,7 @@ async function *cancellableStream(
       const next = await Promise.race([Promise.resolve(iterator.next()), aborted])
       rejectAbort = undefined
       if (next.done === true) return
-      yield next.value
+      yield narrow(next.value)
     }
   } finally {
     rejectAbort = undefined

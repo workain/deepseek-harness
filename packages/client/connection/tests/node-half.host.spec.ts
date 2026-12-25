@@ -1093,6 +1093,24 @@ describe('multi-tenant principal resolver', () => {
       await removeRoute()
     } finally { await dispose() }
   })
+
+  it('lets no cache keep a response that was admitted with no-store, and opens nothing for an unknown answer', async () => {
+    const { connection, dispose } = await mounted()
+    try {
+      connection.fetch.register({
+        path: '/api/admission.cache', methods: ['GET'], requestBody: 'buffered',
+        fetch: () => Promise.resolve(new Response('ok', { status: 203, headers: { 'cache-control': 'private, max-age=31536000, immutable', 'x-kept': 'yes' } })),
+      })
+      connection.fetch.registerAdmission(({ url }) => (url.search === '?view' ? 'no-store' : url.search === '?person' ? true : undefined) as boolean)
+      const tenant = connection.createPeer({ principal: { kind: 'test-tenant', tenant: 'a' } })
+      const get = (query: string) => connection.createSharedFetchHandler('/api')
+        .fetch(new Request(`http://localhost/api/admission.cache${query}`), tenant)
+      const view = await get('?view')
+      expect([view.status, view.headers.get('cache-control'), view.headers.get('x-kept'), await view.text()]).toEqual([203, 'no-store', 'yes', 'ok'])
+      expect((await get('?person')).headers.get('cache-control')).toContain('immutable')
+      expect((await get('?other')).status).toBe(403)
+    } finally { await dispose() }
+  })
 })
 
 // harness-control#2443 N1: this file's process was launched WITHOUT the tenant-admission marker, so

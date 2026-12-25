@@ -470,11 +470,13 @@ function isBinary(capture: Capture): boolean {
   return capture.kind === 'file' && capture.binary
 }
 
-interface Counts { added: number; deleted: number; binary: boolean; oversized?: boolean }
+/** `oldPath` is relative to the root, as git lists it. */
+interface Counts { added: number; deleted: number; binary: boolean; oversized?: boolean; oldPath?: string }
 
 function changedFile({ cwd, home }: Paths, root: string, absolute: string, counts: Counts): WorkspaceChangedFile {
   return {
     path: durablePathOf(absolute, cwd),
+    ...counts.oldPath === undefined ? {} : { oldPath: durablePathOf(resolve(root, counts.oldPath), cwd) },
     display: displayPathOf(absolute, cwd, root, home),
     added: counts.added,
     deleted: counts.deleted,

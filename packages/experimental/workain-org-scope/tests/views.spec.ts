@@ -14,7 +14,7 @@ import { collectRouteGrants, parseRouteDeclaration } from '../src/route-grants.t
 import { CORE_ROUTE_GRANTS, routeGrantOf } from '../src/routes.ts'
 import { isSecretPath } from '../src/secret-paths.ts'
 import { VETTED_ROUTE_OVERLAY } from '../src/vetted-routes.ts'
-import { createViewAdmission, VIEW_REFUSED_READS, VIEW_ROLES, viewPolicy, type ViewHost } from '../src/views.ts'
+import { createViewAdmission, ROW_PROJECTIONS, VIEW_REFUSED_READS, VIEW_ROLES, viewPolicy, type ViewHost } from '../src/views.ts'
 import { remoteEndpoints } from './remote-endpoints.ts'
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
@@ -55,7 +55,11 @@ function rig() {
     workspaces: () => [{ id: 'w1', sessionIds: ['foreign', 'own'] }, { id: 'w2', sessionIds: ['foreign'] }],
     folderOf: id => id === 'own' ? join(base, 'ws') : id === 'foreign' ? join(base, 'other') : undefined,
     admitFile: path => !path.includes('home'),
-    changedFile: (_id, seq, index) => seq === 4 ? ['src/a.ts', '.env', '../x/id_rsa'][index] : undefined,
+    changedFile: (_id, seq, index) => seq === 4 ? [
+      { path: 'src/a.ts' }, { path: '.env' }, { path: '../x/id_rsa' },
+      { path: 'example.ini', oldPath: 'credentials.ini' }, { path: 'src/b.ts', oldPath: 'src/a.ts' },
+    ][index] : undefined,
+    ownsJob: (sessionId, jobId) => jobId === `job-of-${sessionId}`,
   }
   const policy = viewPolicy(host)
   /** Decide as `remoteAccess.decide()` does. */
@@ -86,7 +90,10 @@ function rig() {
   const admission = createViewAdmission(host, path => routeGrantOf(path, plugins))
   const admit = async (target: string, method = 'GET', principal: object = VIEW) => {
     const url = new URL(target, 'http://dsh.internal')
-    return await admission({ path: url.pathname, method, url, peer: { principal } } as unknown as ConnectionFetchAdmissionRequest)
+    const answer = await admission({ path: url.pathname, method, url, peer: { principal } } as unknown as ConnectionFetchAdmissionRequest)
+    // What a view reads is never kept by a cache.
+    expect(answer).not.toBe(true)
+    return answer === 'no-store'
   }
   return { state, policy, decide, call, admit, plugins }
 }
@@ -145,7 +152,7 @@ describe('the list', () => {
     const { plugins } = rig()
     const open = Object.entries({ ...CORE_ROUTE_GRANTS, ...plugins }).filter(([, grant]) => grant.view)
     expect(open.map(([path]) => path).sort()).toEqual([
-      '/api/changes.diff', '/api/changes.summary', '/api/dsh-board', '/api/dsh-board.tracker', '/api/file', '/api/present.host', '/api/workain-forge',
+      '/api/changes.diff', '/api/changes.summary', '/api/file', '/api/present.host',
     ])
     expect(open.filter(([, grant]) => grant.methods.includes('POST'))).toEqual([])
   })
@@ -219,6 +226,44 @@ describe('a call', () => {
   })
 })
 
+describe('what leaves the Host', () => {
+  const row = (sessionId: string, values: object) => ({ sessionId, running: true, projections: { kind: 'sequenced', asOfSeq: 9, values } })
+  const full = { title: 'a title', sessionListMetadata: { blank: false }, inbox: ['queued text'], userQuestions: ['q'], goal: 'g', newOne: 'x' }
+
+  it('is only the title and state of a session that is not opened, in the list and in events', async () => {
+    const { policy, call } = rig()
+    const names = { title: 'a title', sessionListMetadata: { blank: false } }
+    const list = { items: [row('own', full), row('child', full), row('second', full), row('unknown', full), row('second', { goal: 'g' }), { sessionId: 'own' }] }
+    expect(policy.narrow!(VIEW, 'session/list', list)).toEqual({ items: [
+      row('own', names), row('child', names), row('second', names), row('unknown', names), { sessionId: 'second', running: true }, { sessionId: 'own' },
+    ] })
+    expect(policy.narrow!(VIEW, 'event:api-session/added', [row('own', full)])).toEqual([row('own', names)])
+    // The value is shared with everybody else who gets it.
+    expect(list.items[0]).toEqual(row('own', full))
+    expect([...ROW_PROJECTIONS]).toEqual(['title', 'sessionListMetadata'])
+
+    await call('session/page', [session('own')])
+    expect(policy.narrow!(VIEW, 'session/list', { items: [row('own', full), row('child', full), row('second', full)] }))
+      .toEqual({ items: [row('own', full), row('child', full), row('second', names)] })
+    expect(policy.narrow!(VIEW, 'event:api-session/added', [row('own', full)])).toEqual([row('own', full)])
+  })
+
+  it('has no job without an owner', async () => {
+    const { policy, call } = rig()
+    const jobs = [{ id: 'a', owner: 'own' }, { id: 'b' }]
+    expect(policy.narrow!(VIEW, 'job/list', { type: 'rows', jobs })).toEqual({ type: 'rows', jobs: [jobs[0]] })
+    const read = (jobId: string) => call('job/follow', [session('own')], { request: { sessionId: 'own', jobId } })
+    expect(await read('job-of-own')).toBe('allow')
+    expect(await read('job-without-owner')).toBe('view-job-not-shown')
+    expect(await call('job/follow', [GLOBAL], { request: { jobId: 'job-without-owner' } })).toBe('no-allow')
+  })
+
+  it('is everything else as it is', () => {
+    const value = { any: 'thing' }
+    expect(rig().policy.narrow!(VIEW, 'session/page', value)).toBe(value)
+  })
+})
+
 describe('files', () => {
   it('shows content in the folder of the session, but not of files that hold secrets', async () => {
     const { call } = rig()
@@ -250,10 +295,12 @@ describe('files', () => {
     '.env', '.env.local', 'prod.env', 'a/.envrc', '.git/config', 'x/.AWS/anything', 'deploy/secrets/readme', '.npmrc', '.netrc', 'id_rsa', 'ID_ED25519',
     'server.key', 'cert.PEM', 'vault.kdbx', 'terraform.tfstate', 'credentials', 'credentials.json', '.credentials.yaml', 'aws-credentials', 'token',
     'api_token.txt', 'client.secret.yml', 'tokens.json', 'service-account-prod.json', 'client_secret_1.json', 'kubeconfig-dev', '.docker/config.json',
+    'terraform.tfstate.backup', 'prod.env.bak', 'server.key.bak', 'credentials.csv', 'auth.json', '.s3cfg', '.npmrc~', 'id_rsa.old',
   ])('takes %s for a secret', (path) => { expect(isSecretPath(path)).toBe(true) })
 
   it.each([
     '', 'README.md', 'src/token.ts', 'src/secrets.test.ts', 'id_rsa.pub', 'environment.md', 'docs/keyboard.md', 'tokenizer.json', 'gitignore', '.gitignore', 'package.json',
+    'notes.md.bak', 'auth.ts', 'data.csv', '.bak',
   ])('does not take %s for a secret', (path) => { expect(isSecretPath(path)).toBe(false) })
 })
 
@@ -272,6 +319,8 @@ describe('exact routes', () => {
     expect(await admit(`${file(`${base}/ws/notes.md`)}&path=x`)).toBe(false)
     const diff = (index: string) => admit(`/api/changes.diff?sessionId=child&seq=4&index=${index}`)
     expect(await Promise.all(['0', '1', '2', '9', '-1'].map(diff))).toEqual([true, false, false, false, false])
+    // A rename shows what the file held under its old name.
+    expect(await Promise.all(['3', '4'].map(diff))).toEqual([false, true])
     expect(await admit('/api/changes.diff?sessionId=own&seq=5&index=0')).toBe(false)
     expect(await admit('/api/present.host?sessionId=own&seq=1&index=0')).toBe(true)
     for (const path of ['/api/changes.summary', '/api/changes.diff', '/api/present.host']) expect(await admit(path), path).toBe(false)
@@ -283,10 +332,12 @@ describe('exact routes', () => {
     for (const id of ['foreign', 'unknown']) expect(await admit(`/api/changes.summary?sessionId=${id}&seq=1`)).toBe(false)
     expect(await admit('/api/changes.summary?sessionId=own&sessionId=foreign&seq=1')).toBe(false)
     expect(await admit('/api/present.host?sessionId=own', 'POST')).toBe(false)
-    expect(await admit('/api/dsh-board')).toBe(true)
-    expect(await admit('/api/dsh-board', 'GET', { kind: 'tenant', tenantId: '7', subjectId: '11', roles: ['tenant-admin'] })).toBe(false)
+    const own = '/api/changes.summary?sessionId=own&seq=4'
+    expect(await admit(own)).toBe(true)
+    expect(await admit(own, 'GET', { kind: 'tenant', tenantId: '7', subjectId: '11', roles: ['tenant-admin'] })).toBe(false)
+    for (const path of ['/api/dsh-board', '/api/dsh-board.tracker', '/api/workain-forge']) expect(await admit(path), path).toBe(false)
     state.open = false
-    expect(await admit('/api/dsh-board')).toBe(false)
+    expect(await admit(own)).toBe(false)
   })
 
   it('are closed unless the grant names views, for every route and method', async () => {

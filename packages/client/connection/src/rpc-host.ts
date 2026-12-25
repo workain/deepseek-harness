@@ -24,6 +24,7 @@ import type {
   ConnectionIndexRequest,
   ConnectionIndexResponse,
   ConnectionFetchAdmission,
+  ConnectionFetchAdmissionAnswer,
   ConnectionFetchAdmissionRequest,
   ConnectionFetchRoute,
   ConnectionFetchHandler,
@@ -399,11 +400,13 @@ export class HostConnectionService extends Service implements HostConnectionHand
           // deployment's admission admits that request.
           // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
           if (peer.principal.kind !== 'owner') {
-            const answer = (admitted: boolean): Promise<Response> => admitted
-              ? route.fetch(request) : Promise.resolve(new Response('forbidden', { status: 403 }))
+            const answer = (admitted: ConnectionFetchAdmissionAnswer): Promise<Response> => {
+              if (admitted === 'no-store') return route.fetch(request).then(notStored)
+              return admitted ? route.fetch(request) : Promise.resolve(new Response('forbidden', { status: 403 }))
+            }
             const admitted = this.admitsFetch({ path: pathname, method: request.method, url: new URL(request.url), peer })
             // The connection may have ended while the answer was on its way.
-            return typeof admitted === 'boolean' ? answer(admitted) : admitted.then(late => answer(late && !peer.signal.aborted))
+            return admitted instanceof Promise ? admitted.then(late => answer(peer.signal.aborted ? false : late)) : answer(admitted)
           }
           return route.fetch(request)
         }
@@ -418,7 +421,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
   }
 
   /** The registered admission's answer; absent, false, throwing or rejecting all refuse. */
-  private admitsFetch(request: ConnectionFetchAdmissionRequest): boolean | Promise<boolean> {
+  private admitsFetch(request: ConnectionFetchAdmissionRequest): ConnectionFetchAdmissionAnswer | Promise<ConnectionFetchAdmissionAnswer> {
     const admission = this.fetchAdmission
     if (admission === undefined) return false
     const failed = (error: unknown): false => {
@@ -428,7 +431,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }
     try {
       const admitted = admission(request)
-      return typeof admitted === 'boolean' ? admitted : admitted.catch(failed)
+      return admitted instanceof Promise ? admitted.catch(failed) : admitted
     } catch (error) {
       return failed(error)
     }
@@ -511,6 +514,13 @@ export class HostConnectionService extends Service implements HostConnectionHand
       }
     }, `client-connection: ${channel} rpc interceptor`)
   }
+}
+
+/** The same response, which no cache may keep. */
+function notStored(response: Response): Response {
+  const headers = new Headers(response.headers)
+  headers.set('cache-control', 'no-store')
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
 function rpcFetchHandler(

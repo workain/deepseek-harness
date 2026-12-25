@@ -140,7 +140,7 @@ A plugin's exact Fetch routes are granted by the plugin that owns them, not by a
 
 `audience: member` admits members and admins; `admin` admits admins only. There is nothing wider: no "everyone", no owner.
 
-`"view": true` also opens a route to an admin who views a person's work ([below](#view-as-user-harness-control2938)). It is for reads: only a route with nothing but `GET` and `HEAD` may carry it, and the answer must not contain other people's sessions. A Host from before harness-control#2938 does not know the field and refuses the whole declaration, so a plugin that uses it needs this Host version.
+`"view": true` also opens a route to an admin who views a person's work ([below](#view-as-user-harness-control2938)). It is for reads: only a route with nothing but `GET` and `HEAD` may carry it, and the answer must not contain other people's work. No list of this Host's plugins meets that today, so none is open. A Host from before harness-control#2938 does not know the field and refuses the whole declaration, so a plugin that uses it needs this Host version.
 
 **Why in `package.json` and not a separate grants file.** It is the manifest the Host already reads for every mounted package (the boot `pluginPackages` service, the same file the Loader resolved the package from), it travels inside the release tarball the plugin store hashes, and it needs no second file lookup with its own path-containment rules. `dsh` is the manifest's author namespace; `workainRoutes` is ignored by everything except org-scope.
 
@@ -200,13 +200,14 @@ A view is not a role of a person. It is a caller of its own, with a closed list 
 |---|---|
 | sessions | those in which the person drove a turn; a subagent's session belongs to the session that started it |
 | names, titles, states of these sessions, and the workspaces that hold them | yes |
-| content: messages, tool results, jobs and their output, feedback, changes, presented results | yes, after harness-control has the session on record |
+| content: messages, also queued ones, open questions, goals, tool results, jobs of the session and their output, feedback, changes, presented results | yes, after harness-control has the session on record |
 | search | yes, after harness-control has the text on record |
-| files in the folder of an opened session | yes; of files that hold secrets by their name (`.env`, keys, tokens, `.git`, `.ssh`, ...) only the name |
-| Board and Forge lists; agent presets, permission presets, models | yes |
+| files in the folder of an opened session | yes; of files that hold secrets by their name (`.env`, keys, tokens, `.git`, `.ssh`, ..., and copies such as `.env.bak`) only the name, also after a rename in the same turn. The browser keeps no copy |
+| agent presets, permission presets, models | yes |
+| Board and Forge | no: their lists hold everybody's work, and reading them is not on record |
 | goals, slash commands, skills, `@` completion | no: reading them can wake a session or write to its log |
 | schedules, `extendedSchedules/invoke` | no: they answer with everybody's tasks, or write through the same action |
-| settings, credentials, accounts, terminals, plugins, session export | no |
+| settings, credentials, accounts, terminals (not even that one is open), plugins, session export | no |
 | every write, answers to the agent included | no |
 
 - **A view wakes nothing.** `session/follow` ignores `activate`, and the log of a viewed session stays byte for byte the same.

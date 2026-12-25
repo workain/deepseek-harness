@@ -7,7 +7,8 @@
  *
  * What a listed action may show is harness-control's to say, call by call (`workainViews`):
  *
- * - names, in lists and in the events that update them: the sessions of the view;
+ * - names, in lists and in the events that update them: the sessions of the view. A row carries more than names, so
+ *   {@link ROW_PROJECTIONS} says what stays in it until the session is opened;
  * - content, and files in the folder of a session: a session that harness-control has put on record and said yes to
  *   within the last 10 seconds;
  * - a search: the same, for its text.
@@ -21,7 +22,9 @@ import { posix } from 'node:path'
 import type {
   RemoteAccessAction, RemoteAccessBinding, RemoteAccessDecision, RemoteAccessPolicy, RemoteAccessRequest, RemoteAccessRole,
 } from '@deepseek-ai/dsh-api-remote-access/types'
-import type { ConnectionFetchAdmission } from '@deepseek-ai/dsh-client-connection'
+import type {
+  ConnectionFetchAdmission, ConnectionFetchAdmissionAnswer, ConnectionFetchAdmissionRequest,
+} from '@deepseek-ai/dsh-client-connection'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { viewOf, type ViewPrincipal, type WorkainViews } from '@deepseek-ai/dsh-workain-identity'
@@ -31,6 +34,7 @@ import { isSecretPath } from './secret-paths.ts'
 
 const SEARCH = 'session/search'
 const CONTROL = 'session/control'
+const JOB_FOLLOW = 'job/follow'
 
 /** Reads about no session in particular. Those that list sessions are filtered by the session roles below. */
 export const VIEW_GLOBAL_ROLE: RemoteAccessRole<'global'> = {
@@ -95,7 +99,7 @@ export const VIEW_ROLES = [
   VIEW_GLOBAL_ROLE, VIEW_NAMES_ROLE, VIEW_CONTENT_ROLE, VIEW_CONTROL_ROLE, VIEW_FILES_ROLE, VIEW_WORKSPACE_ROLE,
 ] as const
 
-/** Reads that people have and a view has not, and why. */
+/** Reads that people or the design (§9.2) have and a view has not, and why. */
 export const VIEW_REFUSED_READS: Readonly<Partial<Record<RemoteAccessAction, string>>> = {
   'goals/get': 'loads a sleeping session',
   'commands/list': 'loads a sleeping session',
@@ -105,8 +109,16 @@ export const VIEW_REFUSED_READS: Readonly<Partial<Record<RemoteAccessAction, str
   'schedule/catalog': 'answers with the tasks of everybody in the organization',
   'schedule/view': 'answers for any task, also of sessions outside the view',
   'schedule/history': 'answers for any task, also of sessions outside the view',
+  'terminal/list': 'refused to everybody here; so a view does not say that a terminal is open',
+  'terminal/watch': 'refused to everybody here; so a view does not say that a terminal is open',
   'extendedSchedules/invoke': 'reads and writes through one action',
 }
+
+/**
+ * What a row of a session that is not opened shows of its projections: the title, and whether and when it was used.
+ * The others can hold content, such as queued messages, open questions and goals, and a new one may too.
+ */
+export const ROW_PROJECTIONS: ReadonlySet<string> = new Set(['title', 'sessionListMetadata'])
 
 /** What the rules of a view need to know about this Host. */
 export interface ViewHost {
@@ -134,9 +146,15 @@ export interface ViewHost {
    * @param sessionId - the session that recorded a change summary.
    * @param seq - the summary's event.
    * @param index - a file in it.
-   * @returns the file's path; `undefined` when the Host does not have it.
+   * @returns the file's path, and the one it had before if it was renamed; `undefined` when the Host does not have it.
    */
-  changedFile(sessionId: string, seq: number, index: number): string | undefined
+  changedFile(sessionId: string, seq: number, index: number): { readonly path: string; readonly oldPath?: string } | undefined
+  /**
+   * @param sessionId - a session.
+   * @param jobId - a background job.
+   * @returns whether the job belongs to exactly this session. A job without an owner belongs to none, and can be anybody's.
+   */
+  ownsJob(sessionId: string, jobId: string): boolean
 }
 
 /** Whether content at `target`, asked for as `spelled`, may be shown: no link leads from a harmless name to a secret. */
@@ -154,6 +172,24 @@ function fileCallAllowed(host: ViewHost, sessionId: string, action: string, args
   if (!FILE_CONTENT.has(action)) return true
   const target = fileCallTarget(args, root)
   return target !== undefined && contentAllowed(host, root, target.spelled, target.real)
+}
+
+/** The part of `SessionSummary` a view decides on. */
+interface Row {
+  readonly sessionId: string
+  readonly projections?: { readonly values: Readonly<Record<string, unknown>> }
+}
+
+/** One row of a session list, without the content of a session that is not opened. */
+function narrowRow(row: Row, opened: boolean): Row {
+  if (opened || row.projections === undefined) return row
+  const { projections, ...rest } = row
+  const values = Object.entries(projections.values).filter(([key]) => ROW_PROJECTIONS.has(key))
+  return values.length === 0 ? rest : { ...rest, projections: { ...projections, values: Object.fromEntries(values) } }
+}
+
+function jobOf(args: Readonly<Record<string, unknown>>): string {
+  return String(Reflect.get(args.request as object, 'jobId'))
 }
 
 function searchText(args: Readonly<Record<string, unknown>> | undefined): string | undefined {
@@ -222,7 +258,8 @@ export function viewPolicy(host: ViewHost): RemoteAccessPolicy<ViewPrincipal> {
             {
               role: VIEW_CONTENT_ROLE,
               resource,
-              condition: ({ args }: Asked) => answer(args === undefined || confirmed(), 'view-not-confirmed'),
+              condition: ({ action, args }: Asked) => args !== undefined && !confirmed() ? answer(false, 'view-not-confirmed')
+                : answer(args === undefined || action !== JOB_FOLLOW || host.ownsJob(id, jobOf(args)), 'view-job-not-shown'),
             },
             { role: VIEW_CONTROL_ROLE, resource, condition: () => answer(confirmed(), 'view-not-confirmed') },
             {
@@ -236,6 +273,28 @@ export function viewPolicy(host: ViewHost): RemoteAccessPolicy<ViewPrincipal> {
         ...host.workspaces().filter(workspace => workspace.sessionIds.some(id => shown.has(id)))
           .map(({ id }) => ({ role: VIEW_WORKSPACE_ROLE, resource: { kind: 'workspace', id: id as WorkspaceId } as const })),
       ]
+    },
+
+    narrow(principal, action, value) {
+      const row = (each: Row): Row => {
+        const root = host.rootOf(each.sessionId)
+        return narrowRow(each, root !== undefined && views.opened(principal).has(root))
+      }
+      switch (action) {
+        case 'session/list': {
+          const list = value as { readonly items: readonly Row[] }
+          return { ...list, items: list.items.map(row) }
+        }
+        case 'event:api-session/added':
+          return (value as readonly Row[]).map(row)
+        case 'job/list': {
+          // It also lists the jobs without an owner, to every session.
+          const frame = value as { readonly jobs: readonly { readonly owner?: string }[] }
+          return { ...frame, jobs: frame.jobs.filter(job => job.owner !== undefined) }
+        }
+        default:
+          return value
+      }
     },
 
     explain: request => listed.has(request.action) ? undefined : 'view-read-only',
@@ -253,11 +312,12 @@ function coordinate(value: string | null): number | undefined {
  * Build the exact-route admission for views. Only routes granted with `view` are open, and each asks for a yes.
  * @param host - this Host.
  * @param grantOf - the grant of a path, as for people.
- * @returns the admission; it refuses everybody who is not a view.
+ * @returns the admission; it refuses everybody who is not a view, and lets no cache keep what it admits, so that
+ *   nothing stays readable in the browser after the view.
  */
 export function createViewAdmission(host: ViewHost, grantOf: (path: string) => FetchRouteGrant | undefined): ConnectionFetchAdmission {
   const { views } = host
-  return async ({ path, method, url, peer }) => {
+  const admits = async ({ path, method, url, peer }: ConnectionFetchAdmissionRequest): Promise<boolean> => {
     const view = viewOf(peer.principal)
     const grant = grantOf(path)
     if (view === undefined || grant?.view !== true || !grant.methods.includes(method)) return false
@@ -283,7 +343,7 @@ export function createViewAdmission(host: ViewHost, grantOf: (path: string) => F
         const seq = coordinate(query.get('seq'))
         const index = coordinate(query.get('index'))
         const file = sessionId === null || seq === undefined || index === undefined ? undefined : host.changedFile(sessionId, seq, index)
-        return file !== undefined && !isSecretPath(file)
+        return file !== undefined && !isSecretPath(file.path) && (file.oldPath === undefined || !isSecretPath(file.oldPath))
       }
       case '/api/changes.summary':
       case '/api/present.host':
@@ -292,4 +352,5 @@ export function createViewAdmission(host: ViewHost, grantOf: (path: string) => F
         return true
     }
   }
+  return async (request): Promise<ConnectionFetchAdmissionAnswer> => await admits(request) ? 'no-store' : false
 }

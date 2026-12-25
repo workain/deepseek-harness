@@ -14,13 +14,12 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import type { RemoteAccessBinding, RemoteAccessRole } from '@deepseek-ai/dsh-api-remote-access'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { remoteMethods, type PeerId, type PeerScope, type Principal, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type SessionController from '../src/index.ts'
-import { ApiSessionList } from '../src/list.ts'
-import type { SessionControlFrame, SessionRequestId, SessionSearchValue } from '../src/types.ts'
+import type { SessionControlFrame, SessionRequestId } from '../src/types.ts'
 import { createSessionTestController } from './test-remote.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
@@ -223,16 +222,21 @@ describe('Session Controller access', () => {
     const { ctx, as } = await harness()
     await ctx.plugin(TypertGatewayService)
     guestPolicy(ctx, SEARCH_CALLS, SEARCHES_SHARED)
-    const hits: SessionSearchValue = {
-      items: [{ sessionId: PRIVATE, snippet: 'private hit' }, { sessionId: SHARED, snippet: 'shared hit' }],
-      hasMore: true,
-    }
-    vi.spyOn(ApiSessionList.prototype, 'search').mockResolvedValue(hits)
+    const headers = (await ctx.sessionQuery.listSessions()).map(record => record.header)
+    const found = (id: SessionId, snippet: string) => ({
+      header: headers.find(header => header.id === id)!, live: true, persisted: false,
+      bestMatch: { sessionId: id, seq: SessionSeq(0), type: 'user/message' as const, time: 1, surface: 'current' as const, snippet },
+    })
+    const hits = [found(PRIVATE, 'private hit'), found(SHARED, 'shared hit')]
+    vi.spyOn(ctx.sessionQuery, 'searchSessions').mockResolvedValue({ items: hits })
     await expect(guestCall(ctx, 'search', { request: { query: 'hit' } })).resolves.toEqual({
       items: [{ sessionId: SHARED, snippet: 'shared hit' }],
-      hasMore: true,
+      hasMore: false,
     })
-    await expect(as(OWNER, 'search').sessionController.search({ query: 'hit' }, new AbortController().signal)).resolves.toEqual(hits)
+    await expect(as(OWNER, 'search').sessionController.search({ query: 'hit' }, new AbortController().signal)).resolves.toEqual({
+      items: [{ sessionId: PRIVATE, snippet: 'private hit' }, { sessionId: SHARED, snippet: 'shared hit' }],
+      hasMore: false,
+    })
   })
 
   it('filters session/control baselines and projection frames for a non-owner', async () => {

@@ -36,6 +36,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import SqliteSessionQueryEngine from '../../../session-query/session-query-sqlite/src/index.ts'
 import { LocalFileSystem } from '../../../fs/fs-local/src/index.ts'
 import * as OrgScope from '../src/index.ts'
 
@@ -50,9 +51,11 @@ const LIMIT_MS = 10_000
 vi.setConfig({ testTimeout: 90_000 })
 
 class SilentAdapter extends LlmAdapter {
+  /** While set, an answer waits for it, so the session keeps running and queues what comes next. */
+  static busy: Promise<void> | undefined
   override providerInfo(provider: string): LlmProviderInfo { return { id: provider, name: 'Fixture' } }
   override listModels(): Promise<readonly LlmModelInfo[]> { return Promise.resolve([{ provider: 'fixture', id: 'small', name: 'Small' }]) }
-  override async *stream(): AsyncIterable<never> {}
+  override async *stream(): AsyncIterable<never> { await SilentAdapter.busy }
 }
 
 const cleanups: (() => unknown)[] = []
@@ -126,7 +129,7 @@ async function disk() {
 }
 type Disk = Awaited<ReturnType<typeof disk>>
 
-async function boot({ root, key, hc }: Disk) {
+async function boot({ root, key, hc }: Disk, search = false) {
   const keyFile = join(root, 'home', 'identity.key')
   const plugins = {
     '@deepseek-ai/dsh-credentials-local': [LocalCredentials, { path: join(root, '.credentials.yaml'), watch: false }],
@@ -155,6 +158,7 @@ async function boot({ root, key, hc }: Disk) {
   await mountAgentLoopTestDependencies(ctx)
   ctx.effect(() => ctx.llm.registerAdapter(['fixture'], new SilentAdapter()))
   await mountAgentLoopTestHarness(ctx)
+  if (search) await ctx.plugin(SqliteSessionQueryEngine, { path: join(root, 'session-query.db') })
   await createSessionTestController(ctx, {
     defaultModelSelection: () => ({ provider: 'fixture', model: 'small' }), cwd: join(root, 'work'), saveDefaultModelSelection: () => {},
   })
@@ -276,6 +280,33 @@ describe('a sleeping session', () => {
 })
 
 describe('a running session', () => {
+  it('shows a queued message only after it was opened on record', async () => {
+    const files = await disk()
+    const host = await boot(files)
+    const id = await host.session('first question')
+    files.hc.scope = [id]
+    let release = (): void => {}
+    SilentAdapter.busy = new Promise((resolve) => { release = resolve })
+    try {
+      for (const [requestId, text] of [['r2', 'in work'], ['r3', 'queued and private']]) {
+        await host.call(host.as.person(), 'session/prompt', { request: { sessionId: id, requestId, mode: 'queue', content: [{ type: 'text', text }] } })
+      }
+      const list = async (assertion: string) => JSON.stringify(await host.call(assertion, 'session/list', {}))
+      await vi.waitFor(async () => { expect(await list(host.as.person())).toContain('queued and private') }, { timeout: 10_000 })
+      const seen = await list(host.as.view())
+      expect(seen).toContain(id)
+      expect(seen).toContain('sessionListMetadata')
+      expect(seen).not.toContain('queued and private')
+      expect(files.hc.record).toEqual([])
+      await host.call(host.as.view(), 'session/page', page(id))
+      expect(files.hc.record).toEqual([`session ${id}`])
+      expect(await list(host.as.view())).toContain('queued and private')
+    } finally {
+      SilentAdapter.busy = undefined
+      release()
+    }
+  })
+
   it('is followed live, read only, and gets no line in its log from the view', async () => {
     const files = await disk()
     const host = await boot(files)
@@ -327,16 +358,39 @@ describe('a running session', () => {
     }
     const status = async (route: string, assertion: string, method = 'GET') =>
       (await fetch(`http://127.0.0.1:${host.ctx.webServer.port}${route}`, { method, redirect: 'manual', headers: { 'x-workain-assertion': assertion } })).status
+    const cached = async (route: string, assertion: string) => {
+      const response = await fetch(`http://127.0.0.1:${host.ctx.webServer.port}${route}`, { headers: { 'x-workain-assertion': assertion } })
+      return [response.status, response.headers.get('cache-control')]
+    }
     const file = (name: string) => `/api/file?path=${encodeURIComponent(join(files.root, 'work', name))}`
     expect(await status(file('notes.md'), host.as.view())).toBe(403)
     await host.call(host.as.view(), 'session/page', page(id))
     // 302: the handler sends the reader to the address of this version.
     expect(await status(file('notes.md'), host.as.view())).toBe(302)
+    // Followed to that address, the browser may keep the file for a person, and never for a view.
+    expect(await cached(file('notes.md'), host.as.view())).toEqual([200, 'no-store'])
+    expect(await cached(file('notes.md'), host.as.person())).toEqual([200, 'private, max-age=31536000, immutable'])
     expect(await status(file('.env'), host.as.view())).toBe(403)
     expect(await status(file('.env'), host.as.person())).toBe(302)
     expect(await status(`/api/session.export?sessionId=${id}`, host.as.view())).toBe(403)
     expect(await status(`/api/session.export?sessionId=${id}`, host.as.person())).toBe(200)
     expect(await status('/api/session/uploadFileBinary', host.as.view(), 'POST')).toBe(403)
+  })
+})
+
+describe('a search', () => {
+  it('finds the person\'s session behind 25 sessions of colleagues', async () => {
+    const files = await disk()
+    const host = await boot(files, true)
+    const id = await host.session(`${'some more words around it '.repeat(20)} needle`)
+    for (let index = 0; index < 25; index += 1) await host.session('needle')
+    files.hc.scope = [id]
+    const search = { request: { query: 'needle' } }
+    // Among everybody's sessions the person's is not in the first 20.
+    const first = await host.ctx.sessionQuery.searchSessions({ query: 'needle', limit: 20 })
+    expect([first.items.length, first.items.some(item => item.header.id === id)]).toEqual([20, false])
+    expect(await host.call(host.as.view(), 'session/search', search)).toMatchObject({ items: [{ sessionId: id }], hasMore: false })
+    expect(files.hc.record).toEqual(['search needle'])
   })
 })
 

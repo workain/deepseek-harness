@@ -107,6 +107,16 @@ export interface RemoteAccessPolicy<P extends Principal> {
    */
   prepare?(request: RemoteAccessRequest<P>): Promise<void>
   /**
+   * Leave out of one allowed value what the principal may not see: the result of a call, one item of a stream, or
+   * the argument list of a forwarded event. The Gateway calls it for each value before it leaves the Host. The value
+   * is shared with other readers, so return a changed copy or the value itself. A throw refuses the value.
+   * @param principal - the caller, or the recipient of the event.
+   * @param action - the endpoint, or `event:<name>`.
+   * @param value - what the Host is about to send.
+   * @returns what is sent instead, of the same type.
+   */
+  narrow?(principal: P, action: RemoteAccessAction, value: unknown): unknown
+  /**
    * Name the reason for a request no binding allows; called only after the
    * decision is already a deny, so it never changes the decision.
    * @param request - the refused request.

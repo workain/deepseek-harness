@@ -98,9 +98,9 @@ export const VETTED_ROUTE_OVERLAY: Readonly<Record<string, OverlayEntry>> = {
       version: 1,
       namespace: 'dsh-board',
       routes: [
-        { path: '/api/dsh-board', methods: ['GET'], audience: 'member', view: true },
+        { path: '/api/dsh-board', methods: ['GET'], audience: 'member' },
         { path: '/api/dsh-board.mutate', methods: ['POST'], audience: 'member' },
-        { path: '/api/dsh-board.tracker', methods: ['GET'], audience: 'member', view: true },
+        { path: '/api/dsh-board.tracker', methods: ['GET'], audience: 'member' },
         { path: '/api/dsh-board.tracker.mutate', methods: ['POST'], audience: 'member' },
       ],
     },
@@ -113,7 +113,7 @@ export const VETTED_ROUTE_OVERLAY: Readonly<Record<string, OverlayEntry>> = {
       version: 1,
       namespace: 'workain-forge',
       routes: [
-        { path: '/api/workain-forge', methods: ['GET'], audience: 'member', view: true },
+        { path: '/api/workain-forge', methods: ['GET'], audience: 'member' },
         { path: '/api/workain-forge.mutate', methods: ['POST'], audience: 'member' },
         { path: '/api/workain-forge.trees', methods: ['POST'], audience: 'member' },
       ],
