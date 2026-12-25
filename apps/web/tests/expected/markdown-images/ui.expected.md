@@ -12,8 +12,11 @@
 - button "Completed in {{duration}}" [disabled]
 - heading "Markdown images" [level=2]
 - paragraph:
-  - 'button "View full image: Remote test image"':
-    - img "Remote test image"
+  - link "Remote test image Image from another site, opens in a new tab http://{{imageHost}}/image.png":
+    - /url: http://{{imageHost}}/image.png
+    - text: Remote test image Image from another site, opens in a new tab http://
+    - strong: {{imageHost}}
+    - text: /image.png
 - paragraph:
   - 'button "View full image: Local test image"':
     - img "Local test image"

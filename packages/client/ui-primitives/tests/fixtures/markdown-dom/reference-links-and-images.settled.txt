@@ -28,4 +28,16 @@
   <p>
     #text "[missing full][nope], [missing collapsed][], ![missing image][gone]."
   <p>
-    <img alt="ref image" class="_image_404681" decoding="async" loading="lazy" referrerpolicy="no-referrer" src="https://example.com/ref.png">
+    <span class="_root_27042b _inline_27042b">
+      <a class="_outsideImage_404681" data-outside-image="" href="https://example.com/ref.png" rel="noopener noreferrer" target="_blank">
+        <svg aria-hidden="true" class="_linkIcon_404681" data-icon="dsw-icon-right-up-outline-regular" height="14" width="14">
+          <use href="#dsw-icon-right-up-outline-regular">
+        <bdi>
+          #text "ref image"
+        <span class="_outsideImageLabel_404681">
+          #text "来自其他网站的图片，在新标签页中打开"
+        <span class="_outsideImageAddress_404681" dir="ltr">
+          #text "https://"
+          <strong data-host="">
+            #text "example.com"
+          #text "/ref.png"

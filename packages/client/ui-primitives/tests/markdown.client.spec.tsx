@@ -324,16 +324,16 @@ describe('MarkdownText', () => {
     expect(screen.getByRole('button', { name: 'Copy code' })).toBeTruthy()
   })
 
-  it('renders absolute HTTP(S) images with bounded presentation', () => {
+  it('renders absolute images of the own origin with bounded presentation', () => {
     const markdown = [
-      '![secure diagram](https://example.com/secure.png)',
-      '![plain diagram](http://example.com/plain.png)',
+      `![first diagram](${window.location.origin}/first.png)`,
+      `![second diagram](${window.location.origin}/second.png)`,
     ].join('\n\n')
     const { container } = render(<MarkdownText text={markdown} />)
     const images = [...container.querySelectorAll('img')]
     expect(images.map(image => image.getAttribute('src'))).toEqual([
-      'https://example.com/secure.png',
-      'http://example.com/plain.png',
+      `${window.location.origin}/first.png`,
+      `${window.location.origin}/second.png`,
     ])
     for (const image of images) {
       expect(image.getAttribute('loading')).toBe('lazy')

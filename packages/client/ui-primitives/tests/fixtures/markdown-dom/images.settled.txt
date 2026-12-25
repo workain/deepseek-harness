@@ -1,8 +1,32 @@
 <div class="_markdown_404681">
   <p>
-    <img alt="https image" class="_image_404681" decoding="async" loading="lazy" referrerpolicy="no-referrer" src="https://example.com/secure.png">
+    <span class="_root_27042b _inline_27042b">
+      <a class="_outsideImage_404681" data-outside-image="" href="https://example.com/secure.png" rel="noopener noreferrer" target="_blank">
+        <svg aria-hidden="true" class="_linkIcon_404681" data-icon="dsw-icon-right-up-outline-regular" height="14" width="14">
+          <use href="#dsw-icon-right-up-outline-regular">
+        <bdi>
+          #text "https image"
+        <span class="_outsideImageLabel_404681">
+          #text "来自其他网站的图片，在新标签页中打开"
+        <span class="_outsideImageAddress_404681" dir="ltr">
+          #text "https://"
+          <strong data-host="">
+            #text "example.com"
+          #text "/secure.png"
   <p>
-    <img alt="http image" class="_image_404681" decoding="async" loading="lazy" referrerpolicy="no-referrer" src="http://example.com/plain.png">
+    <span class="_root_27042b _inline_27042b">
+      <a class="_outsideImage_404681" data-outside-image="" href="http://example.com/plain.png" rel="noopener noreferrer" target="_blank">
+        <svg aria-hidden="true" class="_linkIcon_404681" data-icon="dsw-icon-right-up-outline-regular" height="14" width="14">
+          <use href="#dsw-icon-right-up-outline-regular">
+        <bdi>
+          #text "http image"
+        <span class="_outsideImageLabel_404681">
+          #text "来自其他网站的图片，在新标签页中打开"
+        <span class="_outsideImageAddress_404681" dir="ltr">
+          #text "http://"
+          <strong data-host="">
+            #text "example.com"
+          #text "/plain.png"
   <p>
     <span class="_imageAlt_404681">
       #text "relative dropped"
@@ -11,4 +35,14 @@
       #text "bad scheme"
     #text " end."
   <p>
-    <img alt="" class="_image_404681" decoding="async" loading="lazy" referrerpolicy="no-referrer" src="https://example.com/empty-alt.png">
+    <span class="_root_27042b _inline_27042b">
+      <a class="_outsideImage_404681" data-outside-image="" href="https://example.com/empty-alt.png" rel="noopener noreferrer" target="_blank">
+        <svg aria-hidden="true" class="_linkIcon_404681" data-icon="dsw-icon-right-up-outline-regular" height="14" width="14">
+          <use href="#dsw-icon-right-up-outline-regular">
+        <span class="_outsideImageLabel_404681">
+          #text "来自其他网站的图片，在新标签页中打开"
+        <span class="_outsideImageAddress_404681" dir="ltr">
+          #text "https://"
+          <strong data-host="">
+            #text "example.com"
+          #text "/empty-alt.png"

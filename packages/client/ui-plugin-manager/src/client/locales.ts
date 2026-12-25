@@ -300,6 +300,7 @@ export const zh = {
   detailInvalid: '插件声明的详细介绍文件无效',
   detailFailed: '无法读取详细介绍',
   detailFootnotes: '脚注',
+  detailOutsideImage: '来自其他网站的图片，在新标签页中打开',
 } satisfies Record<string, string>
 
 /** Plugin manager locale key union. */
@@ -600,6 +601,7 @@ export const en = {
   detailInvalid: 'The plugin declares an invalid details file.',
   detailFailed: 'Could not read the details.',
   detailFootnotes: 'Footnotes',
+  detailOutsideImage: 'Image from another site, opens in a new tab',
 } satisfies Record<PluginManagerLocaleKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -897,6 +899,7 @@ export const ja = {
   'detailInvalid': 'プラグインが無効な詳細ファイルを宣言しています。',
   'detailFailed': '詳細を読み込めませんでした。',
   'detailFootnotes': '脚注',
+  'detailOutsideImage': '別のサイトの画像（新しいタブで開きます）',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -1194,6 +1197,7 @@ export const es = {
   detailInvalid: 'El complemento declara un archivo de detalles no válido.',
   detailFailed: 'No se pudieron leer los detalles.',
   detailFootnotes: 'Notas a pie de página',
+  detailOutsideImage: 'Imagen de otro sitio, se abre en una pestaña nueva',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -1491,6 +1495,7 @@ export const fr = {
   detailInvalid: 'Le plugin déclare un fichier de détails invalide.',
   detailFailed: 'Impossible de lire les détails.',
   detailFootnotes: 'Notes de bas de page',
+  detailOutsideImage: 'Image d’un autre site, s’ouvre dans un nouvel onglet',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -1788,6 +1793,7 @@ export const de = {
   detailInvalid: 'Das Plugin deklariert eine ungültige Detaildatei.',
   detailFailed: 'Die Details konnten nicht gelesen werden.',
   detailFootnotes: 'Fußnoten',
+  detailOutsideImage: 'Bild von einer anderen Website, öffnet sich in einem neuen Tab',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -2085,6 +2091,7 @@ export const ru = {
   detailInvalid: 'Плагин объявляет неверный файл сведений.',
   detailFailed: 'Подробности прочитать не удалось.',
   detailFootnotes: 'Сноски',
+  detailOutsideImage: 'Изображение с другого сайта, откроется в новой вкладке',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -2382,4 +2389,5 @@ export const pt = {
   detailInvalid: 'O plugin declara um arquivo de detalhes inválido.',
   detailFailed: 'Não foi possível ler os detalhes.',
   detailFootnotes: 'Notas de rodapé',
+  detailOutsideImage: 'Imagem de outro site, abre em uma nova aba',
 } satisfies Record<keyof typeof en, string>

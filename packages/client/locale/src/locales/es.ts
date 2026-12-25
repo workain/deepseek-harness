@@ -41,6 +41,7 @@ export const es = {
   'truncated': 'Truncado',
   'json.label': 'JSON',
   'markdown.footnotes': 'Notas a pie de página',
+  'markdown.outsideImage': 'Imagen de otro sitio, se abre en una pestaña nueva',
   'markdown.truncatedCharacters': '… truncado a {total} caracteres',
   'number.thousand': '{value}K',
   'number.million': '{value}M',

@@ -6,7 +6,8 @@
  *
  * External links reject executable and embedded-document protocols; settled
  * local file links use an explicit owner callback. Images additionally require
- * absolute HTTP(S), raw HTML renders as literal text (no HTML enters the
+ * absolute HTTP(S), and one from another origin than the page's renders as a
+ * link instead of loading. Raw HTML renders as literal text (no HTML enters the
  * DOM), and KaTeX runs without trusted commands. Fragment-only URLs are not
  * absolute, so footnote references and back-references render as plain
  * text rather than in-page links.
@@ -29,6 +30,7 @@ import { isExplicitFilePath, parseFileLink } from './file-link.ts'
 import { renderTexToReact } from './katex.tsx'
 import { LinkIconMedium, classifyLinkPath } from '../LinkIcon.tsx'
 import { useMarkdownDelegate } from './MarkdownDelegate.tsx'
+import { OutsideImage, outsideImageAddress } from './OutsideImage.tsx'
 import { HoverCard } from '../HoverCard.tsx'
 import { DraggableImage } from '../DraggableImage.tsx'
 import { ImageLightbox } from '../ImageLightbox.tsx'
@@ -50,6 +52,8 @@ export interface MarkdownCodeLabels {
 export interface MarkdownLabels {
   code: MarkdownCodeLabels
   footnotes: string
+  /** Beside the address of an image from another site: what following the link does. Absent, only the address shows. */
+  outsideImage?: string | undefined
 }
 
 function sanitizeUrl(url: string): string {
@@ -237,6 +241,8 @@ export interface MarkdownRenderContext {
   readonly omitHtml: boolean
   /** Inside an anchor's children: interactive mentions must not nest there. */
   readonly inLink?: boolean
+  /** Placeholders of the surrounding anchor's outside images, in document order; they render after that anchor. */
+  readonly besideLink?: ReactNode[]
   /** Reference targets visible to this pass. */
   readonly targets: ReferenceTargets
   /** Footnote identifiers in first-reference order; a footnote's number is its 1-based index here. */
@@ -390,10 +396,7 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
     case 'table':
       return renderTable(node, key, context)
     case 'link':
-      return renderAnchor(
-        node.url, renderChildren(node.children, { ...context, inLink: true }), key,
-        !anchorWrapsOnlyImages(node.children), context.streaming,
-      )
+      return renderLink(node.url, node.children, key, context)
     case 'linkReference':
       return renderLinkReference(node, key, context)
     case 'image':
@@ -681,7 +684,19 @@ function inlineCodeHttpUrl(value: string): string | undefined {
   }
 }
 
-function renderImage(url: string, alt: string, key: Key, context: MarkdownRenderContext): ReactNode {
+function renderImage(url: string, alt: string, key: Key, context: MarkdownRenderContext, reference = false): ReactNode {
+  const remote = remoteImageUrl(sanitizeUrl(normalizeUri(url)))
+  if (remote !== undefined) {
+    // A growing document can end inside the definition a reference uses, so its address counts only once settled.
+    if (reference && context.streaming) return <span key={key} className={css.imageAlt}>{alt}</span>
+    const address = outsideImageAddress(remote)
+    if (address !== undefined) {
+      const label = context.labels.outsideImage
+      if (context.besideLink === undefined) return <OutsideImage key={key} address={address} alt={alt} label={label} />
+      context.besideLink.push(' ', <OutsideImage key={`outside-${String(context.besideLink.length)}`} address={address} alt={alt} label={label} />)
+      return <span key={key} className={css.imageAlt}>{alt}</span>
+    }
+  }
   return <MarkdownImage key={`${key}:${url}`} destination={url} alt={alt}
     pathImages={context.pathImages} streaming={context.streaming} inLink={context.inLink === true} />
 }
@@ -743,6 +758,21 @@ function referenceSuffix(node: Md.LinkReference | Md.ImageReference): string {
   return ']'
 }
 
+/**
+ * An anchor over its rendered children, followed by the placeholders of the outside images it wraps: links cannot
+ * nest. An anchor left without any text, because its images have none, shows its own destination.
+ */
+function renderLink(url: string, children: Md.PhrasingContent[], key: Key, context: MarkdownRenderContext): ReactNode {
+  const besideLink: ReactNode[] = []
+  const rendered = renderChildren(children, { ...context, inLink: true, besideLink })
+  const imagesOnly = anchorWrapsOnlyImages(children)
+  if (besideLink.length > 0 && imagesOnly && children.every(child => 'alt' in child && !child.alt)) {
+    rendered.push(parseFileLink(url)?.path ?? normalizeUri(url))
+  }
+  const anchor = renderAnchor(url, rendered, key, !imagesOnly, context.streaming)
+  return besideLink.length === 0 ? anchor : <Fragment key={key}>{anchor}{besideLink}</Fragment>
+}
+
 function renderLinkReference(
   node: Md.LinkReference,
   key: Key,
@@ -756,8 +786,7 @@ function renderLinkReference(
     // not an anchor, so mentions inside it stay live.
     return <Fragment key={key}>{'['}{renderChildren(node.children, context)}{referenceSuffix(node)}</Fragment>
   }
-  const rendered = renderChildren(node.children, { ...context, inLink: true })
-  return renderAnchor(definition.url, rendered, key, !anchorWrapsOnlyImages(node.children), context.streaming)
+  return renderLink(definition.url, node.children, key, context)
 }
 
 function renderImageReference(
@@ -767,7 +796,7 @@ function renderImageReference(
 ): ReactNode {
   const definition = context.targets.definitions.get(node.identifier.toUpperCase())
   if (definition === undefined) return `![${node.alt ?? ''}${referenceSuffix(node)}`
-  return renderImage(definition.url, node.alt ?? '', key, context)
+  return renderImage(definition.url, node.alt ?? '', key, context, true)
 }
 
 function renderFootnoteReference(

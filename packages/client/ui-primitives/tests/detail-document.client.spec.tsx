@@ -47,13 +47,13 @@ it('maps owner reads to shown states', () => {
 
 it('keeps label identity while the translated strings stay equal', () => {
   const copy: DetailDocumentCopy = {
-    title: 'Details', loading: 'Reading', retry: 'Retry', copy: 'Copy', copied: 'Copied', codeBlock: 'Code', wrap: 'Wrap', unwrap: 'Unwrap', footnotes: 'Notes',
+    title: 'Details', loading: 'Reading', retry: 'Retry', copy: 'Copy', copied: 'Copied', codeBlock: 'Code', wrap: 'Wrap', unwrap: 'Unwrap', footnotes: 'Notes', outsideImage: 'Outside',
   }
   const { result, rerender } = renderHook((props: DetailDocumentCopy) => useDetailDocumentLabels(props), { initialProps: copy })
   const first = result.current
   expect(first).toEqual({
     title: 'Details', loading: 'Reading', retry: 'Retry',
-    markdown: { code: { copyLabel: 'Copy', copiedLabel: 'Copied', toolbarLabels: { codeLabel: 'Code', wrapLabel: 'Wrap', unwrapLabel: 'Unwrap' } }, footnotes: 'Notes' },
+    markdown: { code: { copyLabel: 'Copy', copiedLabel: 'Copied', toolbarLabels: { codeLabel: 'Code', wrapLabel: 'Wrap', unwrapLabel: 'Unwrap' } }, footnotes: 'Notes', outsideImage: 'Outside' },
   })
   rerender({ ...copy })
   expect(result.current).toBe(first)

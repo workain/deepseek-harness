@@ -184,7 +184,8 @@ class StreamingRenderer {
  * `$…$` / `$$…$$` TeX source.
  * @returns A GFM document with TeX math rendered through KaTeX; raw HTML never
  * renders as markup, and unsafe protocols are disabled. Local links without an opener remain text;
- * absolute HTTP(S) images render directly.
+ * absolute HTTP(S) images load only from the page's own origin, and those of other sites render as links that open
+ * them in a new tab. A reference's absolute image waits for the settled render, because its address may still grow.
  */
 export const MarkdownText = memo(function MarkdownText({
   text, streaming = false, labels, fileMentions, pathImages, variant = 'body', omitHtml = false, textInteractionSource = false,

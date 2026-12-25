@@ -290,7 +290,7 @@ it.each(['src/main.ts#L42', 'src/main.ts:42', 'src/main.ts:42:5', 'src/main.ts:4
     const openFile = vi.fn(), openExternalLink = vi.fn(), openContextMenu = vi.fn()
     const view = render(<MarkdownDelegateProvider {...{ openFile, openExternalLink }}
       getTriggerProps={contextMenuHook(openContextMenu)().getTriggerProps}>
-      <MarkdownText text={`[file](${path}) [web](https://example.com/a?q=1#part) [![picture](https://example.com/original.gif)](https://example.com/target)`} />
+      <MarkdownText text={`[file](${path}) [web](https://example.com/a?q=1#part) [![picture](${window.location.origin}/original.gif)](https://example.com/target)`} />
     </MarkdownDelegateProvider>)
     fireEvent.contextMenu(view.getByRole('button', { name: 'file' }), { clientX: 2, clientY: 3 })
     expect(openContextMenu).toHaveBeenLastCalledWith({ kind: 'file', path: 'src/main.ts', line: 42 }, { x: 2, y: 3 })
@@ -298,7 +298,7 @@ it.each(['src/main.ts#L42', 'src/main.ts:42', 'src/main.ts:42:5', 'src/main.ts:4
     expect(openContextMenu).toHaveBeenLastCalledWith({ kind: 'url', url: 'https://example.com/a?q=1#part' }, expect.any(Object))
     openContextMenu.mockClear()
     fireEvent.contextMenu(view.getByRole('img', { name: 'picture' }))
-    expect(openContextMenu).toHaveBeenCalledExactlyOnceWith({ kind: 'image', url: 'https://example.com/original.gif' }, expect.any(Object))
+    expect(openContextMenu).toHaveBeenCalledExactlyOnceWith({ kind: 'image', url: `${window.location.origin}/original.gif` }, expect.any(Object))
     expect(openFile).not.toHaveBeenCalled()
     expect(openExternalLink).not.toHaveBeenCalled()
   },

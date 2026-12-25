@@ -302,6 +302,31 @@
   font-style: italic;
 }
 
+.outsideImage {
+  overflow-wrap: anywhere;
+}
+
+.outsideImageLabel {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.outsideImageAddress {
+  unicode-bidi: isolate;
+  font-size: 0.875em;
+}
+
+.outsideImageAddress strong {
+  font-weight: 600;
+}
+
+.outsideImageFull {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
 .image {
   display: block;
   width: auto;

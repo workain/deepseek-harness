@@ -7,6 +7,7 @@ export const guideEn = {
   guideCopy: 'Copy',
   guideCopied: 'Copied',
   guideFootnotes: 'Footnotes',
+  guideOutsideImage: 'Image from another site, opens in a new tab',
   guideStandardIntro: 'Choose Standard mode when starting a new task. Describe what you want to accomplish, point to the relevant files, and explain how to check the result.',
   guideStandardExplanation: [
     '### How it works',
@@ -86,6 +87,7 @@ export const guideZh: Record<PresetGuideKey, string> = {
   guideCopy: '复制',
   guideCopied: '已复制',
   guideFootnotes: '脚注',
+  guideOutsideImage: '来自其他网站的图片，在新标签页中打开',
   guideStandardIntro: '新建任务时选择「标准模式」，说明要完成什么、相关文件在哪里，以及怎样判断任务完成。',
   guideStandardExplanation: [
     '### 工作方式',
@@ -162,6 +164,7 @@ export const guideJa = {
   'guideCopy': 'コピー',
   'guideCopied': 'コピーしました',
   'guideFootnotes': '脚注',
+  'guideOutsideImage': '別のサイトの画像（新しいタブで開きます）',
   'guideStandardIntro': '新しいタスクを始めるときは標準モードを選びます。達成したいことを説明し、関連するファイルを示し、結果の確認方法を伝えてください。',
   'guideStandardExplanation': '### 仕組み\n\nエージェントはツールを直接呼び出してファイルの読み取りや編集、検索、ターミナルコマンドの実行を行います。スキル、計画、目標、サブエージェント、ワークフロー、プラグイン管理、コンテキストの圧縮に対応しています。\n\n### 選ぶべき場面\n\n日々のコーディング、ファイル作業、調査はまずここから始めてください。標準モードではスクリプトの作成やファイルの一括処理も行えます。PTC はツール呼び出しの構成を変えるものであり、一括処理に必須ではありません。',
   'guideStandardUsage': '### バグを修正する\n\n> 検索フォームを二度送信すると結果が消える原因を調べてください。修正して関連するテストを実行し、原因と変更内容を説明してください。\n\n期待される出力: コードの変更、関連するテスト結果、原因の説明。\n\n### プロジェクトのメモを整理する\n\n> このプロジェクト内の Markdown メモを読み、合意された決定と未解決の課題を、元ファイルへのリンク付きで要約してください。\n\n期待される出力: 元のメモと照合できる参照付きの要約。',
@@ -185,6 +188,7 @@ export const guideEs = {
   guideCopy: 'Copiar',
   guideCopied: 'Copiado',
   guideFootnotes: 'Notas a pie de página',
+  guideOutsideImage: 'Imagen de otro sitio, se abre en una pestaña nueva',
   guideStandardIntro: 'Elija el modo Estándar al iniciar una nueva tarea. Describe lo que quieres lograr, señala los archivos relevantes y explica cómo verificar el resultado.',
   guideStandardExplanation: [
     '### Cómo funciona',
@@ -260,6 +264,7 @@ export const guideFr = {
   guideCopy: 'Copier',
   guideCopied: 'Copié',
   guideFootnotes: 'Notes de bas de page',
+  guideOutsideImage: 'Image d’un autre site, s’ouvre dans un nouvel onglet',
   guideStandardIntro: 'Choisissez le mode Standard lorsque vous démarrez une nouvelle tâche. Décrivez ce que vous souhaitez accomplir, pointez vers les fichiers pertinents et expliquez comment vérifier le résultat.',
   guideStandardExplanation: [
     '### Comment ça marche',
@@ -335,6 +340,7 @@ export const guideDe = {
   guideCopy: 'Kopieren',
   guideCopied: 'Kopiert',
   guideFootnotes: 'Fußnoten',
+  guideOutsideImage: 'Bild von einer anderen Website, öffnet sich in einem neuen Tab',
   guideStandardIntro: 'Wählen Sie den Standardmodus, wenn Sie eine neue Aufgabe starten. Beschreiben Sie, was Sie erreichen möchten, zeigen Sie auf die relevanten Dateien und erklären Sie, wie Sie das Ergebnis überprüfen können.',
   guideStandardExplanation: [
     '### Wie es funktioniert',
@@ -410,6 +416,7 @@ export const guideRu = {
   guideCopy: 'Копировать',
   guideCopied: 'Скопировано',
   guideFootnotes: 'Сноски',
+  guideOutsideImage: 'Изображение с другого сайта, откроется в новой вкладке',
   guideStandardIntro: 'Выбирайте стандартный режим при запуске новой задачи. Опишите, чего вы хотите добиться, укажите соответствующие файлы и объясните, как проверить результат.',
   guideStandardExplanation: [
     '### Как это работает',
@@ -485,6 +492,7 @@ export const guidePt = {
   guideCopy: 'Copiar',
   guideCopied: 'Copiado',
   guideFootnotes: 'Notas de rodapé',
+  guideOutsideImage: 'Imagem de outro site, abre em uma nova aba',
   guideStandardIntro: 'Escolha o modo Padrão ao iniciar uma nova tarefa. Descreva o que você deseja realizar, indique os arquivos relevantes e explique como verificar o resultado.',
   guideStandardExplanation: [
     '### Como funciona',

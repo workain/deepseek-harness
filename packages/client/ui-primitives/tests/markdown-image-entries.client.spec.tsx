@@ -168,7 +168,7 @@ it.each([parseGfm, parseGfmWithMath])('uses the shared image categories for bare
   expect(JSON.stringify(parse('![report](/work/test dir/report.pdf)'))).not.toContain('"type":"image"')
 })
 
-it('uses the fallback filename for an external image URL without a path', () => {
-  mount('![Remote](https://example.com/)')
-  expect(screen.getByRole('img').getAttribute('src')).toBe('https://example.com/')
+it('uses the fallback filename for an absolute image URL without a path', () => {
+  mount(`![Remote](${window.location.origin}/)`)
+  expect(screen.getByRole('img').getAttribute('src')).toBe(`${window.location.origin}/`)
 })

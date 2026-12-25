@@ -98,6 +98,7 @@ export function useMarkdownLabels(t: Translate): MarkdownLabels {
     code: { copyLabel: t('thread.copy'), copiedLabel: t('thread.copied'),
       toolbarLabels: { codeLabel: t('thread.codeBlock'), wrapLabel: t('thread.wrap'), unwrapLabel: t('thread.unwrap') } },
     footnotes: t('thread.footnotes'),
+    outsideImage: t('thread.outsideImage'),
   }), [t])
 }
 

@@ -1333,6 +1333,7 @@ function AnswerBody({ text, t }: { readonly text: string; readonly t: StatsTrans
       },
     },
     footnotes: t('detail.footnotes'),
+    outsideImage: t('detail.outsideImage'),
   }), [t])
   return <div className={css.answerBody}><MarkdownText text={text} labels={labels} variant="compact" /></div>
 }

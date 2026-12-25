@@ -11,6 +11,7 @@ import type {
 export const markdownLabels: MarkdownLabels = {
   code: { copyLabel: '复制', copiedLabel: '复制成功' },
   footnotes: 'Footnotes',
+  outsideImage: '来自其他网站的图片，在新标签页中打开',
 }
 
 export const diffBlockLabels: DiffBlockLabels = {

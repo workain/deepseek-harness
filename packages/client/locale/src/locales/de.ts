@@ -41,6 +41,7 @@ export const de = {
   'truncated': 'Abgeschnitten',
   'json.label': 'JSON',
   'markdown.footnotes': 'Fußnoten',
+  'markdown.outsideImage': 'Bild von einer anderen Website, öffnet sich in einem neuen Tab',
   'markdown.truncatedCharacters': '… nach {total} Zeichen abgeschnitten',
   'number.thousand': '{value}K',
   'number.million': '{value}M',

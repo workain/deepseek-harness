@@ -41,6 +41,7 @@ export const ja = {
   'truncated': '切り詰め済み',
   'json.label': 'JSON',
   'markdown.footnotes': '脚注',
+  'markdown.outsideImage': '別のサイトの画像（新しいタブで開きます）',
   'markdown.truncatedCharacters': '… {total}文字で切り捨て',
   'number.thousand': '{value}K',
   'number.million': '{value}M',

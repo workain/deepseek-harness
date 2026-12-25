@@ -41,6 +41,7 @@ export const ru = {
   'truncated': 'Усечено',
   'json.label': 'JSON',
   'markdown.footnotes': 'Сноски',
+  'markdown.outsideImage': 'Изображение с другого сайта, откроется в новой вкладке',
   'markdown.truncatedCharacters': '… обрезано до {total} символов',
   'number.thousand': '{value}K',
   'number.million': '{value}M',

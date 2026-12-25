@@ -40,6 +40,8 @@ export interface DetailDocumentCopy {
   readonly wrap: string
   readonly unwrap: string
   readonly footnotes: string
+  /** What the link of an image from another site does. */
+  readonly outsideImage: string
 }
 
 /**
@@ -48,10 +50,13 @@ export interface DetailDocumentCopy {
  * @returns labels that keep their identity while the strings stay equal.
  */
 export function useDetailDocumentLabels(copy: DetailDocumentCopy): DetailDocumentLabels {
-  const { title, loading, retry, footnotes } = copy
+  const { title, loading, retry, footnotes, outsideImage } = copy
   const { copy: copyLabel, copied: copiedLabel, codeBlock: codeLabel, wrap: wrapLabel, unwrap: unwrapLabel } = copy
-  const markdown = useMemo(() => ({ code: { copyLabel, copiedLabel, toolbarLabels: { codeLabel, wrapLabel, unwrapLabel } }, footnotes }),
-    [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotes])
+  const markdown = useMemo(() => ({
+    code: { copyLabel, copiedLabel, toolbarLabels: { codeLabel, wrapLabel, unwrapLabel } },
+    footnotes,
+    outsideImage,
+  }), [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotes, outsideImage])
   return useMemo(() => ({ title, loading, retry, markdown }), [title, loading, retry, markdown])
 }
 
@@ -71,7 +76,7 @@ export interface DetailDocumentLabels {
  * document once found, or the owner's failure message with a retry. Nothing renders for `none`. A document taller than
  * the section's height limit scrolls inside it, and the scroll region, named by `labels.title`, takes keyboard focus.
  * Raw HTML is omitted, relative links stay text, and only images the owner's `images` resolver accepts, or absolute
- * HTTP(S) images, load.
+ * HTTP(S) images of the page's own origin, load; images of other sites are links.
  * @param props.state - the read to show.
  * @param props.labels - localized region name, placeholder name, retry text, and Markdown chrome; keep `markdown` reference-stable.
  * @param props.images - resolves the document's relative image destinations to displayable URLs.

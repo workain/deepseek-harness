@@ -234,7 +234,11 @@ describe('web e2e: Markdown image rendering', () => {
       timeout: 15_000,
     }).toBe(1)
 
-    const image = page.getByRole('img', { name: REMOTE_ALT })
+    const remote = page.locator('a[data-outside-image]')
+    await remote.waitFor({ timeout: 10_000 })
+    expect(await remote.getAttribute('href')).toBe(imageOrigin.url)
+    expect(await page.getByRole('img', { name: REMOTE_ALT }).count()).toBe(0)
+    const image = page.getByRole('img', { name: LOCAL_ALT })
     await image.waitFor({ timeout: 10_000 })
     await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth), {
       timeout: 10_000,
@@ -259,7 +263,13 @@ describe('web e2e: Markdown image rendering', () => {
     for (const name of ['Space path', 'Encoded path', 'Encoded filename']) {
       await expect.poll(() => page.getByRole('img', { name, exact: true }).evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(1)
     }
-    expect(imageOrigin.requests).toEqual([{ path: '/image.png', referer: undefined }])
+    expect(imageOrigin.requests).toEqual([])
+    const [opened] = await Promise.all([page.context().waitForEvent('page'), remote.click()])
+    await opened.waitForLoadState()
+    expect(opened.url()).toBe(imageOrigin.url)
+    expect(await opened.evaluate(() => window.opener)).toBeNull()
+    await opened.close()
+    expect(imageOrigin.requests.filter(request => request.path === '/image.png')).toEqual([{ path: '/image.png', referer: undefined }])
 
     const workspaceImage = page.getByRole('img', { name: WORKSPACE_ALT })
     await expect.poll(() => mediaResponses.get(join(scaffold.workspaceCwd, 'valid.png'))).toBe(200)
@@ -315,6 +325,7 @@ describe('web e2e: Markdown image rendering', () => {
     await hoverImage.waitFor({ state: 'detached' })
 
     const snapshot = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
+      .split(new URL(imageOrigin.url).host).join('{{imageHost}}')
       .split(SEED_ID).join('{{seededId}}')
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
     expect(tripwire.pageErrors).toEqual([])

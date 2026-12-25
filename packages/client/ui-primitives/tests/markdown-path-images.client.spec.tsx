@@ -113,11 +113,13 @@ describe('MarkdownText local-path images', () => {
     expect(bare.container.querySelector('img')?.getAttribute('src')).toMatch(/^https:\/\/example\.com\/api\/file\?load=\d+$/u)
   })
 
-  it('leaves remote images untouched even when the vocabulary maps them', () => {
-    const remote = '![remote](https://example.com/a.png)'
+  it('leaves absolute images untouched even when the vocabulary maps them', () => {
+    const own = `${window.location.origin}/a.png`
+    const remote = `![own](${own}) ![remote](https://example.com/a.png)`
     const pathImages: MarkdownPathImages = { resolve: () => 'https://cdn.example.com/b.png' }
     const { container } = render(<MarkdownText text={remote} pathImages={pathImages} />)
-    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://example.com/a.png')
+    expect([...container.querySelectorAll('img')].map(image => image.getAttribute('src'))).toEqual([own])
+    expect(container.querySelector('a[data-outside-image]')?.getAttribute('href')).toBe('https://example.com/a.png')
   })
 
   it('rewrites reference-style local image destinations', () => {

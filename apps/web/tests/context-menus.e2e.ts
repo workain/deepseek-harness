@@ -12,6 +12,8 @@ import { launchWebScaffold, seedSession, watchConsole, type WebScaffold } from '
 import { saveFailureShot } from './support.ts'
 
 const GIF = Buffer.from('R0lGODdhMAAgAIEAAEtu5gAAAAAAAAAAACwAAAAAMAAgAEAIQQABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkyhTqlzJsqXLlzBjypxJs6bNmQEBADs=', 'base64')
+/** An image address the page's own origin serves without a workspace file. */
+const REMOTE_IMAGE_PATH = '/remote/original.gif'
 async function menuLabels(menu: Locator): Promise<string[]> {
   return menu.getByRole('menuitem').evaluateAll(items => items.map((item) => {
     const copy = item.cloneNode(true) as HTMLElement
@@ -19,14 +21,14 @@ async function menuLabels(menu: Locator): Promise<string[]> {
     return copy.textContent ?? ''
   }))
 }
-function fixture(title: string): string {
+function fixture(title: string, imageUrl: string): string {
   const session = Session.create(SessionId('context-menus-source'))
   session.append('turn/start', { turn: 1 })
   const user = session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Show the output.' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
   session.append('session/title', { title, messageSeqs: [user.seq], source: { kind: 'fallback' } })
   session.append('step/start', { turn: 1, step: 1 })
   session.append('assistant/message', { stream: [], turn: 1, step: 1, message: createAssistantMessage({
-    content: [{ type: 'text', text: '[First file](first.txt#L2) [Second file](second.txt) [Website](https://example.com/path?q=1#fragment)\n\n![Original](original.gif) ![Remote](https://images.example/original.gif)\n\nCONTEXT_MENU_READY' }],
+    content: [{ type: 'text', text: `[First file](first.txt#L2) [Second file](second.txt) [Website](https://example.com/path?q=1#fragment)\n\n![Original](original.gif) ![Remote](${imageUrl})\n\nCONTEXT_MENU_READY` }],
     source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
   }) }, { surfaceOp: 'append' })
   session.append('step/end', { turn: 1, step: 1 })
@@ -48,15 +50,17 @@ describe.each(['MacIntel', 'Win32', 'Linux x86_64'])('web context menus on %s', 
     await writeFile(join(scaffold.workspaceCwd, 'first.txt'), 'FIRST\nSECOND\nTHIRD\n')
     await writeFile(join(scaffold.workspaceCwd, 'second.txt'), 'SECOND FILE\n')
     await writeFile(join(scaffold.workspaceCwd, 'original.gif'), GIF)
-    await seedSession(scaffold, fixture('Menu foreground'), 'context-menu-first')
-    await seedSession(scaffold, fixture('Menu background'), 'context-menu-other')
+    // Same origin as the page: images of other sites render as links.
+    const imageUrl = new URL(REMOTE_IMAGE_PATH, scaffold.baseUrl).href
+    await seedSession(scaffold, fixture('Menu foreground', imageUrl), 'context-menu-first')
+    await seedSession(scaffold, fixture('Menu background', imageUrl), 'context-menu-other')
     browser = await chromium.launch()
     const context = await browser.newContext({ viewport: { width: 1680, height: 1000 }, locale: 'en-US', timezoneId: 'Asia/Shanghai' })
     await context.addInitScript((value) => { Object.defineProperty(navigator, 'platform', { value }) }, platform)
     page = await context.newPage()
     await page.setViewportSize({ width: 1291, height: 768 })
     tripwire = watchConsole(page)
-    await page.route('https://images.example/original.gif', route => route.fulfill({ body: GIF, contentType: 'image/gif', headers: { 'access-control-allow-origin': '*' } }))
+    await page.route(`**${REMOTE_IMAGE_PATH}`, route => route.fulfill({ body: GIF, contentType: 'image/gif' }))
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.goto(scaffold.authenticatedUrl)
     await page.locator('[data-row-key^="workspace:"]').filter({ hasText: 'Ungrouped' }).click()
@@ -421,7 +425,7 @@ describe.each(['MacIntel', 'Win32', 'Linux x86_64'])('web context menus on %s', 
           save: async ({ mode }: { mode: 'download' | 'saveAs' }) => ({ status: 'saved', path: destinations[mode] }),
         } } })
       }, { platform, destinations })
-      await native.route('https://images.example/original.gif', route => route.fulfill({ body: GIF, contentType: 'image/gif' }))
+      await native.route(`**${REMOTE_IMAGE_PATH}`, route => route.fulfill({ body: GIF, contentType: 'image/gif' }))
       await native.goto(scaffold.authenticatedUrl)
       await native.evaluate((platform) => {
         document.documentElement.dataset.platform = platform === 'MacIntel' ? 'darwin' : platform === 'Win32' ? 'win32' : 'linux'
