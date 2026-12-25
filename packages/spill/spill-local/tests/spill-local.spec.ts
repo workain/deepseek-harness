@@ -254,6 +254,44 @@ function active(path: string): SweepRoot {
   return { path, pruneWhenEmpty: false }
 }
 
+describe('the size limit of a configured root', () => {
+  it('refuses new text when full, deletes old files for it, and counts files from before a restart', async () => {
+    const dir = sessionDir(root, 'earlier'); mkdirSync(dir, { mode: 0o700 })
+    const old = join(dir, '000000000000-a.txt'); writeAged(old, 'x'.repeat(10), 2)
+    const young = join(dir, '000000000000-b.txt'); writeAged(young, 'x'.repeat(10), 0.5)
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSpillStore, { root, cleanupPeriodDays: 0, maxTotalBytes: 30 })
+    await expect(ctx.spillStore.saveText(request({ content: 'y'.repeat(21) }))).rejects.toBeInstanceOf(SpillRefusedError)
+    expect(existsSync(old)).toBe(true)
+    const saved = await ctx.spillStore.saveText(request({ content: 'y'.repeat(20) }))
+    expect(readFileSync(saved.locator, 'utf8')).toBe('y'.repeat(20))
+    expect([existsSync(old), existsSync(young)]).toEqual([false, true])
+    await expect(ctx.spillStore.saveText(request({ content: 'y' }))).rejects.toBeInstanceOf(SpillRefusedError)
+    await fiber.dispose()
+  })
+
+  it('takes back the room of a save that failed', async () => {
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSpillStore, { root, cleanupPeriodDays: 0, maxTotalBytes: 30 })
+    writeFileSync(sessionDir(root, 'sess-1'), '')
+    await expect(ctx.spillStore.saveText(request({ content: 'y'.repeat(20) }))).rejects.toThrow()
+    rmSync(sessionDir(root, 'sess-1'))
+    await ctx.spillStore.saveText(request({ content: 'y'.repeat(20) }))
+    await fiber.dispose()
+  })
+
+  it('knows the place and the name of its files, and nothing else', async () => {
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSpillStore, { root, cleanupPeriodDays: 0 })
+    const { locator } = await ctx.spillStore.saveText(request())
+    const known = (path: string) => ctx.spillStore.isStoredText(path)
+    expect(known(locator)).toBe(true)
+    for (const path of [join(root, basename(locator)), join(root, 'other', basename(locator)), join(dirname(locator), 'notes.txt'),
+      join(root, 'below', basename(dirname(locator)), basename(locator))]) expect(known(path), path).toBe(false)
+    await fiber.dispose()
+  })
+})
+
 describe('startup cleanup sweep', () => {
   it('deletes files older than the cutoff and keeps fresh ones', async () => {
     const dir = sessionDir(root, 'sess-1')

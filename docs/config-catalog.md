@@ -222,7 +222,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-gateway`
 
 - `inject`: `typert` · `remoteAccess`
-- `source`: [`packages/api/gateway/src/index.ts:159`](../packages/api/gateway/src/index.ts)
+- `source`: [`packages/api/gateway/src/index.ts:161`](../packages/api/gateway/src/index.ts)
 
 ```ts config-catalog
 /** Gateway transport configuration. */
@@ -3630,7 +3630,7 @@ export type PythonEnvironment = 'workspace-dependencies' | 'user'
 
 ## `@deepseek-ai/dsh-spill-local`
 
-- `source`: [`packages/spill/spill-local/src/index.ts:32`](../packages/spill/spill-local/src/index.ts)
+- `source`: [`packages/spill/spill-local/src/index.ts:46`](../packages/spill/spill-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config (all optional — `static Config` supplies the defaults). */
@@ -3644,8 +3644,8 @@ export interface Config {
    */
   root?: string
   /**
-   * Age in days after which a spill file is eligible for the one-shot startup
-   * cleanup sweep. Defaults to `30`; `0` disables cleanup entirely. Files whose
+   * Age in days after which a spill file is eligible for the cleanup sweep at
+   * startup and, with a configured `root`, once a day. Defaults to `30`; `0` disables cleanup entirely. Files whose
    * `mtime` is strictly older than the cutoff are deleted and emptied
    * directories are pruned; fresh files, symlinks, and unrelated entries are
    * left untouched. On POSIX, cleanup skips roots and session directories that
@@ -3654,6 +3654,14 @@ export interface Config {
    * ages out.
    */
   cleanupPeriodDays?: number
+  /**
+   * Most bytes a configured `root` may hold, all its spill files together.
+   * Defaults to 2 GiB; `0` means no limit. When it is full, the oldest files
+   * that are at least one day old are deleted. If that is not enough, new text
+   * is refused, and the result says that it could not be stored. Without `root`
+   * there is no limit.
+   */
+  maxTotalBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-spill-local -->
@@ -4032,7 +4040,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-subprocess-local`
 
-- `source`: [`packages/subprocess/subprocess-local/src/index.ts:76`](../packages/subprocess/subprocess-local/src/index.ts)
+- `source`: [`packages/subprocess/subprocess-local/src/index.ts:77`](../packages/subprocess/subprocess-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config; every field is optional. */
@@ -4047,11 +4055,19 @@ export interface Config {
    */
   outputDirectory?: string
   /**
-   * Age in days after which output files in `outputDirectory` are deleted, once
-   * at startup. Defaults to `30`; `0` disables it. Without `outputDirectory`
-   * nothing is deleted.
+   * Age in days after which output files in `outputDirectory` are deleted, at
+   * startup and once a day. Defaults to `30`; `0` disables it. Without
+   * `outputDirectory` nothing is deleted.
    */
   cleanupPeriodDays?: number
+  /**
+   * Most bytes `outputDirectory` may hold, all its output files together.
+   * Defaults to 2 GiB; `0` means no limit. When it is full, the oldest finished
+   * files that are at least one day old are deleted. If that is not enough, new
+   * output is not stored: commands run, and their output stays shortened.
+   * Without `outputDirectory` there is no limit.
+   */
+  maxTotalBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subprocess-local -->
@@ -4891,7 +4907,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-user-approval`
 
 - `inject`: `sessionProjections`
-- `source`: [`packages/interaction/user-approval/src/index.ts:152`](../packages/interaction/user-approval/src/index.ts)
+- `source`: [`packages/interaction/user-approval/src/index.ts:179`](../packages/interaction/user-approval/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */
@@ -5117,7 +5133,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-workain-identity`
 
 - `inject`: `connection`
-- `source`: [`packages/experimental/workain-identity/src/index.ts:100`](../packages/experimental/workain-identity/src/index.ts)
+- `source`: [`packages/experimental/workain-identity/src/index.ts:108`](../packages/experimental/workain-identity/src/index.ts)
 
 ```ts config-catalog
 /** Deployment configuration. */
@@ -5483,6 +5499,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-session-telemetry` | — | [`packages/session/session-telemetry/src/index.ts`](../packages/session/session-telemetry/src/index.ts) |
 | `@deepseek-ai/dsh-session-title-llm` | — | [`packages/session/session-title-llm/src/index.ts`](../packages/session/session-title-llm/src/index.ts) |
 | `@deepseek-ai/dsh-ssh-helper-runtime` | — | [`packages/ssh/ssh-helper-runtime/src/index.ts`](../packages/ssh/ssh-helper-runtime/src/index.ts) |
+| `@deepseek-ai/dsh-stored-files` | — | [`packages/util/stored-files/src/index.ts`](../packages/util/stored-files/src/index.ts) |
 | `@deepseek-ai/dsh-timeout` | — | [`packages/util/timeout/src/index.ts`](../packages/util/timeout/src/index.ts) |
 | `@deepseek-ai/dsh-tool-testkit` | — | [`packages/test-support/tool-testkit/src/index.ts`](../packages/test-support/tool-testkit/src/index.ts) |
 | `@deepseek-ai/dsh-typert-generator` | — | [`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts) |

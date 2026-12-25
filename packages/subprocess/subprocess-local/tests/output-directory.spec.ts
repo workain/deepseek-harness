@@ -42,6 +42,11 @@ async function run(config: Config | undefined, during?: (ctx: Context) => void, 
   return { exitCode: result.exitCode, text: out.text, path: out.spillPath, stored, folders, errors }
 }
 
+function expectShortened(out: Awaited<ReturnType<typeof run>>): void {
+  expect(out).toMatchObject({ exitCode: 0, text: 'x'.repeat(16), path: undefined })
+  expect(out.errors).toHaveLength(1)
+}
+
 describe('where complete output is kept', () => {
   it('uses a private folder of its own under the configured directory', async () => {
     const out = await run({ outputDirectory: root })
@@ -91,11 +96,6 @@ describe('where complete output is kept', () => {
 })
 
 describe.skipIf(process.platform === 'win32')('a folder that is not its own', () => {
-  function expectShortened(out: Awaited<ReturnType<typeof run>>): void {
-    expect(out).toMatchObject({ exitCode: 0, text: 'x'.repeat(16), path: undefined })
-    expect(out.errors).toHaveLength(1)
-  }
-
   it('writes nothing through a link in place of the directory', async () => {
     const elsewhere = join(base, 'elsewhere'); mkdirSync(elsewhere)
     mkdirSync(dirname(root), { recursive: true })
@@ -120,6 +120,62 @@ describe.skipIf(process.platform === 'win32')('a folder that is not its own', ()
   it('still runs commands when the directory cannot be made', async () => {
     writeFileSync(join(base, 'cache'), '')
     expectShortened(await run({ outputDirectory: root }))
+  })
+})
+
+describe('the size limit', () => {
+  const settled = () => new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+
+  it('keeps no new output when the store is full, and the command still ends normally', async () => {
+    expectShortened(await run({ outputDirectory: root, maxTotalBytes: 4095 }))
+    expect(readdirSync(root)).toEqual([])
+    const out = await run({ outputDirectory: root, maxTotalBytes: 4096 })
+    expect(out.stored).toBe('x'.repeat(4096))
+  })
+
+  it('counts files from before a restart, and deletes old ones for new output', async () => {
+    const earlier = join(root, 'dsh-subprocess-aaaaaa'); mkdirSync(earlier, { recursive: true, mode: 0o700 })
+    const young = join(earlier, FILE); writeFileSync(young, 'x'.repeat(1000))
+    const old = join(earlier, FILE.replace('stdout', 'stderr')); writeFileSync(old, 'x'.repeat(1000)); age(old, 2)
+    const ctx = new Context()
+    vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    const fiber = await ctx.plugin(LocalSubprocessRuntime, { outputDirectory: root, maxTotalBytes: 5500 })
+    await settled()
+    const print = async (length: number) => {
+      const handle = ctx.subprocess.spawn({
+        argv: [process.execPath, '-e', `process.stdout.write("x".repeat(${length}))`], cwd: base, graceMs: 1000,
+        stdio: { stdin: 'ignore', stdout: { maxBytes: 16, spill: { maxBytes: 1_000_000 } }, stderr: { maxBytes: 16 } },
+      })
+      await handle.done
+      return handle.collected.stdout!.readFrom(0).spillPath
+    }
+    expect(await print(4600)).toBeUndefined() // even without the old file there is no room
+    expect(existsSync(old)).toBe(true)
+    expect(await print(4400)).toBeDefined()
+    expect([existsSync(old), existsSync(young)]).toEqual([false, true])
+    await fiber.dispose()
+  })
+
+  it('leaves a file alone that this process still writes', async () => {
+    const own = join(root, 'dsh-subprocess-aaaaaa'); mkdirSync(own, { recursive: true, mode: 0o700 })
+    const path = join(own, FILE); writeFileSync(path, 'x'); age(path, 40)
+    const left = await new OutputDirectory(root).sweep(Date.now() - 30 * DAY_MS, vi.fn(), { isOpen: name => name === path })
+    expect(existsSync(path)).toBe(true)
+    expect(left).toMatchObject([{ path, size: 1 }])
+  })
+
+  it('knows the place and the name of its files, and nothing else', async () => {
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSubprocessRuntime, { outputDirectory: root })
+    const known = (path: string) => ctx.subprocess.isStoredOutput(path)
+    expect(known(join(root, 'dsh-subprocess-aaaaaa', FILE))).toBe(true)
+    for (const path of [join(root, FILE), join(root, 'other', FILE), join(base, 'dsh-subprocess-aaaaaa', FILE),
+      join(root, 'dsh-subprocess-aaaaaa', 'notes.log'), `${root}/x/../dsh-subprocess-aaaaaa/${FILE}`]) expect(known(path), path).toBe(false)
+    await fiber.dispose()
+    const plain = new Context()
+    const other = await plain.plugin(LocalSubprocessRuntime)
+    expect(plain.subprocess.isStoredOutput(join(root, 'dsh-subprocess-aaaaaa', FILE))).toBe(false)
+    await other.dispose()
   })
 })
 

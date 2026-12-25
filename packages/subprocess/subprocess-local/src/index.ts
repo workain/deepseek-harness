@@ -18,6 +18,7 @@ import z from '@deepseek-ai/schemastery'
 import type * as NodePty from 'node-pty'
 import type { IPtyForkOptions, IWindowsPtyForkOptions } from 'node-pty'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
+import { DEFAULT_MAX_BYTES, runDaily, StoredFiles } from '@deepseek-ai/dsh-stored-files'
 import { SubprocessRuntime, SubprocessError, SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import type {
   SubprocessHandle,
@@ -84,11 +85,19 @@ export interface Config {
    */
   outputDirectory?: string
   /**
-   * Age in days after which output files in `outputDirectory` are deleted, once
-   * at startup. Defaults to `30`; `0` disables it. Without `outputDirectory`
-   * nothing is deleted.
+   * Age in days after which output files in `outputDirectory` are deleted, at
+   * startup and once a day. Defaults to `30`; `0` disables it. Without
+   * `outputDirectory` nothing is deleted.
    */
   cleanupPeriodDays?: number
+  /**
+   * Most bytes `outputDirectory` may hold, all its output files together.
+   * Defaults to 2 GiB; `0` means no limit. When it is full, the oldest finished
+   * files that are at least one day old are deleted. If that is not enough, new
+   * output is not stored: commands run, and their output stays shortened.
+   * Without `outputDirectory` there is no limit.
+   */
+  maxTotalBytes?: number
 }
 
 /**
@@ -102,10 +111,13 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   static Config: z<Config> = z.object({
     outputDirectory: z.string(),
     cleanupPeriodDays: z.number().step(1).min(0).default(30),
+    maxTotalBytes: z.number().step(1).min(0).default(DEFAULT_MAX_BYTES),
   })
 
   /** Where complete output is kept when configured; undefined uses the per-process folder in the OS temp dir. */
   private readonly output: OutputDirectory | undefined
+  /** The files in the configured directory and their total size. */
+  private readonly outputFiles: StoredFiles | undefined
   /** Live handles retained for normal disposal and synchronous host-exit finalization. */
   private live = new Set<LocalSubprocessHandle>()
   /** Live terminals retained through normal quiescence or host-exit finalization. */
@@ -136,10 +148,16 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     const output = config.outputDirectory === undefined ? undefined : new OutputDirectory(resolve(config.outputDirectory))
     this.output = output
     const keepDays = config.cleanupPeriodDays ?? 30
-    if (output !== undefined && keepDays > 0) {
+    if (output !== undefined) {
+      const warn = (message: string): void => { ctx.logger.warn(message) }
+      const files = this.outputFiles = new StoredFiles({
+        maxBytes: config.maxTotalBytes ?? DEFAULT_MAX_BYTES,
+        isPrivate: folder => output.owns(folder),
+        warn: (message) => { warn(`subprocess-local: ${message}`) },
+      })
       ctx.effect(() => {
-        const sweep = output.sweep(Date.now() - keepDays * MS_PER_DAY, (message) => { ctx.logger.warn(message) })
-        return async () => { await sweep }
+        return runDaily(() => files.reload(() =>
+          output.sweep(keepDays > 0 ? Date.now() - keepDays * MS_PER_DAY : 0, warn, files)))
       }, 'subprocess-local output cleanup')
     }
     ctx.effect(() => {
@@ -207,6 +225,11 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     if (failures.length > 1) throw new AggregateError(failures, 'local subprocess teardown failed')
   }
 
+  /** @inheritdoc */
+  override isStoredOutput(path: string): boolean {
+    return this.output?.names(path) === true
+  }
+
   async resolveExecutable(
     command: string,
     env?: Readonly<Record<string, string>>,
@@ -255,7 +278,7 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
     const containmentMode = this.selectContainmentMode('ordinary')
     let handle: LocalSubprocessHandle
     const internals: SpawnInternals = {
-      ...this.output === undefined ? {} : { spillDir: this.output.current() },
+      ...this.output === undefined ? {} : { spillDir: this.output.current(), spillFiles: this.outputFiles as StoredFiles },
       ...this.internals,
       onSpillFailure: this.reportSpillFailure,
     }

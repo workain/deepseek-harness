@@ -588,6 +588,7 @@
       "@deepseek-ai/dsh-terminal-bash": ["./packages/terminal/terminal-bash/src"],
       "@deepseek-ai/dsh-terminal-panel": ["./packages/experimental/terminal-panel/src"],
       "@deepseek-ai/dsh-time-context": ["./packages/context/time-context/src"],
+      "@deepseek-ai/dsh-stored-files": ["./packages/util/stored-files/src"],
       "@deepseek-ai/dsh-timeout": ["./packages/util/timeout/src"],
       "@deepseek-ai/dsh-tmux-context": ["./packages/context/tmux-context/src"],
       "@deepseek-ai/dsh-token-meter": ["./packages/llm/token-meter/src"],
