@@ -154,6 +154,8 @@ export function fileUploadWorker(
 
 interface ClientFileUploadGlobal {
   __DSH_FILE_UPLOAD__?: ClientFileUploadHooks
+  /** Headers the serving page adds to every Worker upload, which the page's own `fetch` never carries. */
+  __DSH_UPLOAD_HEADERS__?: Readonly<Record<string, string>>
 }
 
 interface FileUploadTransport {
@@ -322,7 +324,7 @@ function workerTransport(): FileUploadTransport {
           // The Worker's own base is `blob:`, so its request URL must be absolute.
           url: new URL(request.path, document.baseURI).href,
           body: request.body,
-          headers: request.headers ?? {},
+          headers: { ...request.headers, ...(globalThis as ClientFileUploadGlobal).__DSH_UPLOAD_HEADERS__ },
         }
         if (request.body instanceof ReadableStream) worker.postMessage(message, [request.body])
         else worker.postMessage(message)
