@@ -276,3 +276,23 @@ jobs:
           node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log("passed",r.numPassedTests,"of",r.numTotalTests);process.exit(r.numTotalTests>0&&r.numPassedTests===r.numTotalTests?0:1)' "$RUNNER_TEMP/built-lib.json"
 
       # Pre-build only: no release is published. This commit lives under a tag, on no branch.
+
+      - name: Pre-build only - is every built and imported file packed
+        run: |
+          set -euo pipefail
+          node workain/host-package/prebuild-pack-audit.mjs "$PWD" @deepseek-ai/dsh-subprocess-local \
+            dist/npm dist/npm-vendor dist/npm-landlock dist/plugins
+
+      - name: Pre-build only - subprocess-local bundled before and after pull request 110
+        run: |
+          set -uo pipefail
+          for c in 88150281ef d372060fd2; do
+            d="packages/subprocess/subprocess-local-$c"
+            mkdir -p "$d"
+            git archive "$c" packages/subprocess/subprocess-local | tar -x --strip-components=3 -C "$d"
+            cp -a packages/subprocess/subprocess-local/node_modules "$d/node_modules"
+            pnpm exec tsc -p "$d/tsconfig.json"; echo "$c tsc exit $?"
+            (cd "$d" && pnpm exec tsdown --config-loader native > tsdown.log 2>&1; echo "$c tsdown exit $?"; tail -20 tsdown.log)
+            echo "RESULT $c: $(cd "$d/lib" && ls *.js | tr '\n' ' ')"
+          done
+          echo "RESULT this build: $(cd packages/subprocess/subprocess-local/lib && ls *.js | tr '\n' ' ')"
