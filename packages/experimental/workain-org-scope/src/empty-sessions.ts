@@ -40,6 +40,9 @@ export const DEFAULT_MODE_RECORD = 'plugin:workain-org-scope/default-mode'
 /** Own empty sessions offered per request; each one offered costs the reading of one empty session's log. */
 export const OWN_SESSIONS_OFFERED = 3
 
+/** Logs of empty sessions without a usable stored state that one search for the caller's own session reads at most. */
+export const UNKNOWN_SESSIONS_READ = 40
+
 /** Who started a session, and the Host's default mode at that moment. */
 export interface StartedByRecord {
   readonly tenantId: string
@@ -207,6 +210,20 @@ export function guardEmptySessions(ctx: Context, options: EmptySessionOptions): 
       const { mode } = projection.stateOf(session)
       if (mode !== null) appendPluginRecord(session, DEFAULT_MODE_RECORD, { mode })
     }
+    // States read from logs, so that the next search does not read them again. A session that is opened later stores its
+    // state, which goes first; and `reuse` decides from the session itself.
+    const readStates = new Map<SessionId, EmptySessionState>()
+    const readState = async (id: SessionId): Promise<EmptySessionState | undefined> => {
+      try {
+        using observed = await scope.sessionQuery.observeSession(id, { projectionMode: 'none' })
+        const state = observed.events.reduce(definition.apply, definition.init(observed.header, observed.inheritedEventCount))
+        readStates.set(id, state)
+        return state
+      } catch (error: unknown) {
+        scope.logger.warn(`workain-org-scope: empty session "${id}" is left out of the search, its log cannot be read: ${String(error)}`)
+        return undefined
+      }
+    }
     const policy: BlankSessionPolicy = {
       reuse: (source, caller, requested, requestedIsDefault) => {
         const state = 'live' in source
@@ -219,13 +236,29 @@ export function guardEmptySessions(ctx: Context, options: EmptySessionOptions): 
         const wanted = new Set<SessionId>(members)
         const cache = scope.get('sessionProjectionCache')
         const found: { readonly id: SessionId; readonly plain: boolean; readonly createdAt: number }[] = []
-        // Headers and stored projection states only. A session without a stored state is left out, not opened.
+        let read = 0
+        let leftOut = 0
+        // Newest first, from headers and stored projection states. A missing state, or one of another version, says
+        // nothing about whose session it is, so the log of such a session is read if the session list knows it as empty.
         for (const { header } of await scope.sessionQuery.listSessions()) {
           if (!wanted.has(header.id)) continue
           const live = scope.sessions.get(header.id)
-          const state = live === undefined ? cache?.cachedState(header, definition) : projection.stateOf(live)
-          if (state === undefined || reuseOf(state, startedBy(state, caller), requested, options.listPrepared, requestedIsDefault) === undefined) continue
+          let state = live === undefined ? cache?.cachedState(header, definition) ?? readStates.get(header.id) : projection.stateOf(live)
+          const listed = state === undefined ? cache?.cachedSnapshot(header, ['sessionListMetadata']) : undefined
+          if (listed?.values.sessionListMetadata?.blank === true) {
+            if (read === UNKNOWN_SESSIONS_READ) {
+              leftOut += 1
+              continue
+            }
+            read += 1
+            state = await readState(header.id)
+          }
+          if (state === undefined) continue
+          if (reuseOf(state, startedBy(state, caller), requested, options.listPrepared, requestedIsDefault) === undefined) continue
           found.push({ id: header.id, plain: !prepared(state), createdAt: header.createdAt })
+        }
+        if (leftOut > 0) {
+          scope.logger.warn(`workain-org-scope: the search for an empty session read ${read} logs, its maximum, and left out ${leftOut} older sessions`)
         }
         return found
           .sort((left, right) => Number(right.plain) - Number(left.plain) || right.createdAt - left.createdAt)

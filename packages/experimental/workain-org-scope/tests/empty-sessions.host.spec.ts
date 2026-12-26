@@ -5,7 +5,7 @@
  * store, the projections and their stored cache. Stand-ins: the Agent factory and the stored logs, so that a session can
  * be put to sleep and every opening of a stored log is counted.
  */
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -190,11 +190,19 @@ async function host({ listPrepared, organization = true, plugin = organization, 
   }
   return {
     sleep,
-    /** Stop this Host and start another one on the same files. */
-    restart: async () => {
+    /** Stop this Host and start another one on the same files; `older` ones have their state from an earlier version. */
+    restart: async (older: readonly SessionId[] = []) => {
       for (const id of [...running.keys()]) await sleep(id)
       contexts.splice(contexts.indexOf(ctx), 1)
       await ctx.fiber.dispose()
+      for (const id of older) {
+        const path = join(base, 'storage', 'session_projcache', 'sessions', `${id}.json`)
+        const document = JSON.parse(readFileSync(path, 'utf8')) as { record: { rows: Record<string, { ver: number; val: object }> } }
+        const row = document.record.rows.listedWhileEmpty!
+        const { modeFrom: _absent, ...val } = row.val as { modeFrom: string }
+        document.record.rows.listedWhileEmpty = { ...row, ver: 1, val }
+        writeFileSync(path, JSON.stringify(document))
+      }
       return host({
         organization, plugin, ...(listPrepared === undefined ? {} : { listPrepared }),
         after: { base, stored, sessionIds: workspace.sessionIds },
@@ -640,6 +648,72 @@ describe('the mode of the folder', () => {
   })
 })
 
+describe('an own empty session whose stored state is of an earlier version', () => {
+  const later = () => new Promise(resolve => setTimeout(resolve, 5))
+
+  it.each([
+    ['without a mode of the folder', {}],
+    ['with one', folder('accountant')],
+  ])('is found when the page names somebody else\'s, %s', async (_what, mode) => {
+    let test = await host()
+    const theirs = (await test.create(ADMIN, mode)).sessionId
+    const mine = (await test.create(MEMBER, mode)).sessionId
+    const started = (await test.create(MEMBER, mode)).sessionId
+    test.live(mine).append('agent-preset/selected', { agentPreset: 'lawyer' })
+    test.live(started).append('turn/start', { turn: 1 })
+    test = await test.restart([theirs, mine, started])
+    expect(await test.create(MEMBER, { sessionId: theirs, ...mode })).toEqual({ sessionId: mine, agentPreset: 'lawyer' })
+    expect(test.workspace.sessionIds).toEqual([theirs, mine, started])
+    expect(test.opened, 'a session that has started is not read').not.toContain(started)
+    expect(test.warn).not.toHaveBeenCalled()
+  })
+
+  it('is found behind another one whose log cannot be read', async () => {
+    let test = await host()
+    const mine = (await test.create(MEMBER)).sessionId
+    await later()
+    const damaged = (await test.create(ADMIN)).sessionId
+    const theirs = (await test.create(ADMIN)).sessionId
+    test = await test.restart([mine, damaged, theirs])
+    test.unreadable.add(damaged)
+    expect((await test.create(MEMBER, { sessionId: theirs })).sessionId).toBe(mine)
+    expect(test.warn.mock.calls.filter(([text]) => String(text).includes('cannot be read'))).toHaveLength(1)
+  })
+
+  it('is not offered any more once it was opened, used and put to sleep again', async () => {
+    let test = await host()
+    const mine = (await test.create(MEMBER)).sessionId
+    test = await test.restart([mine])
+    const search = () => test.ctx.blankSessionPolicy.own(MEMBER, [mine], undefined, false)
+    expect(await search()).toEqual([mine])
+    await test.create(MEMBER, { sessionId: mine })
+    test.live(mine).append('turn/start', { turn: 1 })
+    await test.sleep(mine)
+    expect(await search(), 'the state stored since then goes before the one read from the log').toEqual([])
+  })
+
+  it('is searched for in a limited number of logs, the newest first, and none is read twice', async () => {
+    let test = await host()
+    const older = [(await test.create(ADMIN)).sessionId, (await test.create(ADMIN)).sessionId]
+    await later()
+    const mine = (await test.create(MEMBER)).sessionId
+    await later()
+    const newer: SessionId[] = []
+    for (let index = 1; index < OrgScope.UNKNOWN_SESSIONS_READ; index += 1) newer.push((await test.create(ADMIN)).sessionId)
+    test = await test.restart([...older, mine, ...newer])
+    const limits = () => test.warn.mock.calls.filter(([text]) => String(text).includes('its maximum, and left out 2 older'))
+
+    expect(await test.ctx.blankSessionPolicy.own(MEMBER, test.workspace.sessionIds, undefined, false)).toEqual([mine])
+    expect(new Set(test.opened)).toEqual(new Set([mine, ...newer]))
+    expect(limits()).toHaveLength(1)
+
+    test.opened.length = 0
+    expect(await test.ctx.blankSessionPolicy.own(MEMBER, test.workspace.sessionIds, undefined, false)).toEqual([mine])
+    expect(new Set(test.opened), 'only what the first search left out').toEqual(new Set(older))
+    expect(limits()).toHaveLength(1)
+  })
+})
+
 describe('other Hosts', () => {
   it('reuse an empty session as before without an organization', async () => {
     const test = await host({ organization: false })
@@ -673,7 +747,8 @@ describe('the record', () => {
 
   it('of a default mode counts only when it is whole and names the mode the session runs', () => {
     const definition = OrgScope.emptySessionProjection(false)
-    const record = (seq: number, data: unknown) => ({ type: OrgScope.DEFAULT_MODE_RECORD, seq, time: 1, data, ignorable: true }) as unknown as SessionEvent
+    const record = (seq: number, data: unknown) =>
+      ({ type: OrgScope.DEFAULT_MODE_RECORD, seq, time: 1, data, ignorable: true }) as unknown as SessionEvent
     const start = definition.init({ agentPreset: 'standard' } as SessionHeader, SessionLogOffset(0))
     expect(definition.apply(start, record(0, { mode: 'standard' })).modeFrom).toBe('default')
     expect(definition.apply(start, record(0, { mode: 'lawyer' }))).toBe(start)
