@@ -7,7 +7,7 @@
 #   3. packs every plugin listed in workain/host-package/plugins.json from its pinned sha;
 #   4. assembles a self-contained installed tree (npm install from the tarballs, plus the vendored
 #      `tree` packages of plugins.json after checking their pinned sha256 and source commit, third-party
-#      resolution pinned with `--before <source commit date>`, package-lock.json kept);
+#      versions taken from the committed outside-packages.json, harness-control#2958, package-lock.json kept);
 #   4b. applies the Workain brand to the checkout before the build and checks the shipped client after it
 #      (workain/branding/, harness-control#2368);
 #   5. checks that no shipped profile mounts tenancy/frontdoor-identity, and smoke-boots a Host
@@ -99,7 +99,6 @@ jobs:
             echo "version=$version"
             echo "base=$base"
             echo "source_sha=$(git rev-parse HEAD)"
-            echo "source_date=$(git show -s --format=%cI HEAD)"
             echo "source_epoch=$(git show -s --format=%ct HEAD)"
           } >> "$GITHUB_OUTPUT"
           echo "### dsh Host package \`$version\` from \`$(git rev-parse HEAD)\` (${GITHUB_REF_NAME})" >> "$GITHUB_STEP_SUMMARY"
@@ -136,6 +135,9 @@ jobs:
           set -euo pipefail
           node workain/host-package/tree-packages.mjs --self-test
           node workain/host-package/tree-packages.mjs
+
+      - name: Self-test of the outside package check
+        run: node workain/host-package/outside-packages.mjs --self-test
 
       - name: Install (immutable)
         run: pnpm install --frozen-lockfile
@@ -214,12 +216,11 @@ jobs:
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
-          SOURCE_DATE: ${{ steps.meta.outputs.source_date }}
         run: |
           set -euo pipefail
           TREE="$RUNNER_TEMP/out/dsh-host-$VERSION"
           mkdir -p "$RUNNER_TEMP/out"
-          node workain/host-package/assemble.mjs --version "$VERSION" --source-sha "$SOURCE_SHA" --before "$SOURCE_DATE" \
+          node workain/host-package/assemble.mjs --version "$VERSION" --source-sha "$SOURCE_SHA" \
             --from dist/npm --from dist/npm-vendor --from dist/npm-landlock --plugins dist/plugins --out "$TREE"
           echo "TREE=$TREE" >> "$GITHUB_ENV"
 
