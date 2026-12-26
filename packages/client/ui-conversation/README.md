@@ -59,6 +59,8 @@ Businesses extend `UserTextDataMap` and `UserTextFacts` on this package's `/clie
 
 Queue previews enable whitespace collapsing and document-edge trimming, retain emoji, and use CSS ellipsis without truncating the input. Editing and copying retain the original text; native attachments use their separate presentation.
 
+Recorded Workain relays use the same compact row in the queue and Chat. The row shows the recorded type, an accessible catalog title or short session ID, the first-line preview and time. Expand it to read the full body. Withheld messages show only a notice and time.
+
 [Message quotes](../../session/message-quotes/README.md) registers quote matching and rendering through the same UserText extension points. Each user-text container and draft editor owns an independent hover-card group, so its quote previews replace one another immediately.
 
 The existing semantic `DraftSnapshot` retains quote text and clipboard-coordinate spans beside references. Storage accepts earlier string and reference-only drafts; Session switching and Workspace transfer preserve atomic quotes through the existing editor runtime, and a failed send leaves them in the editor. `inputActions.insertQuote(text, summary?)` inserts a nonblank selection only while the composer is in plain mode; an optional `QuoteSummary` replaces the text in the composer display and is stored with the draft, while the sent message still carries the text. Submission emits ordinary Markdown text; pending echoes, queue rows, steering rows, and durable messages use the same text matcher.

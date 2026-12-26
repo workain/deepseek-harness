@@ -1,0 +1,58 @@
+.root { min-width: 0; container-type: inline-size; }
+@container (width < 340px) {
+  .line .title { display: none; }
+}
+@container (width < 245px) {
+  .line .clock { display: none; }
+}
+.root .lineWidth { flex: 1; width: auto; }
+.line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+}
+.title, .preview {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sender {
+  flex: none;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+}
+/* Long collision prefixes yield space to the clock; the full ID stays available on expansion. */
+.longSender {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+}
+.title { max-width: 32%; color: var(--dsw-alias-label-secondary); }
+.preview { flex: 1; }
+.clock { flex: none; font: var(--dsw-font-xxs-12); }
+.body {
+  margin: 4px 0 0 22px;
+  max-height: 141px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+.fullName { display: block; }
+.text { white-space: pre-wrap; }
+.question {
+  padding: 4px 0;
+  border: none;
+  color: inherit;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}

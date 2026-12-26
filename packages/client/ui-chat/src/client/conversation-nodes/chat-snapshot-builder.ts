@@ -16,6 +16,7 @@ import { locationCoordinates } from './common.ts'
 import { sessionRecallLabels, skillInvocationName } from './event-projection.ts'
 import { GroupTreeSegments } from './group-tree-segments.ts'
 import { sameTurnNavigationItem, turnNavigationItem } from './turn-navigation.ts'
+import { PeerQuestions } from './peer-questions.ts'
 import { ChatTurnProcessProjector } from './turn-process-presentation.ts'
 
 const EMPTY_KEYS: readonly string[] = []
@@ -1081,6 +1082,7 @@ function partialContributionChanged(
 /** Incremental keyed Chat builder registered under the `chat` target. */
 export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversationViewNode, ChatSnapshot> {
   private readonly store = new MutableChatNodeStore()
+  private readonly questions = new PeerQuestions()
   private readonly locations = new MutableChatLocationIndex()
   private readonly navigation = new MutableTurnNavigationIndex()
   private readonly legacy = new LegacySliceBuilder()
@@ -1112,6 +1114,7 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
     readonly timeline: ConversationTimelineSnapshot
   }): ChatSnapshot {
     const nodes = this.skillNames.replace(this.referenceLabels.replace(input.nodes))
+    this.questions.replace(nodes)
     this.store.replace(nodes)
     this.order = orderedVisibleChatNodes(nodes).map(node => node.key)
     this.locations.rebuild(this.order, this.store)
@@ -1159,6 +1162,7 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
         if (nextTurn !== undefined) processTurns.add(nextTurn)
       }
     }
+    this.questions.update(upserts)
     this.store.upsert(upserts)
     let changedTurnOrders: readonly number[] = EMPTY_TURNS
     if (structural) {
@@ -1205,6 +1209,7 @@ export class ChatSnapshotBuilder implements ConversationViewBuilder<ChatConversa
     return {
       order: this.order,
       nodes: this.store,
+      peerQuestions: this.questions,
       locations: this.locations,
       navigation: this.navigation,
       timeline,
@@ -1231,6 +1236,7 @@ function locationIdentity(location: ConversationLocation): string {
 /** Chat target factory contributed to the Conversation view registry. */
 export const chatViewDefinition: ConversationViewDefinition<ChatConversationViewNode, ChatSnapshot> = {
   target: 'chat',
+  peerQuestion: (snapshot, sender, id) => snapshot.views.get('chat')?.peerQuestions?.find(sender, id),
   create: () => new ChatSnapshotBuilder(),
   isActive: snapshot => snapshot.order.some(key => snapshot.nodes.get(key)?.kind !== 'command'),
 }

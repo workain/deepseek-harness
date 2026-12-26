@@ -109,6 +109,8 @@ export interface LegacyConversationSlice {
 
 /** Incremental Chat publication with immutable order and stable live keyed readers. */
 export interface ChatSnapshot {
+  /** Verified message receipts in the loaded window. */
+  readonly peerQuestions?: Pick<import('../conversation-nodes/peer-questions.ts').PeerQuestions, 'find'>
   readonly order: readonly string[]
   readonly nodes: ChatNodeStore
   readonly locations: ChatLocationNodeIndex

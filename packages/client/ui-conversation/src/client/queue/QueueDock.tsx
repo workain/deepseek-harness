@@ -190,13 +190,15 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
         )}
         <ul id={listId} className={css.list} hidden={!listVisible}>
           {listVisible && queue.map((row) => {
+            const source = row.source as Record<string, unknown>
+            const peer = source.kind === 'agent-message' && (source.ledgered === true || source.withheld === true)
             const attachments = queueAttachments(row.content)
             const text = textOf(row.content)
             return (
               <li key={row.id} className={css.row}>
                 {/* Single-item strip has no count header, so the row itself carries the queue glyph. */}
-                {rowCount === 1 && <span className={css.lead} aria-hidden><IconQueueOutlineRegular /></span>}
-                {editing?.id === row.id
+                {!peer && rowCount === 1 && <span className={css.lead} aria-hidden><IconQueueOutlineRegular /></span>}
+                {peer ? renderFactorySlot('conversation.peer.message', row) : editing?.id === row.id
                   ? (
                     <InlineEditor
                       value={editing.text}
@@ -236,7 +238,7 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                     </>
                   )}
                 {queueMutable && <div className={css.actions}>
-                  {editing?.id === row.id
+                  {!peer && editing?.id === row.id
                     ? (
                       <>
                         <Tooltip portal label={t('queue.save')} side="bottom" delayMs={500}>
@@ -265,7 +267,7 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                     )
                     : (
                       <>
-                        <Tooltip portal label={t('queue.edit')} side="bottom" delayMs={500} disabled={text === null}>
+                        {!peer && <Tooltip portal label={t('queue.edit')} side="bottom" delayMs={500} disabled={text === null}>
                           <button
                             type="button"
                             className={css.action}
@@ -280,7 +282,7 @@ export function QueueDock({ useSession, useProjection, updateQueue, notify, load
                           >
                             <IconEditOutlineRegular size={14} />
                           </button>
-                        </Tooltip>
+                        </Tooltip>}
                         <Tooltip portal label={t('queue.remove')} side="bottom" delayMs={500}>
                           <button
                             type="button"
