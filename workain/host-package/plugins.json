@@ -1,19 +1,6 @@
 {
   "bundled": [
     {
-      "name": "@workain/dsh-forge",
-      "version": "0.1.16",
-      "source": {
-        "kind": "vendored",
-        "repo": "workain/forge",
-        "commit": "91776cb9dfb59ce64bf8042ae6e3dc19c3258208"
-      },
-      "tarball": "vendor/workain-dsh-forge-0.1.16.tgz",
-      "sha256": "eb72e4464c477192e05f11eaec7d0758719c465a7021aa86cb430cb019e2a258",
-      "build": [],
-      "why": "moved out of plugins/forge to workain/forge with its history (hc#2272). Source is private, so the tarball packed by that repository's `npm run pack:host` is vendored and pinned by sha256 and source commit; pack-plugins.mjs checks both and copies it unchanged"
-    },
-    {
       "name": "@workain/dsh-better-workspace",
       "source": {
         "kind": "git",

@@ -36,7 +36,7 @@ export interface IncompatiblePlugin {
 
 /** Localizable management failure and optional external diagnostic. */
 export interface ManagementError {
-  code: ReadOnlyReason | 'unknown-plugin' | 'invalid-spec' | 'already-installed' | 'ambiguous-install' | 'not-bundle' | 'not-removable' | 'stop-profile' | 'bundle-in-use' | 'stale-approval' | 'incompatible-version' | 'unsupported-platform' | 'unexpected-package' | 'operation-error'
+  code: ReadOnlyReason | 'unknown-plugin' | 'invalid-spec' | 'already-installed' | 'ambiguous-install' | 'not-bundle' | 'not-removable' | 'stop-profile' | 'bundle-in-use' | 'stale-approval' | 'incompatible-version' | 'unsupported-platform' | 'unexpected-package' | 'managed-version' | 'operation-error'
   diagnostic?: string
   /** Present with `incompatible-version`: the packages the running DSH version rejects. */
   incompatible?: IncompatiblePlugin[]
@@ -162,9 +162,10 @@ export interface PackageResult {
   /**
    * Present when an `expected` check refused the run: `unexpected-package` when the run left the expected package
    * missing or at another version, or added or changed another direct dependency; otherwise `not-bundle` when the
-   * expected package declares no bundle. The output names what the run installed.
+   * expected package declares no bundle. The output names what the run installed. `managed-version` when the run would
+   * install or did change a package whose version harness-control sets.
    */
-  unmet?: 'unexpected-package' | 'not-bundle'
+  unmet?: 'unexpected-package' | 'not-bundle' | 'managed-version'
 }
 
 /** Persisted change and independently observed application outcome. */

@@ -25,6 +25,7 @@ const ERROR_STEPS: Record<ManagementError['code'], string> = {
   'incompatible-version': 'Install a version compatible with the running DSH. A version exemption needs the user\'s explicit acceptance of crash and data-loss risk.',
   'unsupported-platform': 'This bundle cannot run on the current Host platform; ask the user to use a supported Host.',
   'unexpected-package': 'The source installed another package or version than requested and was rolled back; report this to the user.',
+  'managed-version': 'harness-control sets the version of this plugin; it cannot be installed, updated, or removed here. Tell the user to ask an administrator.',
   'operation-error': 'Report the diagnostic to the user; retry only after its cause is addressed.',
 }
 

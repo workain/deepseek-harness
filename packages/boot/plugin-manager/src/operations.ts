@@ -59,6 +59,11 @@ export interface PackageOperationOptions {
    * dependency, is undone like a compatibility rejection after it.
    */
   expected?: { readonly name: string; readonly version: string }
+  /**
+   * Packages this run must neither add nor change. A named spec that is one of them is refused before pnpm runs; a run
+   * that changed one, whatever its spec, is undone like a compatibility rejection after it.
+   */
+  managed?: ReadonlySet<string>
 }
 
 /** Resolve relative package specs against the caller's directory.
@@ -347,7 +352,7 @@ export async function runProfilePnpm(
   /** What `options.expected` found wrong with the run, `unexpected-package` taking precedence. */
   let unmet: PackageResult['unmet']
   const fail = (code: NonNullable<PackageResult['unmet']>, warning: string): void => {
-    if (unmet !== 'unexpected-package') unmet = code
+    if (unmet === undefined || unmet === 'not-bundle') unmet = code
     warnings.push(warning)
   }
   const rejected = async (warnings: readonly string[], restoration: string): Promise<PackageResult> => {
@@ -356,11 +361,17 @@ export async function runProfilePnpm(
     options.onOutput?.(diagnostic, 'stderr')
     append(Buffer.from(diagnostic))
     await log.close()
-    return { exitCode: 1, output: output.toString('utf8'), truncated, logPath, incompatible }
+    return { exitCode: 1, output: output.toString('utf8'), truncated, logPath, ...unmet === undefined ? { incompatible } : { unmet } }
   }
   // An install command names the packages it adds, so their manifests are read and checked before
   // pnpm runs: an incompatible version is never installed, and the one already in use keeps working.
   const preflight: string[] = []
+  const refuseManaged = (name: unknown): boolean => {
+    if (typeof name !== 'string' || options.managed?.has(name) !== true) return false
+    unmet = 'managed-version'
+    preflight.push(`the version of ${name} is set by harness-control`)
+    return true
+  }
   const exemptions = readProfileVersionExemptions(dir)
   // The run's own registry flags, so the lookup asks the registry the installation will use.
   const registryFlags = args.filter(argument => argument.startsWith('--registry='))
@@ -368,8 +379,10 @@ export async function runProfilePnpm(
     // A spec whose manifest cannot be read or validated is left to the run itself and to the check
     // after installation, which reports what it could not validate.
     try {
+      const parsed = parseInstallSpec(anchorPathSpec(raw, context.cwd))
+      if (parsed.kind === 'registry' && refuseManaged(parsed.name)) continue
       const manifest = await namedSpecManifest(dir, anchorPathSpec(raw, context.cwd), options, environment, registryFlags)
-      if (manifest === undefined) continue
+      if (manifest === undefined || refuseManaged((manifest as { name?: unknown }).name)) continue
       const issue = evaluatePluginCompatibility(manifest, exemptions)
       if (issue !== undefined && !issue.exempted) {
         preflight.push(pluginCompatibilityWarning(issue))
@@ -509,6 +522,8 @@ export async function runProfilePnpm(
           const manifest = readProfileManifest('dsh', packageDir)
           const installedAs = `${name}@${String(manifest.version)}`
           const wanted = expected === undefined ? undefined : `${expected.name}@${expected.version}`
+          const managed = [name, manifest.name].find(item => item !== undefined && options.managed?.has(item) === true)
+          if (managed !== undefined && !untouched) fail('managed-version', `the version of ${managed} is set by harness-control`)
           // The expected package is checked even when the run left it as it was, as adding its saved spec again does.
           if (name === expected?.name) {
             seen = true

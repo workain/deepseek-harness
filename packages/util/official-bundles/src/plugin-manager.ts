@@ -60,6 +60,15 @@ export const MORE_BUNDLES: readonly string[] = [
   '@deepseek-ai/dsh-subagent-claude-code',
 ]
 
+/**
+ * Bundles whose version harness-control sets when it starts the Host (workain/harness-control#3132). The plugin manager
+ * does not install, update, or remove them; they can still be turned off and on. `dsh plugin add` is not limited:
+ * harness-control installs them with it.
+ */
+export const MANAGED_BUNDLES: ReadonlySet<string> = new Set([
+  '@workain/dsh-forge', '@workain/forge-application-channel', '@workain/forge-hc-enable', '@workain/dsh-regulation-request',
+])
+
 /** Official bundles the plugin manager marks with the Experimental badge. */
 export const EXPERIMENTAL_BUNDLES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-personalized-recommendations',
