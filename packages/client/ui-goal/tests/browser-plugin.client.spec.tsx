@@ -129,6 +129,7 @@ async function bench(options: {
   const remote = new RemoteService(ctx)
   ctx.provide('remote.goals', {
     get get() { return activeGoals?.get },
+    get create() { return activeGoals?.create },
     get edit() { return activeGoals?.edit },
     get pause() { return activeGoals?.pause },
     get resume() { return activeGoals?.resume },
