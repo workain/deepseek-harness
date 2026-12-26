@@ -140,6 +140,17 @@ describe('/goal human command', () => {
     expect(domainEvents(test.session)).toHaveLength(count)
   })
 
+  it('replaces a stopped goal without a separate clear', async () => {
+    const test = await harness()
+    await run(test, ' first')
+    const old = test.ctx.goals.get(test.agent)!
+    await run(test, ' pause')
+    const result = await run(test, ' second')
+    expect(result.text).toContain('Goal created\nStatus: active')
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({ objective: 'second', roundsStarted: 0 })
+    expect(test.ctx.goals.get(test.agent)?.id).not.toBe(old.id)
+  })
+
   it('treats only exact control words as controls', async () => {
     const test = await harness()
     await run(test, ' pause everything only after verification')

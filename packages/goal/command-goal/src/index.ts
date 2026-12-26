@@ -61,12 +61,12 @@ function commandHint(goal: GoalView): string {
   if (goal.phase === 'active') {
     return goal.activation === 'armed'
       ? '/goal edit <objective>, /goal pause, /goal clear'
-      : '/goal edit <objective>, /goal resume, /goal clear'
+      : '/goal <objective>, /goal edit <objective>, /goal resume, /goal clear'
   }
   switch (goal.phase) {
     case 'paused':
     case 'blocked':
-      return '/goal edit <objective>, /goal resume, /goal clear'
+      return '/goal <objective>, /goal edit <objective>, /goal resume, /goal clear'
     case 'complete':
       return '/goal <objective>, /goal clear'
     /* v8 ignore next 2 -- the active branch and every non-active phase are handled above */
@@ -143,13 +143,15 @@ function executeGoalCommand(ctx: Context, invocation: CommandInvocation): Comman
       case 'invalid-edit':
         return { kind: 'error', text: `Goal editing requires a replacement objective.\n${USAGE}` }
       case 'create': {
-        if (current !== undefined && current.phase !== 'complete') {
+        if (current?.phase === 'active' && current.activation === 'armed') {
           return {
             kind: 'error',
-            text: `A goal is already ${phaseLabel(current.phase)}. Use /goal edit <objective> to change it or /goal clear before replacing it.`,
+            text: 'A goal is already active. Use /goal edit <objective> to change it or /goal clear before replacing it.',
           }
         }
-        const created = goals.create(invocation.agent, { objective: command.objective })
+        const created = current === undefined
+          ? goals.create(invocation.agent, { objective: command.objective })
+          : goals.replaceStopped(invocation.agent, goalRef(current), { objective: command.objective })
         submitObjectiveAttachments(invocation)
         return renderGoal('Goal created', created)
       }
