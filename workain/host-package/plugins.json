@@ -30,11 +30,11 @@
     },
     {
       "name": "@local/dsh-extended-schedules",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "source": {
         "kind": "git",
         "repo": "workain/dsh-automation-plugins",
-        "sha": "27100907f04f55b7069d24baa0791dad1a4cc941",
+        "sha": "88827bfac480285a96fbdc099f6d88e5533f5234",
         "path": "packages/dsh-extended-schedules"
       },
       "build": []
