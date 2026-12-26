@@ -2769,6 +2769,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'filter(): (resource: RemoteAccessResource) => boolean',
         description: 'Like `allows()`, for a whole list: the policy\'s bindings are read once and indexed by resource, so the work grows with the number of items and not with its product with the number of bindings. Take a new filter for every list; a kept one does not see binding changes.',
+        parameters: [],
         returns: 'the answer `allows()` would give for each resource at the time of this call.',
       },
       {
