@@ -251,6 +251,8 @@ export class PermissionPresetService extends TypertRemoteService {
   private defaultSettings: () => PermissionSettings
 
   private permissionProjectionHandle: ProjectionHandle<PermissionProjectionState> | undefined
+  /** Sessions whose opening is complete. Before that the question about full access may still be open. */
+  private readonly opened = new WeakSet<Session>()
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'permissionPresets')
@@ -310,10 +312,11 @@ export class PermissionPresetService extends TypertRemoteService {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
-    ctx.on('agent/created', async ({ agent }) => {
-      await this.confirmStoredGrant(agent.session)
-      this.pinInitialPermission(agent.session)
+    ctx.on('agent/created', async ({ agent, source }) => {
+      await this.openSession(agent.session, source === 'startup')
     }, { prepend: true })
+    // Full access lasts as long as the session is open.
+    ctx.on('agent/disposed', ({ agent }) => { endFullAccess(agent.session.id) })
     const selectionSchema = zod.object({
       currentValue: zod.string().min(1),
       fullAccessEnded: zod.literal(true).optional(),
@@ -330,8 +333,7 @@ export class PermissionPresetService extends TypertRemoteService {
       },
     })
     for (const agent of ctx.agents.list()) {
-      await this.confirmStoredGrant(agent.session)
-      this.pinInitialPermission(agent.session)
+      await this.openSession(agent.session, false)
     }
 
     if (fullAccessGrantable()) {
@@ -626,22 +628,25 @@ export class PermissionPresetService extends TypertRemoteService {
   }
 
   /**
-   * Before a session that is being opened gets its permissions: ask for the full access its log names, for the person who
-   * turned it on and not for whoever opens it. A child agent also needs its parent open with the mode. What is not
-   * confirmed is narrowed next.
+   * Give a session that is being opened its permissions. Full access never comes back with it: the mode that its log
+   * names is narrowed, and a listed person may turn it on again. Only a child agent that starts for the first time gets
+   * it here, from its open parent and with a record of its own.
    */
-  private async confirmStoredGrant(session: Session): Promise<void> {
-    const { sandbox, grant } = this.permissionState(session)
-    if (sandbox !== 'danger-full-access' || grant === null || grant.sessionId !== session.id || !mayGrantFullAccess(grant.subjectId)) return
-    // A confirmation belongs to one start. This is a new one, also when the session was open before in this process.
+  private async openSession(session: Session, isNew: boolean): Promise<void> {
     endFullAccess(session.id)
+    if (isNew) await this.startInChild(session)
+    this.pinInitialPermission(session)
+    this.opened.add(session)
+  }
+
+  /** Ask for the full access that a delegation passed to a new child agent. What is not confirmed is narrowed next. */
+  private async startInChild(session: Session): Promise<void> {
+    const { sandbox, grant } = this.permissionState(session)
     const { origin, parentSession } = session.header
-    if (origin !== 'subagent') {
-      await this.startFullAccess(grant, { kind: 'reopened' })
-    } else if (parentSession !== undefined && this.parentHasFullAccess(session)) {
-      await this.startFullAccess(grant, { kind: 'child', parentSessionId: parentSession })
-      if (!this.parentHasFullAccess(session)) endFullAccess(session.id)
-    }
+    if (sandbox !== 'danger-full-access' || grant === null || grant.sessionId !== session.id || !mayGrantFullAccess(grant.subjectId)
+      || origin !== 'subagent' || parentSession === undefined || !this.parentHasFullAccess(session)) return
+    await this.startFullAccess(grant, { kind: 'child', parentSessionId: parentSession })
+    if (!this.parentHasFullAccess(session)) endFullAccess(session.id)
   }
 
   /** Whether the parent of a child agent is open and has full access now. */
@@ -653,24 +658,37 @@ export class PermissionPresetService extends TypertRemoteService {
 
   /**
    * Switch every open session back to `workspace-write` whose full access ended: its person is no longer listed, or it is
-   * a child agent whose open parent lost the mode. The mode itself stops applying at once; this records it, which also
-   * ends the processes that were started with it. Repeats until nothing changes, because a child can have children.
+   * a child agent whose open parent lost the mode. The mode itself stops applying at once; this records it. The event
+   * ends the program runs and closes the persistent shells that were started with the mode. Not ended are background
+   * commands, and processes that detached themselves from their shell: they keep the policy they were started with.
+   * Sessions that are still being opened are left to {@link openSession}. Repeats until nothing changes, because a child
+   * can have children.
    */
   private endLostGrants(): void {
     for (let changed = true; changed;) {
       changed = false
       for (const { session } of this.ctx.agents.list()) {
-        const state = this.permissionState(session)
-        if (state.sandbox !== 'danger-full-access' || state.grant === null) continue
-        const { origin, parentSession } = session.header
-        const orphaned = origin === 'subagent' && parentSession !== undefined
-          && this.ctx.sessions.get(parentSession) !== undefined && !this.parentHasFullAccess(session)
-        if (this.sandboxOf(state) === 'danger-full-access' && !orphaned) continue
-        this.narrow(session, 'workspace-write', state.approval)
-        this.ctx.logger.info(`permission: full access ended in session ${session.id}`)
-        changed = true
+        // One session's failure must not keep the others from being switched, nor reach the timer.
+        try {
+          if (!this.opened.has(session) || !this.lostGrant(session)) continue
+          this.narrow(session, 'workspace-write', this.permissionState(session).approval)
+          this.ctx.logger.info(`permission: full access ended in session ${session.id}`)
+          changed = true
+        } catch (error: unknown) {
+          this.ctx.logger.warn(`permission: could not record the end of full access in session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
     }
+  }
+
+  /** Whether the log of an open session names full access that no longer applies. */
+  private lostGrant(session: Session): boolean {
+    const state = this.permissionState(session)
+    if (state.sandbox !== 'danger-full-access' || state.grant === null) return false
+    if (this.sandboxOf(state) !== 'danger-full-access') return true
+    const { origin, parentSession } = session.header
+    const parent = origin === 'subagent' && parentSession !== undefined ? this.ctx.agents.get(parentSession)?.session : undefined
+    return parent !== undefined && this.opened.has(parent) && !this.parentHasFullAccess(session)
   }
 
   /** Publish a non-vetoing payload-free catalog invalidation. */

@@ -38,7 +38,10 @@ export interface PermissionCatalog {
 export interface PermissionSelection {
   /** The effective current value: a configured preset key, `auto`, or `custom`. */
   currentValue: string
-  /** The Host ended full access here: it was not, or no longer, confirmed for this session. Absent after the next switch. */
+  /**
+   * The Host ended full access here: the session was opened again, or the mode was not, or no longer, confirmed for it.
+   * Absent after the next switch.
+   */
   fullAccessEnded?: true
 }
 

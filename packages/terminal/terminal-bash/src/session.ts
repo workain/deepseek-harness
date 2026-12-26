@@ -278,6 +278,8 @@ export class LocalPtySession implements TerminalBackendSession {
   constructor(
     private readonly terminal: SubprocessTerminalHandle,
     private readonly config: ResolvedConfig,
+    /** Throws when this shell may take no more input; asked again right before each write. */
+    private readonly admitInput: () => void = () => {},
   ) {
     this.pid = terminal.pid
     const { Terminal: HeadlessTerminal } = requireHeadless()
@@ -328,6 +330,7 @@ export class LocalPtySession implements TerminalBackendSession {
   startSend(request: TerminalSendRequest): TerminalSendOperation {
     if (this.closing) throw new TerminalError('PTY session is closing', 'SESSION_CLOSING')
     if (this.statusValue.kind === 'exited') throw new TerminalError('PTY session has exited', 'SESSION_EXITED')
+    this.admitInput()
     if (this.active !== undefined) {
       const draining = this.activeWrite !== undefined
         ? ' or draining provider write'
@@ -395,6 +398,7 @@ export class LocalPtySession implements TerminalBackendSession {
       operation.setInitialForeground(foreground)
       const input = `${request.text}${request.submit ? '\r' : ''}`
       if (input.length > 0 && !operation.cancelRequested) {
+        this.admitInput()
         this.resetReadinessEvidence()
         const write = this.terminal.write(input)
         this.activeWrite = write.then(() => true, () => false)

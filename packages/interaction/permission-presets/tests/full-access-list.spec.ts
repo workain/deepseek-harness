@@ -280,6 +280,23 @@ describe('when the person leaves the list', () => {
     await fixture.run(agent, 'read-only', LISTED)
     expect(facts(agent.session).filter(event => event.type === 'sandbox/mode').at(-1)!.data).toEqual({ mode: 'read-only' })
   })
+
+  it('a session that cannot be switched does not keep the others from it', async () => {
+    const fixture = await host()
+    const { ctx } = fixture
+    const stuck = await created(fixture, 'stuck')
+    const agent = await created(fixture, 'after')
+    await fixture.run(stuck, FULL, LISTED)
+    await fixture.run(agent, FULL, LISTED)
+    ctx.on('internal/dispatch', (_mode, name, args) => {
+      if (name === 'session/event' && args[0] === stuck.session) throw new Error('refused')
+    }, { global: true })
+    writeList(listed('2'))
+    await vi.waitFor(() => {
+      expect(facts(agent.session).map(event => event.data)).toContainEqual({ mode: 'workspace-write', fullAccessEnded: true })
+    }, 5000)
+    expect(modeOf(ctx, stuck.session)).toBe('workspace-write')
+  })
 })
 
 describe('after a restart', () => {
@@ -293,31 +310,52 @@ describe('after a restart', () => {
     return root
   }
 
-  it('asks again for the person who turned it on, whoever opens the session', async () => {
+  const pageOf = (ctx: Context, session: Session) =>
+    ctx.sessionProjections.snapshot(session).values.permissions
+
+  it.each([
+    ['the person who turned it on', LISTED], ['somebody else', tenant('2')], ['code without a caller', undefined],
+  ])('is over when %s opens the session, without a question, and the page says so', async (_name, principal) => {
     const fixture = await host({ root: await storedWithFullAccess() })
-    const opener = fixture.ctx.extend({ invocation: { peer: { principal: tenant('2') } } } as never)
+    const { ctx } = fixture
+    const opener = principal === undefined ? ctx : ctx.extend({ invocation: { peer: { principal } } } as never)
     const { agent } = await opener.agents.resume({ resumeSessionId: SessionId('stored') })
-    expect(fixture.asked).toEqual([{ grant: { subjectId: '1', displayName: 'person 1', sessionId: 'stored' }, start: { kind: 'reopened' } }])
-    expect(modeOf(fixture.ctx, agent.session)).toBe(FULL)
-    expect(catalogNames(fixture.ctx, tenant('2'))).not.toContain(FULL)
+    expect(modeOf(ctx, agent.session)).toBe('workspace-write')
+    expect(facts(agent.session).slice(-3).map(event => event.data)).toEqual([
+      { preset: 'workspace-write' }, { mode: 'workspace-write', fullAccessEnded: true }, expect.objectContaining({ policy: 'ask' }),
+    ])
+    expect(pageOf(ctx, agent.session)).toEqual({ currentValue: 'workspace-write', fullAccessEnded: true })
+    expect(fixture.asked).toEqual([])
+    // The listed person turns it on again, with a record of its own.
+    await fixture.run(agent, FULL, LISTED)
+    expect(modeOf(ctx, agent.session)).toBe(FULL)
+    expect(pageOf(ctx, agent.session)).toEqual({ currentValue: FULL })
+    expect(fixture.asked.map(({ start }) => start.kind)).toEqual(['turned-on'])
   })
 
-  it.each(['the answer is no', 'the person is no longer listed'])('starts in the workspace and says why when %s', async (reason) => {
-    const fixture = await host({ root: await storedWithFullAccess() })
-    if (reason === 'the answer is no') fixture.answer.value = false
-    else writeList(listed('2'))
-    const { agent } = await fixture.ctx.agents.resume({ resumeSessionId: SessionId('stored') })
-    expect(modeOf(fixture.ctx, agent.session)).toBe('workspace-write')
-    expect(facts(agent.session).map(event => event.data)).toContainEqual({ mode: 'workspace-write', fullAccessEnded: true })
-    expect(fixture.asked).toHaveLength(reason === 'the answer is no' ? 1 : 0)
+  it('is over in the same process too, when the session was closed and is opened again', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-full-access-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const fixture = await host({ root })
+    const { ctx } = fixture
+    const handle = await ctx.agents.create({ sessionId: SessionId('slept') })
+    await fixture.run(handle.agent, FULL, LISTED)
+    await handle.dispose()
+    // While nobody has it open it shows what it will open with.
+    expect(modeOf(ctx, handle.agent.session)).toBe('workspace-write')
+    const { agent } = await ctx.agents.resume({ resumeSessionId: SessionId('slept') })
+    expect(modeOf(ctx, agent.session)).toBe('workspace-write')
+    expect(pageOf(ctx, agent.session)).toEqual({ currentValue: 'workspace-write', fullAccessEnded: true })
+    expect(fixture.asked).toHaveLength(1)
   })
 })
 
 describe('a child agent', () => {
   /** What a delegation writes into the child's log before its Agent exists. */
-  const child = (fixture: Fixture, parent: Session, id: string) => {
+  const delegated = (fixture: Fixture, parent: Session, id: string) => {
     const grant = fixture.ctx.sandboxPolicy.grantOf(parent)
-    return created(fixture, id, {
+    return fixture.ctx.agents.create({
+      sessionId: SessionId(id),
       meta: { origin: 'subagent', parentSession: parent.id },
       setup: (_ctx: Context, agent: Agent) => {
         const mode = fixture.ctx.sandboxPolicy.overrideOf(parent)!
@@ -328,6 +366,7 @@ describe('a child agent', () => {
       },
     })
   }
+  const child = async (fixture: Fixture, parent: Session, id: string) => (await delegated(fixture, parent, id)).agent
 
   it('gets it from its open parent with a record of its own, and loses it with the parent', async () => {
     const fixture = await host()
@@ -345,6 +384,44 @@ describe('a child agent', () => {
     await fixture.run(parent, 'workspace-write', tenant('2'))
     expect([parent, one, grandchild].map(({ session }) => modeOf(ctx, session))).toEqual(['workspace-write', 'workspace-write', 'workspace-write'])
     expect(ctx.approval.overrideOf(one.session)).toBe('never')
+  })
+
+  it('that is opened again does not have it, also under a parent that has it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-full-access-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const fixture = await host({ root })
+    const { ctx } = fixture
+    const parent = await created(fixture, 'parent')
+    await fixture.run(parent, FULL, LISTED)
+    const handle = await delegated(fixture, parent.session, 'child')
+    expect(modeOf(ctx, handle.agent.session)).toBe(FULL)
+    await handle.dispose()
+    const { agent } = await ctx.agents.resume({ resumeSessionId: SessionId('child') })
+    expect(modeOf(ctx, parent.session)).toBe(FULL)
+    expect(modeOf(ctx, agent.session)).toBe('workspace-write')
+    expect(ctx.approval.overrideOf(agent.session)).toBe('never')
+    expect(fixture.asked.map(({ start }) => start.kind)).toEqual(['turned-on', 'child'])
+  })
+
+  it('keeps it when the yes takes longer than the check of lost grants', async () => {
+    const fixture = await host()
+    const { ctx } = fixture
+    const parent = await created(fixture, 'parent')
+    const other = await created(fixture, 'other')
+    await fixture.run(parent, FULL, LISTED)
+    const { promise, resolve } = Promise.withResolvers<boolean>()
+    fixture.answer.value = promise
+    const starting = child(fixture, parent.session, 'child')
+    await vi.waitFor(() => { expect(fixture.asked).toHaveLength(2) })
+    // Both ways the check runs: with a switch in another session, and once a second.
+    await fixture.run(other, 'read-only', LISTED)
+    await new Promise(done => setTimeout(done, 1500))
+    const open = ctx.agents.get(SessionId('child'))!
+    expect(modeOf(ctx, open.session)).toBe('workspace-write')
+    resolve(true)
+    const one = await starting
+    expect(modeOf(ctx, one.session)).toBe(FULL)
+    expect(facts(one.session).some(event => 'fullAccessEnded' in (event.data as object))).toBe(false)
   })
 
   it('starts in the workspace when its record is refused', async () => {

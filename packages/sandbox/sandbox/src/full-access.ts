@@ -39,11 +39,11 @@ export interface FullAccessGrant {
 }
 
 /**
- * How full access starts in a session: a person turns it on; a session that had it is opened again; or an open session
- * that has it starts, or opens again, the child agent `sessionId`.
+ * How full access starts in a session: a person turns it on, or an open session that has it starts the child agent
+ * `sessionId`. It ends when the session closes, so there is no start for opening one again.
  */
 export type FullAccessStart =
-  | { readonly kind: 'turned-on' | 'reopened' }
+  | { readonly kind: 'turned-on' }
   | { readonly kind: 'child'; readonly parentSessionId: string }
 
 /**
