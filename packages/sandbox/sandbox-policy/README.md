@@ -80,7 +80,7 @@ This section explains policy resolution, the per-session store, and the model-vi
 
 `resolve({ session, mode })` returns one complete per-call policy: an approved explicit mode outranks the session's last `sandbox/mode` event, which outranks the deployment default. The session's immutable `cwd` supplies the workspace root; otherwise the configured fallback applies. Absolute execution-world spelling is preserved. Enforcing providers canonicalize the root on their own filesystem, so remote `symlink/..` paths are never resolved on the Harness host.
 
-A Host launched for an organization never yields `danger-full-access`. Wherever an approved mode, a session log or the configuration names it, `workspace-write` applies, and `setSandboxMode` refuses to record it. Such Hosts share one operating-system user, so the file sandbox is what keeps their sessions apart. The launch marker decides this once per process; no setting turns it off.
+A Host launched for an organization never yields `danger-full-access`. Wherever an approved mode, a session log or the configuration names it, `workspace-write` applies, and `setSandboxMode` refuses to record it. The one exception is a session in which a listed person turned the mode on: the event then carries their `grant`, and it applies only in that session, while its start is confirmed in this process and the person is listed. `grantOf(session)` returns it for passing the mode to a child. Such Hosts share one operating-system user, so the file sandbox is what keeps their sessions apart. The launch marker decides this once per process; no setting turns it off.
 
 ### The per-session store
 

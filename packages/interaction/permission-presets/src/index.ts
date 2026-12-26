@@ -20,9 +20,13 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { CommandDefinitionId } from '@deepseek-ai/dsh-commands/brand'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { principalOf, Remote, TypertRemoteService, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import { admittedSandboxMode, fullAccessAvailable, type SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import {
+  admittedSandboxMode, confirmFullAccess, endFullAccess, fullAccessAvailable, fullAccessGrantable, fullAccessWarning,
+  mayGrantFullAccess,
+  type FullAccessGrant, type FullAccessStart, type SandboxMode,
+} from '@deepseek-ai/dsh-sandbox'
 import { SANDBOX_MODES, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 // Side-effect type import: declaration-merges `ctx.shell` (the capability fact
 // `sandboxMode` this service reads), without a value dependency on the seam.
@@ -96,15 +100,21 @@ export interface KnobState {
   sandbox: SandboxMode | null
   /** Last `approval/policy` payload, or null. */
   approval: ApprovalPolicy | null
+  /** Who turned full access on, in the last `sandbox/mode` payload; null without one. */
+  grant: FullAccessGrant | null
 }
 
 /** Projection state for permission overrides and constructor-seed status. */
 interface PermissionProjectionState extends KnobState {
+  /** The session the log belongs to; a grant counts in no other one. */
+  sessionId: string
+  /** Whether the Host ended full access with the last `sandbox/mode` event. */
+  fullAccessEnded: boolean
   /** Whether the log contains a constructor-seed boundary. */
   seeded: boolean
 }
 
-const permissionStateSchema: zod.ZodType<PermissionProjectionState> = zod.object({
+const permissionStateSchema = zod.object({
   preset: zod.string().nullable(),
   sandbox: zod.union([
     zod.literal('read-only'),
@@ -112,11 +122,19 @@ const permissionStateSchema: zod.ZodType<PermissionProjectionState> = zod.object
     zod.literal('danger-full-access'),
   ]).nullable(),
   approval: zod.union([zod.literal('ask'), zod.literal('never')]).nullable(),
+  grant: zod.object({
+    subjectId: zod.string(), displayName: zod.string().optional(), sessionId: zod.string(),
+  }).nullable(),
+  sessionId: zod.string(),
+  fullAccessEnded: zod.boolean(),
   seeded: zod.boolean(),
-}).strict()
+}).strict() as zod.ZodType<PermissionProjectionState>
 
 /** State for the empty log: every knob at its composition default. */
-const EMPTY_KNOBS: KnobState = { preset: null, sandbox: null, approval: null }
+const EMPTY_KNOBS: KnobState = { preset: null, sandbox: null, approval: null, grant: null }
+
+/** How often sessions with full access are compared with the list of people who may turn it on, in milliseconds. */
+const GRANT_CHECK_MS = 1000
 
 /**
  * One-event permission-state transition (the projection unit's `apply`). Unrelated
@@ -133,7 +151,7 @@ function applyPermissionEvent(
     case 'permission/preset':
       return { ...state, preset: event.data.preset }
     case 'sandbox/mode':
-      return { ...state, sandbox: event.data.mode }
+      return { ...state, sandbox: event.data.mode, grant: event.data.grant ?? null, fullAccessEnded: event.data.fullAccessEnded === true }
     case 'approval/policy':
       return { ...state, approval: event.data.policy }
     case 'session/end-seed':
@@ -165,6 +183,22 @@ export interface Config {
   defaultPreset: Volatile<string | undefined>
 }
 
+/** A person who may turn full access on. */
+type ListedPerson = Pick<FullAccessGrant, 'subjectId' | 'displayName'>
+
+/**
+ * The caller of one Remote call, if it is a person who may turn full access on now. The Host owner, a person whose work
+ * somebody else only looks at, and code that runs without a call are none.
+ */
+function listedPerson(remote: RemoteInvocation | undefined): ListedPerson | undefined {
+  const principal = principalOf(remote) as { kind: string; subjectId?: unknown; displayName?: unknown } | undefined
+  if (principal?.kind !== 'tenant' || typeof principal.subjectId !== 'string' || !mayGrantFullAccess(principal.subjectId)) return undefined
+  return {
+    subjectId: principal.subjectId,
+    ...typeof principal.displayName === 'string' ? { displayName: principal.displayName } : {},
+  }
+}
+
 /**
  * Owns the deployment's configured permission presets, the fixed Auto
  * integration hook, and their write path. Requires a confining `ctx.shell` executor and
@@ -176,6 +210,14 @@ export interface Config {
  * listed nor accepted, a configured default that names one is replaced by the
  * Host's starting preset, and a stored session that has one is switched to
  * `workspace-write` when its Agent is created.
+ *
+ * Such a Host may be launched with a list of people who may turn full access
+ * on. A listed person is offered the configured presets with that mode (never
+ * Auto) and turns one on with `/permission`, for that one session. Each start
+ * needs a yes of `ctx.fullAccessAuthority`, which records it first; opening a
+ * stored session again is a start too, and without a yes that session is
+ * switched to `workspace-write`. The mode ends when the person leaves the list.
+ * A child agent has it from its open parent and not longer than its parent.
  */
 export class PermissionPresetService extends TypertRemoteService {
   // Inline schema call: the config catalog walks `static Config` statically.
@@ -201,7 +243,9 @@ export class PermissionPresetService extends TypertRemoteService {
   static inject = ['shell', 'approval', 'sessions', 'agents', 'sessionProjections']
 
   private readonly presets: Record<string, PresetSpec>
-  /** Known presets this Host does not allow. */
+  /** Configured presets that only a listed person may turn on, session by session. */
+  private readonly grantable: Record<string, PresetSpec>
+  /** Known presets this Host does not allow without a listed person. */
   private readonly withheld: ReadonlySet<string>
   private autoAdmit: (() => void) | undefined
   private defaultSettings: () => PermissionSettings
@@ -220,6 +264,9 @@ export class PermissionPresetService extends TypertRemoteService {
     }
     const admitted = Object.entries(config.presets).filter(([, spec]) => admittedSandboxMode(spec.sandbox) === spec.sandbox)
     this.presets = Object.fromEntries(admitted)
+    this.grantable = fullAccessGrantable()
+      ? Object.fromEntries(Object.entries(config.presets).filter(([name]) => !Object.hasOwn(this.presets, name)))
+      : {}
     this.withheld = new Set([
       ...Object.keys(config.presets).filter(name => !Object.hasOwn(this.presets, name)),
       ...fullAccessAvailable() ? [] : [AUTO_PRESET],
@@ -263,22 +310,36 @@ export class PermissionPresetService extends TypertRemoteService {
 
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
-    ctx.on('agent/created', ({ agent }) => {
+    ctx.on('agent/created', async ({ agent }) => {
+      await this.confirmStoredGrant(agent.session)
       this.pinInitialPermission(agent.session)
     }, { prepend: true })
     const selectionSchema = zod.object({
       currentValue: zod.string().min(1),
+      fullAccessEnded: zod.literal(true).optional(),
     }) as zod.ZodType<PermissionSelection>
     this.permissionProjectionHandle = await ctx.sessionProjections.register({
       key: 'permissions',
-      stateVersion: 2,
+      stateVersion: 3,
       stateSchema: permissionStateSchema,
-      init: () => ({ ...EMPTY_KNOBS, seeded: false }),
+      init: header => ({ ...EMPTY_KNOBS, sessionId: header.id, fullAccessEnded: false, seeded: false }),
       apply: applyPermissionEvent,
-      wire: { viewSchema: selectionSchema, view: state => ({ currentValue: this.derive(state) }) },
+      wire: {
+        viewSchema: selectionSchema,
+        view: state => ({ currentValue: this.derive(state), ...state.fullAccessEnded ? { fullAccessEnded: true as const } : {} }),
+      },
     })
     for (const agent of ctx.agents.list()) {
+      await this.confirmStoredGrant(agent.session)
       this.pinInitialPermission(agent.session)
+    }
+
+    if (fullAccessGrantable()) {
+      ctx.effect(() => {
+        const timer = setInterval(() => { this.endLostGrants() }, GRANT_CHECK_MS)
+        timer.unref()
+        return () => { clearInterval(timer) }
+      }, 'permission: full access grants')
     }
 
     // The /permission command: the one write path a web client uses (the
@@ -293,10 +354,23 @@ export class PermissionPresetService extends TypertRemoteService {
         // No settlement text labels its value with this command's own name: a
         // surface that renders `name · text` (the web command row) would
         // otherwise read `permission · Permission preset: workspace-write.`
-        handler: ({ agent, rawInput }) => {
+        handler: async ({ agent, rawInput, remote }) => {
           const name = rawInput.trim()
+          const person = listedPerson(remote)
           if (name === '') {
-            return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.names.join(', ')})` }
+            return { kind: 'success', text: `current preset ${this.current(agent.session)} (available: ${this.namesFor(person).join(', ')})` }
+          }
+          if (person !== undefined && Object.hasOwn(this.grantable, name)) {
+            if (agent.session.header.origin === 'subagent' && !this.parentHasFullAccess(agent.session)) {
+              return { kind: 'error', text: `preset "${name}" is not available: a child agent has no wider access than its parent` }
+            }
+            if (this.current(agent.session) === name) return { kind: 'success', text: `preset ${name}` }
+            const grant = { ...person, sessionId: agent.session.id }
+            if (!await this.startFullAccess(grant, { kind: 'turned-on' })) {
+              return { kind: 'error', text: `preset "${name}" was not turned on: the control plane did not confirm and record it. Try again later.` }
+            }
+            this.apply(agent.session, name, (policy) => { this.ctx.approval.setPolicy(agent, policy) }, grant)
+            return { kind: 'success', text: `preset ${name}` }
           }
           if (this.withheld.has(name)) {
             return { kind: 'error', text: `preset "${name}" is not available on a Host that belongs to an organization (available: ${this.names.join(', ')})` }
@@ -305,6 +379,7 @@ export class PermissionPresetService extends TypertRemoteService {
             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
           }
           this.apply(agent.session, name, (policy) => { this.ctx.approval.setPolicy(agent, policy) })
+          this.endLostGrants()
           return { kind: 'success', text: `preset ${name}` }
         },
       })
@@ -320,14 +395,19 @@ export class PermissionPresetService extends TypertRemoteService {
     return [...Object.keys(this.presets), ...(this.autoAdmit === undefined ? [] : [AUTO_PRESET])]
   }
 
+  /** The preset names one caller may switch to. */
+  private namesFor(person: ListedPerson | undefined): readonly string[] {
+    return person === undefined ? this.names : [...this.names, ...Object.keys(this.grantable)]
+  }
+
   /**
    * Read the complete process-level catalog exposed to current-session UI.
-   * @returns every currently selectable preset in contribution order.
+   * @returns every preset the caller may select now, in contribution order.
    */
   @Remote('catalog')
   catalog(): PermissionCatalog {
     return {
-      options: this.names.map(name => this.optionOf(name)),
+      options: this.namesFor(listedPerson(this.ctx.invocation)).map(name => this.optionOf(name)),
       defaultOptions: Object.keys(this.presets).map(name => this.optionOf(name)),
       defaultPreset: this.defaultSettings().defaultPreset,
     }
@@ -386,22 +466,27 @@ export class PermissionPresetService extends TypertRemoteService {
   }
 
   /** Resolve the preset for one folded knob state (the shared mathematics of `current` and the projection unit). */
-  private derive(state: KnobState): string {
-    const sandbox = state.sandbox === null ? this.ctx.shell.sandboxMode : admittedSandboxMode(state.sandbox)
+  private derive(state: KnobState & { sessionId?: string }): string {
+    const sandbox = this.sandboxOf(state)
     // A log that still says full access: name the preset that `narrow` records when the session's Agent is created,
     // so a session that is only being read already shows it.
     if (state.sandbox !== null && sandbox !== state.sandbox) return this.presetWithSandbox(sandbox) ?? CUSTOM_PRESET
     const approval = state.approval ?? this.ctx.approval.config.policy ?? 'ask'
     const matches = (spec: PresetSpec): boolean => spec.sandbox === sandbox && spec.approval === approval
     if (state.preset !== null) {
-      const spec = this.specOf(state.preset)
+      const spec = this.specOf(state.preset) ?? this.grantable[state.preset]
       if (spec !== undefined && matches(spec)) return state.preset
       if (state.preset === AUTO_PRESET && spec?.sandbox === sandbox && approval === 'never') return AUTO_PRESET
     }
-    for (const [name, spec] of Object.entries(this.presets)) {
+    for (const [name, spec] of Object.entries({ ...this.presets, ...this.grantable })) {
       if (matches(spec)) return name
     }
     return CUSTOM_PRESET
+  }
+
+  /** The sandbox mode that applies for one folded knob state. */
+  private sandboxOf(state: KnobState & { sessionId?: string }): SandboxMode | undefined {
+    return state.sandbox === null ? this.ctx.shell.sandboxMode : admittedSandboxMode(state.sandbox, state.grant, state.sessionId)
   }
 
   /**
@@ -423,14 +508,20 @@ export class PermissionPresetService extends TypertRemoteService {
    * A missing label falls back to the preset key.
    * @param name - a configured preset key, live `auto`, or `custom`.
    * @returns the option a client renders.
-   * @throws when `name` is neither a configured preset, live `auto`, nor `custom`.
+   * @throws when `name` is neither a configured preset this Host allows or may grant, live `auto`, nor `custom`.
    */
   optionOf(name: string): PresetOption {
     if (name === CUSTOM_PRESET) {
       return { value: CUSTOM_PRESET, name: 'Custom', description: 'Current sandbox and approval settings do not match a preset.' }
     }
-    const spec = this.resolve(name)
-    return { value: name, name: spec.name ?? name, ...spec.description !== undefined ? { description: spec.description } : {} }
+    const granted = this.grantable[name]
+    const spec = granted ?? this.resolve(name)
+    const warning = granted === undefined ? undefined : fullAccessWarning()
+    return {
+      value: name, name: spec.name ?? name,
+      ...spec.description !== undefined ? { description: spec.description } : {},
+      ...warning === undefined ? {} : { warning },
+    }
   }
 
   /**
@@ -443,15 +534,17 @@ export class PermissionPresetService extends TypertRemoteService {
     this.apply(session, name, (policy) => { setApprovalPolicy(session, policy) })
   }
 
-  /** Apply one preset through its durable identity and canonical knob setters. */
-  private apply(session: Session, name: string, setApproval: (policy: ApprovalPolicy) => void): void {
-    const spec = this.resolve(name)
+  /** Apply one preset through its durable identity and canonical knob setters. A grantable preset needs its `grant`. */
+  private apply(session: Session, name: string, setApproval: (policy: ApprovalPolicy) => void, grant?: FullAccessGrant): void {
+    const spec = grant === undefined ? this.resolve(name) : this.grantable[name] ?? this.resolve(name)
     if (name === AUTO_PRESET) this.autoAdmit?.()
     const current = this.current(session)
     const knobs = this.permissionState(session)
+    // Before the events, so that nothing that reacts to them still finds the mode.
+    if (grant === undefined) endFullAccess(session.id)
     const updateKnobs = (): void => {
-      if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode)) {
-        setSandboxMode(session, spec.sandbox)
+      if (spec.sandbox !== (knobs.sandbox ?? this.ctx.shell.sandboxMode) || spec.sandbox !== this.sandboxOf(knobs)) {
+        setSandboxMode(session, spec.sandbox, grant === undefined ? {} : { grant })
       }
       if (spec.approval !== (knobs.approval ?? this.ctx.approval.config.policy ?? 'ask')) {
         setApproval(spec.approval)
@@ -474,8 +567,9 @@ export class PermissionPresetService extends TypertRemoteService {
   private pinInitialPermission(session: Session): void {
     const state = this.permissionState(session)
     const { preset, sandbox, approval, seeded } = state
-    if (sandbox !== null && admittedSandboxMode(sandbox) !== sandbox) {
-      this.narrow(session, admittedSandboxMode(sandbox), approval)
+    const admitted = this.sandboxOf(state)
+    if (sandbox !== null && admitted !== undefined && admitted !== sandbox) {
+      this.narrow(session, admitted, approval)
       return
     }
     if (preset === AUTO_PRESET && fullAccessAvailable()) {
@@ -511,11 +605,72 @@ export class PermissionPresetService extends TypertRemoteService {
    * scope was fixed when it was created.
    */
   private narrow(session: Session, mode: SandboxMode, approval: ApprovalPolicy | null): void {
+    endFullAccess(session.id)
+    const ended = this.permissionState(session).grant !== null
     const name = this.presetWithSandbox(mode)
     const policy = session.header.origin === 'subagent' || name === undefined ? 'never' : this.resolve(name).approval
     if (name !== undefined) session.append('permission/preset', { preset: name })
-    setSandboxMode(session, mode)
+    setSandboxMode(session, mode, ended ? { fullAccessEnded: true } : {})
     if (policy !== approval) setApprovalPolicy(session, policy)
+  }
+
+  /** Ask for one start of full access, and let the grant count after a yes. The one place where a start is recorded. */
+  private async startFullAccess(grant: FullAccessGrant, start: FullAccessStart): Promise<boolean> {
+    const authority = this.ctx.get('fullAccessAuthority')
+    const yes = authority !== undefined && await authority.request(grant, start)
+    // The person may have left the list while the question was open.
+    const started = yes && mayGrantFullAccess(grant.subjectId)
+    if (started) confirmFullAccess(grant)
+    this.ctx.logger.info(`permission: full access ${started ? 'started' : 'refused'} for person ${grant.subjectId} in session ${grant.sessionId} (${start.kind})`)
+    return started
+  }
+
+  /**
+   * Before a session that is being opened gets its permissions: ask for the full access its log names, for the person who
+   * turned it on and not for whoever opens it. A child agent also needs its parent open with the mode. What is not
+   * confirmed is narrowed next.
+   */
+  private async confirmStoredGrant(session: Session): Promise<void> {
+    const { sandbox, grant } = this.permissionState(session)
+    if (sandbox !== 'danger-full-access' || grant === null || grant.sessionId !== session.id || !mayGrantFullAccess(grant.subjectId)) return
+    // A confirmation belongs to one start. This is a new one, also when the session was open before in this process.
+    endFullAccess(session.id)
+    const { origin, parentSession } = session.header
+    if (origin !== 'subagent') {
+      await this.startFullAccess(grant, { kind: 'reopened' })
+    } else if (parentSession !== undefined && this.parentHasFullAccess(session)) {
+      await this.startFullAccess(grant, { kind: 'child', parentSessionId: parentSession })
+      if (!this.parentHasFullAccess(session)) endFullAccess(session.id)
+    }
+  }
+
+  /** Whether the parent of a child agent is open and has full access now. */
+  private parentHasFullAccess(session: Session): boolean {
+    const { parentSession } = session.header
+    const parent = parentSession === undefined ? undefined : this.ctx.sessions.get(parentSession)
+    return parent !== undefined && this.sandboxOf(this.permissionState(parent)) === 'danger-full-access'
+  }
+
+  /**
+   * Switch every open session back to `workspace-write` whose full access ended: its person is no longer listed, or it is
+   * a child agent whose open parent lost the mode. The mode itself stops applying at once; this records it, which also
+   * ends the processes that were started with it. Repeats until nothing changes, because a child can have children.
+   */
+  private endLostGrants(): void {
+    for (let changed = true; changed;) {
+      changed = false
+      for (const { session } of this.ctx.agents.list()) {
+        const state = this.permissionState(session)
+        if (state.sandbox !== 'danger-full-access' || state.grant === null) continue
+        const { origin, parentSession } = session.header
+        const orphaned = origin === 'subagent' && parentSession !== undefined
+          && this.ctx.sessions.get(parentSession) !== undefined && !this.parentHasFullAccess(session)
+        if (this.sandboxOf(state) === 'danger-full-access' && !orphaned) continue
+        this.narrow(session, 'workspace-write', state.approval)
+        this.ctx.logger.info(`permission: full access ended in session ${session.id}`)
+        changed = true
+      }
+    }
   }
 
   /** Publish a non-vetoing payload-free catalog invalidation. */

@@ -2405,13 +2405,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'permissionPresets',
     summary: 'Owns the deployment\'s configured permission presets, the fixed Auto integration hook, and their write path.',
-    description: 'Owns the deployment\'s configured permission presets, the fixed Auto integration hook, and their write path. Requires a confining `ctx.shell` executor and `ctx.approval`; unmatched knob values are reported as CUSTOM_PRESET, not an error.\n\nOn a Host that belongs to an organization every preset with the `danger-full-access` sandbox is withheld, Auto included: it is neither listed nor accepted, a configured default that names one is replaced by the Host\'s starting preset, and a stored session that has one is switched to `workspace-write` when its Agent is created.',
+    description: 'Owns the deployment\'s configured permission presets, the fixed Auto integration hook, and their write path. Requires a confining `ctx.shell` executor and `ctx.approval`; unmatched knob values are reported as CUSTOM_PRESET, not an error.\n\nOn a Host that belongs to an organization every preset with the `danger-full-access` sandbox is withheld, Auto included: it is neither listed nor accepted, a configured default that names one is replaced by the Host\'s starting preset, and a stored session that has one is switched to `workspace-write` when its Agent is created.\n\nSuch a Host may be launched with a list of people who may turn full access on. A listed person is offered the configured presets with that mode (never Auto) and turns one on with `/permission`, for that one session. Each start needs a yes of `ctx.fullAccessAuthority`, which records it first; opening a stored session again is a start too, and without a yes that session is switched to `workspace-write`. The mode ends when the person leaves the list. A child agent has it from its open parent and not longer than its parent.',
     methods: [
       {
         signature: '@Remote(\'catalog\') catalog(): PermissionCatalog',
         description: 'Read the complete process-level catalog exposed to current-session UI.',
         parameters: [],
-        returns: 'every currently selectable preset in contribution order.',
+        returns: 'every preset the caller may select now, in contribution order.',
       },
       {
         signature: 'registerAuto(admit: () => void): () => Promise<void>',
@@ -2821,7 +2821,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy',
-        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. On a Host that belongs to an organization none of them yields `danger-full-access`: `workspace-write` applies instead, also for a log written before that rule. A confined root, else the session cwd, is its workspace-write boundary; the configured root is the fallback for agentless calls and sessions without a cwd. Configured extra roots and this Session\'s active registrations are snapshotted together; existing operations and processes keep their policy.',
+        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. On a Host that belongs to an organization none of them yields `danger-full-access`, except in a session where a listed person turned it on: `workspace-write` applies instead, also for a log written before that rule. A confined root, else the session cwd, is its workspace-write boundary; the configured root is the fallback for agentless calls and sessions without a cwd. Configured extra roots and this Session\'s active registrations are snapshotted together; existing operations and processes keep their policy.',
         parameters: [{ name: 'request', description: 'optional session and approved mode override.' }],
         returns: 'the fully resolved per-call mode and absolute workspace root.',
         throws: ['`SandboxInvalidRootError` (`SANDBOX_INVALID_ROOT`) when the session\'s recorded cwd is relative or contains a NUL byte.'],

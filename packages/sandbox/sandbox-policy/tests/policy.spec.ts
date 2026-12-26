@@ -374,7 +374,7 @@ describe('the sandbox/mode session kit', () => {
     expect(ctx.sessionProjections.checkpoint(session).sandboxMode?.val).toBeNull()
     setSandboxMode(session, 'workspace-write')
     setSandboxMode(session, 'read-only')
-    expect(ctx.sessionProjections.checkpoint(session).sandboxMode?.val).toBe('read-only')
+    expect(ctx.sessionProjections.checkpoint(session).sandboxMode?.val).toEqual({ mode: 'read-only', grant: null })
   })
 
   it('setSandboxMode appends exactly one sandbox/mode event per switch', () => {

@@ -65,7 +65,9 @@ kind: "package-reference"
 
 ### 为组织启动的 Host
 
-这类 Host 没有完全访问权限。使用 `danger-full-access` 沙箱的预设和 Auto 不出现在目录中，`/permission` 也会拒绝它们；指向其中之一的 `defaultPreset` 会替换为与 Host 初始沙箱模式匹配的预设。以这些预设存储的会话在下一次创建其 Agent 时切换：服务记录第一个使用 `workspace-write` 沙箱的预设及其审批策略；委派子级保留 `never`。在此之前，其投影已经显示该预设。页面不会提示这一变化。
+除下文所述的例外，这类 Host 没有完全访问权限。使用 `danger-full-access` 沙箱的预设和 Auto 不出现在目录中，`/permission` 也会拒绝它们；指向其中之一的 `defaultPreset` 会替换为与 Host 初始沙箱模式匹配的预设。以这些预设存储的会话在下一次创建其 Agent 时切换：服务记录第一个使用 `workspace-write` 沙箱的预设及其审批策略；委派子级保留 `never`。在此之前，其投影已经显示该预设。
+
+启动时可以指定一份名单，列出可以开启完全访问权限的人（`WORKAIN_FULL_ACCESS_LIST`，见 [dsh-sandbox](../../sandbox/sandbox/README.zh.md)）。名单上的人可以看到使用该沙箱的已配置预设（不含 Auto），并通过 `/permission` 仅为当前会话开启。它不能作为默认值，单次调用审批不会给出更宽的权限，`set()` 也不接受它。每次开始都需要 `ctx.fullAccessAuthority` 的同意，后者会先作记录：开启时、再次打开会话时，以及每个子代理。子代理只在其打开的父会话拥有该模式期间拥有它；分叉或由代理创建的会话没有。得不到同意，或此人离开名单后，会话切换到 `workspace-write`，其投影带有 `fullAccessEnded`，供页面说明。
 
 -----
 

@@ -27,7 +27,11 @@ export type {
   EscalationRequest,
   SandboxEscalationErrorCode,
 } from './escalation.ts'
-export { admittedSandboxMode, fullAccessAvailable } from './full-access.ts'
+export {
+  admittedSandboxMode, confirmFullAccess, endFullAccess, FULL_ACCESS_LIST_ENV, fullAccessAvailable, fullAccessGrantable,
+  fullAccessWarning, mayGrantFullAccess,
+} from './full-access.ts'
+export type { FullAccessAuthority, FullAccessGrant, FullAccessStart, FullAccessWarning } from './full-access.ts'
 export { canonicalPath, workspaceWritableRoots, writableRoots, SandboxInvalidRootError } from './roots.ts'
 
 /**

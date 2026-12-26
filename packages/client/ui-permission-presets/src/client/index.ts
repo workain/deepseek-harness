@@ -79,6 +79,7 @@ function optionsOf(
   catalog: PermissionCatalog,
   currentValue: string,
   t: TranslateNS<typeof PERMISSION_ACCESS_NS>,
+  resolveText: PermissionSelectInjected['resolveText'],
 ): SelectOption[] {
   return catalog.options
     .map(option => ({
@@ -95,7 +96,9 @@ function optionsOf(
         ? {
           confirmation: {
             title: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.title' : 'confirm.title'),
-            description: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description' : 'confirm.description'),
+            description: option.warning === undefined
+              ? t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description' : 'confirm.description')
+              : resolveText(option.warning),
             acknowledgeLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.acknowledge' : 'confirm.acknowledge'),
             cancelLabel: t('confirm.cancel'),
             confirmLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.enable' : 'confirm.enable'),
@@ -180,6 +183,7 @@ export function apply(ctx: ClientContext): void {
     inject: (sessionId: SessionId): PermissionSelectInjected => ({
       hooks: { permissionCatalog: catalog.store },
       select: preset => submit(sessionId, preset),
+      resolveText: text => ctx.locale.resolveText(text),
     }),
   }, PermissionSelect))
 
@@ -194,7 +198,7 @@ export function apply(ctx: ClientContext): void {
       options: async (session) => {
         const selection = selectionOf(sessionFor(session))
         if (selection === undefined) throw new Error('permission presets are not available on this host')
-        return optionsOf(await catalog.load(), selection.currentValue, t)
+        return optionsOf(await catalog.load(), selection.currentValue, t, text => ctx.locale.resolveText(text))
       },
       onSelect: (option, session) => submit(session.sessionId, option.id).then(() => undefined),
     },
