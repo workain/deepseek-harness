@@ -151,6 +151,24 @@ function imageRow(id: string, refId: string, text = ''): UserMessage {
 }
 
 describe('QueueDock', () => {
+  it('keeps removal and steering but does not offer editing for pending peer messages', async () => {
+    const queued = { ...row('peer', 'private envelope'), source: { kind: 'agent-message', form: 'relay', ledgered: true } as UserMessage['source'] }
+    const initial = snapshotWith([queued])
+    const source = liveSession(initial)
+    const props = kitFor(initial)
+    const renderFactorySlot = vi.fn(() => null)
+    const view = render(<QueueDock {...props} renderFactorySlot={renderFactorySlot} useSession={source.useSession} useProjection={source.useProjection} />)
+    expect(renderFactorySlot).toHaveBeenCalledWith('conversation.peer.message', queued)
+    expect(view.queryByRole('button', { name: t('queue.edit') })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: t('queue.remove') }))
+    await waitFor(() => expect(view.getByRole('button', { name: t('queue.steer') }).matches(':disabled')).toBe(false))
+    fireEvent.click(view.getByRole('button', { name: t('queue.steer') }))
+    expect(props.updateQueue).toHaveBeenCalledWith(queued.id, { kind: 'remove' })
+    expect(props.updateQueue).toHaveBeenCalledWith(queued.id, { kind: 'steer' })
+    await act(async () => { source.push({ ...initial, running: false }) })
+    expect(view.getByRole('button', { name: t('queue.steer') }).matches(':disabled')).toBe(true)
+  })
+
   it('keeps the same quote preview when a queued echo hands off to Host content', () => {
     const requestId = 'quote-handoff' as SessionSnapshot['pendingSubmissions'][number]['requestId']
     const content = [{ type: 'text' as const, text: '> @literal /review' }]

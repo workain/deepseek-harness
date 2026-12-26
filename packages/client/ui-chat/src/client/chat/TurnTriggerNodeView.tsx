@@ -27,9 +27,13 @@ const TRIGGER_ICONS: Record<TurnTriggerIcon, ComponentType<IconProps>> = {
 }
 
 /** Render recorded trigger attribution above the whole-Turn disclosure. */
-export function TurnTriggerNodeView({ node, t }: Pick<ChatNodeViewProps<'turn-trigger'>, 'node' | 't'>) {
+export function TurnTriggerNodeView({ node, t, renderFactorySlot }: Pick<ChatNodeViewProps<'turn-trigger'>, 'node' | 't' | 'renderFactorySlot'>) {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
+  const source = node.data.source as Record<string, unknown> | null
+  if (source?.kind === 'agent-message' && (source.ledgered === true || source.withheld === true)) {
+    return renderFactorySlot('conversation.peer.message', node.data)
+  }
   const details = turnTriggerDetails(node.data)
   const TriggerIcon = TRIGGER_ICONS[details.icon]
   if (details.compact) return (

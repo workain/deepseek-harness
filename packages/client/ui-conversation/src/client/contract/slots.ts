@@ -198,6 +198,17 @@ export type UseConversationViews = SnapshotSelectorHook<readonly ViewTab[]>
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotFactoryMap {
+    /** Render a recorded Workain relay consistently in Chat and the queue. */
+    'conversation.peer.message': {
+      scope: 'session'
+      props: Pick<import('./records.ts').ContextMessageNode, 'source' | 'content'> & { time?: number }
+      locale: 'conversation'
+      store: ConversationStore
+      inject: Pick<ConversationSessionInjected, 'openView'> & {
+        hooks: Pick<ConversationSessionInjected['hooks'], 'inspectCall'>
+        findQuestion: (snapshot: ConversationSnapshot, sender: SessionId, messageId: string) => string | undefined
+      }
+    }
     /** Parse one original text and render its business nodes through the owned keyed Slot. */
     'conversation.user.text': {
       scope: 'session'

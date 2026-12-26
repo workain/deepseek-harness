@@ -36,6 +36,7 @@ import { InputHub } from './input/hub.ts'
 import { createComposerFileIntake } from './input/file-intake.ts'
 import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { queueDockEntry } from './queue/QueueDock.tsx'
+import { PeerMessage } from './peer/PeerMessage.tsx'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
@@ -393,42 +394,52 @@ export function apply(ctx: Context, config: Config = Config({})): void {
     }),
   }, ConversationContent)
 
-  const registerConversationSession = () => slots.register({
-    name: 'conversation.session',
-    children: {
-      'conversation.view': { kind: 'list', scope: 'session' },
-    },
-    store: conversationStore,
-    inject: (sessionId: SessionId, actions: BoundActions<typeof conversationStore>): ConversationSessionInjected => {
-      const openView = (view: string, focus: string): void => {
-        if (!viewTabs().some(tab => tab.id === view)) return
-        activateView(sessionId, view)
-        actions.openView(view, focus)
-      }
-      const inspectionTarget = () => uiConversation.views.entries().find(definition =>
-        definition.toolCallFocus !== undefined
-        && conversationViews.getSnapshot().some(view => view.id === definition.target),
-      )
-      const inspectCall = (callId: string): void => {
-        const target = inspectionTarget()
-        if (target?.toolCallFocus !== undefined) openView(target.target, target.toolCallFocus(callId))
-      }
-      return {
-        hooks: {
-          conversationViews,
-          inspectCall: {
-            getSnapshot: () => inspectionTarget() === undefined ? undefined : inspectCall,
-            subscribe: (listener) => {
-              const disposeViews = conversationViews.subscribe(listener)
-              const disposeDefinitions = uiConversation.views.subscribe(listener)
-              return () => { disposeViews(); disposeDefinitions() }
-            },
+  const navigation = (sessionId: SessionId, actions: BoundActions<typeof conversationStore>): Omit<ConversationSessionInjected, 'bindDraftPersistence'> => {
+    const openView = (view: string, focus: string): void => {
+      if (!viewTabs().some(tab => tab.id === view)) return
+      activateView(sessionId, view)
+      actions.openView(view, focus)
+    }
+    const inspectionTarget = () => uiConversation.views.entries().find(definition =>
+      definition.toolCallFocus !== undefined
+      && conversationViews.getSnapshot().some(view => view.id === definition.target),
+    )
+    const inspectCall = (callId: string): void => {
+      const target = inspectionTarget()
+      if (target?.toolCallFocus !== undefined) openView(target.target, target.toolCallFocus(callId))
+    }
+    return {
+      hooks: {
+        conversationViews,
+        inspectCall: {
+          getSnapshot: () => inspectionTarget() === undefined ? undefined : inspectCall,
+          subscribe: (listener) => {
+            const disposeViews = conversationViews.subscribe(listener)
+            const disposeDefinitions = uiConversation.views.subscribe(listener)
+            return () => { disposeViews(); disposeDefinitions() }
           },
         },
-        bindDraftPersistence: write => inputHub.shell(sessionId).bindDraftPersistence(write),
-        openView,
-      }
-    },
+      },
+      openView,
+    }
+  }
+  slots.registerFactory({
+    name: 'conversation.peer.message', scope: 'session', locale: NS, store: conversationStore,
+    inject: (sessionId: SessionId, actions: BoundActions<typeof conversationStore>) => ({
+      ...navigation(sessionId, actions),
+      findQuestion: (snapshot, sender, id) => uiConversation.views.entries()
+        .find(view => view.peerQuestion !== undefined)?.peerQuestion?.(snapshot, sender, id),
+    }),
+  }, PeerMessage)
+
+  const registerConversationSession = () => slots.register({
+    name: 'conversation.session',
+    children: { 'conversation.view': { kind: 'list', scope: 'session' } },
+    store: conversationStore,
+    inject: (sessionId: SessionId, actions: BoundActions<typeof conversationStore>): ConversationSessionInjected => ({
+      ...navigation(sessionId, actions),
+      bindDraftPersistence: write => inputHub.shell(sessionId).bindDraftPersistence(write),
+    }),
   }, ConversationSession)
 
   const registerHeader = () => slots.register({

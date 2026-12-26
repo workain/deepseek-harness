@@ -322,6 +322,14 @@ export interface ConversationViewDefinition<Node extends ConversationViewNode = 
    * @returns the target's opaque focus identity.
    */
   toolCallFocus?(callId: string): string
+  /**
+   * Locate a verified outgoing message in this target's loaded history.
+   * @param snapshot - current Conversation snapshot.
+   * @param sender - sender of the reply.
+   * @param messageId - original outgoing message identity.
+   * @returns a unique root tool call, or undefined if unavailable.
+   */
+  peerQuestion?(snapshot: import('./snapshot.ts').ConversationSnapshot, sender: string, messageId: string): string | undefined
   /** @returns a new Session-owned incremental builder. */
   create(): ConversationViewBuilder<Node, Snapshot>
   /**
