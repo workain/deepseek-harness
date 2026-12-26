@@ -88,6 +88,13 @@ class Notes extends TypertRemoteService {
   rooms(): string[] {
     return ['r1', 'r2'].filter(id => this.ctx.remoteAccess.allows({ kind: 'test-shelf', id }))
   }
+
+  /** The same list through one `filter()`. */
+  @Remote
+  roomsAtOnce(): string[] {
+    const allows = this.ctx.remoteAccess.filter()
+    return ['r1', 'r2'].filter(id => allows({ kind: 'test-shelf', id }))
+  }
 }
 
 /** A policy whose bindings live in memory per guest, the way a business package preloads them. */
@@ -314,6 +321,26 @@ describe('RemoteAccessService.decide', () => {
     // Without the Gateway's invocation, allows() inside the method admits every row.
     expect(direct).toEqual(['r1', 'r2'])
     expect(direct.filter(id => access.decide(ask(GUEST, 'notes/rooms', { kind: 'test-shelf', id })).kind === 'allow')).toEqual(['r1'])
+  })
+
+  it('filters a whole list like allows(), reading the bindings once', async () => {
+    const { ctx, access } = await setup()
+    let direct: string[] = []
+    await ctx.plugin({ inject: ['notes'], apply: (pluginCtx: Context) => { direct = (pluginCtx.get('notes') as Notes).roomsAtOnce() } })
+    expect(direct).toEqual(['r1', 'r2'])
+    await expect(call(ctx, OWNER, 'roomsAtOnce')).resolves.toEqual(['r1', 'r2'])
+    const policy = new GuestPolicy()
+    access.registerPolicy('test-guest', policy)
+    const actions = ['notes/roomsAtOnce'] as const
+    policy.hold(
+      GUEST,
+      { role: { name: 'test:lister', resource: 'global', actions }, resource: GLOBAL },
+      { role: { name: 'test:shelf-lister', resource: 'test-shelf', actions }, resource: ROOM },
+    )
+    policy.bindings.mockClear()
+    await expect(call(ctx, GUEST, 'roomsAtOnce')).resolves.toEqual(['r1'])
+    // One for the call itself, one for the list.
+    expect(policy.bindings).toHaveBeenCalledTimes(2)
   })
 
   it('allows only actions a bound role lists on the resource the binding names', async () => {

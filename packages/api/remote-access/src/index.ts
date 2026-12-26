@@ -339,6 +339,25 @@ export class RemoteAccessService extends TypertRemoteService {
   }
 
   /**
+   * Like `allows()`, for a whole list: the policy's bindings are read once and indexed by resource, so the work grows
+   * with the number of items and not with its product with the number of bindings. Take a new filter for every list;
+   * a kept one does not see binding changes.
+   * @returns the answer `allows()` would give for each resource at the time of this call.
+   */
+  filter(): (resource: RemoteAccessResource) => boolean {
+    const invocation = this.ctx.invocation
+    const principal = principalOf(invocation)
+    if (invocation === undefined || principal === undefined) return () => true
+    const action: RemoteAccessAction = `${invocation.request.namespace}/${invocation.request.method}`
+    const entry = this.policies.get(principal.kind)
+    const bindings = entry === undefined ? undefined : this.bindingsOf(entry, principal, action)
+    if (entry === undefined || bindings === undefined) return () => false
+    const byResource = bindingsByResource(bindings)
+    const failed = this.conditionFailed(entry)
+    return resource => evaluate(failed, byResource.get(resource) ?? [], action, resource, undefined).kind === 'allow'
+  }
+
+  /**
    * Whether two principals name the same caller. Host code asks this before it
    * lets a caller change something that another call recorded a principal on.
    * @param left - one principal, such as a Remote call's caller.
@@ -455,12 +474,7 @@ export class RemoteAccessService extends TypertRemoteService {
     const bindings = this.bindingsOf(entry, principal, 'a snapshot')
     if (bindings === undefined) return []
     // Grouped first, so that the work grows with the number of bindings and not with its square (harness-control#3105).
-    const byResource = new ResourceMap<ErasedBinding[]>()
-    for (const binding of bindings) {
-      const group = byResource.get(binding.resource)
-      if (group === undefined) byResource.set(binding.resource, [binding])
-      else group.push(binding)
-    }
+    const byResource = bindingsByResource(bindings)
     const failed = this.conditionFailed(entry)
     const grants: RemoteAccessGrant[] = []
     for (const [resource, own] of byResource.entries()) {
@@ -559,6 +573,17 @@ class ResourceMap<Value> {
   entries(): readonly (readonly [RemoteAccessResource, Value])[] {
     return this.order
   }
+}
+
+/** Group bindings by the resource they name, in the order the resources first appear. */
+function bindingsByResource(bindings: readonly ErasedBinding[]): ResourceMap<ErasedBinding[]> {
+  const byResource = new ResourceMap<ErasedBinding[]>()
+  for (const binding of bindings) {
+    const group = byResource.get(binding.resource)
+    if (group === undefined) byResource.set(binding.resource, [binding])
+    else group.push(binding)
+  }
+  return byResource
 }
 
 /** The id of a resource; `undefined` for `global`, which carries none. */

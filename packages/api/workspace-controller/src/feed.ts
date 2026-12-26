@@ -17,6 +17,8 @@ import type {
 
 /** The frames the feed produces: every follow frame except `replace`, which only access filtering sends. */
 type WorkspaceFeedFrame = Exclude<WorkspaceFollowFrame, { readonly type: 'replace' }>
+  /** What callers may see may have changed; carries no Workspace state and never leaves the Host. */
+  | { readonly type: 'access' }
 
 /**
  * Project one authoritative Workspace entity into its Remote value.
@@ -98,6 +100,11 @@ export class WorkspaceFeed {
     }
   }
 
+  /** Tell every follower, in order with the Workspace changes, that access may have changed. */
+  accessChanged(): void {
+    for (const follower of this.followers) follower.pushAccess()
+  }
+
   private changed(change: DomainChanged): void {
     if (change.domain !== 'workspace') return
     if (change.table === '') {
@@ -154,12 +161,20 @@ class WorkspaceFollower {
   private readonly frames = new Deque<WorkspaceFeedFrame>()
   private waiting: (() => void) | undefined
   private closed = false
+  /** An `access` frame waits unread; it is answered by the access of the time it is read, so one is enough. */
+  private accessPending = false
 
   push(frame: WorkspaceFeedFrame): void {
     /* v8 ignore next -- closed followers are removed before later publication can reach them. */
     if (this.closed) return
     this.frames.pushBack(frame)
     this.waiting?.()
+  }
+
+  pushAccess(): void {
+    if (this.accessPending) return
+    this.accessPending = true
+    this.push({ type: 'access' })
   }
 
   close(): void {
@@ -172,6 +187,7 @@ class WorkspaceFollower {
     while (!this.closed && !signal.aborted) {
       const frame = this.frames.popFront()
       if (frame !== undefined) {
+        if (frame.type === 'access') this.accessPending = false
         yield frame
         continue
       }
