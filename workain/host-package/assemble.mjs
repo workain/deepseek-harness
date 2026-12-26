@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 // Assemble an installed, self-contained dsh Host tree from packed tarballs.
 //
-//   node workain/host-package/assemble.mjs --version <v> --source-sha <sha> --before <iso date> \
+//   node workain/host-package/assemble.mjs --version <v> --source-sha <sha> \
 //     --from dist/npm --from dist/npm-vendor --from dist/npm-landlock --plugins dist/plugins --out <dir>
 //
 // The layout mirrors scripts/release/verify-packed-install.ts (every harness package comes from
 // its own tarball; only third-party dependencies come from the registry), except that the result is
 // kept: <out>/packages/*.tgz are the tarballs, <out>/package.json depends on them through relative
 // `file:` specs, and <out>/package-lock.json records the exact tree npm resolved. Third-party
-// resolution runs with `npm install --before <source commit date>`, so re-running the same source
-// commit resolves the same versions. Bundled plugin tarballs are copied to <out>/bundled-plugins/
-// with an index the gateway reads; nothing is published anywhere. Packages plugins.json lists under `tree`
+// versions come from the committed outside-packages.json (outside-packages.mjs, harness-control#2958);
+// a tree that resolves differently is refused before anything is installed. Bundled plugin tarballs
+// are copied to <out>/bundled-plugins/ with an index the gateway reads; nothing is published anywhere. Packages plugins.json lists under `tree`
 // (vendored tarballs pinned by sha256 and source commit, tree-packages.mjs) are verified before anything
 // is installed and are installed into the tree like the harness tarballs (harness-control#2270).
 //
@@ -21,6 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFi
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { checkInstalled, checkLock, packedManifest, writeLock } from './outside-packages.mjs'
 import { verifyTreePackages } from './tree-packages.mjs'
 
 function run(cmd, args, cwd, env = process.env) {
@@ -30,11 +31,6 @@ function run(cmd, args, cwd, env = process.env) {
 
 function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
-}
-
-/** The package.json inside a .tgz, read with tar (always present on the runner and the box). */
-function packedManifest(tarball) {
-  return JSON.parse(execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], { encoding: 'utf8' }))
 }
 
 function accepts(list, value) {
@@ -50,13 +46,12 @@ function main() {
     options: {
       version: { type: 'string' },
       'source-sha': { type: 'string' },
-      before: { type: 'string' },
       from: { type: 'string', multiple: true },
       plugins: { type: 'string' },
       out: { type: 'string' },
     },
   })
-  for (const key of ['version', 'source-sha', 'before', 'from', 'plugins', 'out']) {
+  for (const key of ['version', 'source-sha', 'from', 'plugins', 'out']) {
     if (values[key] === undefined) throw new Error(`missing --${key}`)
   }
   // Refuse a vendored tree package whose bytes or source commit is not the pinned one, before any work.
@@ -105,7 +100,12 @@ function main() {
   const env = { ...process.env }
   delete env.NODE_OPTIONS
   delete env.npm_config_user_agent
-  run('npm', ['install', '--no-audit', '--no-fund', '--before', values.before, '--cache', join(out, '.npm-cache'), '--loglevel=http'], out, env)
+  const npmFlags = ['--no-audit', '--no-fund', '--cache', join(out, '.npm-cache'), '--loglevel=http']
+  writeLock(out)
+  run('npm', ['install', '--package-lock-only', ...npmFlags], out, env)
+  console.log(`outside packages as committed: ${checkLock(out)}`)
+  run('npm', ['ci', ...npmFlags], out, env)
+  console.log(`outside packages installed as committed: ${checkInstalled(out)}`)
   run('rm', ['-rf', join(out, '.npm-cache')], out)
 
   const bin = join(out, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
@@ -148,7 +148,7 @@ function main() {
   const lockfile = join(out, 'package-lock.json')
   writeFileSync(join(out, 'BUILD-MANIFEST.json'), `${JSON.stringify({
     version: values.version,
-    source: { repo: 'workain/deepseek-harness', sha: values['source-sha'], npm_before: values.before },
+    source: { repo: 'workain/deepseek-harness', sha: values['source-sha'] },
     toolchain: { node: process.version, npm: run('npm', ['--version'], out).trim(), platform: `${process.platform}-${process.arch}` },
     launcher: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
     package_lock_sha256: sha256(lockfile),
