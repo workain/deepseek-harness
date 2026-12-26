@@ -107,9 +107,9 @@ function stageDir(root: string, name: string): string {
   return path
 }
 
-async function nextFrame(
-  iterator: AsyncIterator<WorkspaceFollowFrame>,
-): Promise<WorkspaceFollowFrame> {
+async function nextFrame<Frame>(
+  iterator: AsyncIterator<Frame>,
+): Promise<Frame> {
   const next = await iterator.next()
   if (next.done === true) throw new Error('Workspace stream ended before the expected frame')
   return next.value
