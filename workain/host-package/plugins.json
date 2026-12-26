@@ -55,11 +55,11 @@
     },
     {
       "name": "@local/dsh-session-messenger",
-      "version": "0.6.2",
+      "version": "0.6.3",
       "source": {
         "kind": "git",
         "repo": "workain/dsh-automation-plugins",
-        "sha": "d55f1f216a34b1a54e6b0c066db1658aa3c0ea7b",
+        "sha": "0639dd5c5cf9fea37633cc79239c1c7a9fa81efa",
         "path": "packages/dsh-session-messenger"
       },
       "build": []
