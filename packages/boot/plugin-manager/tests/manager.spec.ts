@@ -27,6 +27,7 @@ import * as githubConnection from '../src/github-connection.ts'
 import * as gitTransport from '../src/git-transport.ts'
 import { parse, parseDocument } from 'yaml'
 import { isolateGitCommandLineConfig } from './git-environment.ts'
+import { HOST_OFF_ROWS, hostOffOverrides } from './host-overlay.ts'
 
 // These cases install through real Git and pnpm, so the host's command-line configuration group must not reach their children.
 let restoreGitCommandLineConfig: () => void
@@ -734,6 +735,28 @@ it('reports an overlay overriding a saved plugin toggle', async () => {
   const id = (await manager.listPlugins()).find(row => row.patchId === 'managed')!.entryId
   expect(await manager.setPluginEnabled(id, true)).toMatchObject({ changed: true, application: 'overridden' })
   expect(await manager.setPluginEnabled(id, true)).toMatchObject({ changed: false, application: 'overridden' })
+})
+
+it('keeps the rows that the Host launch overlay switches off, whatever a plugin switch saves (harness-control#3138)', async () => {
+  const { manager, bundle, overlays, dir, ctx } = await fixture()
+  // Off in the bundle: only then does the manager save that a row was switched on.
+  bundle('extra', HOST_OFF_ROWS.map(id => ({ id, name: './plugin.mjs', disabled: true, config: { service: `probe:${id}` } })))
+  overlays.push(...hostOffOverrides())
+  await manager.setBundleEnabled('extra', false)
+  expect(await manager.setBundleEnabled('extra', true)).toMatchObject({ changed: true })
+  for (const id of HOST_OFF_ROWS) {
+    const row = (await manager.listPlugins()).find(item => item.patchId === id)!
+    expect(row.enabled, id).toBe(false)
+    expect(await manager.setPluginEnabled(row.entryId, true), id).toMatchObject({ application: 'overridden' })
+    expect((await manager.listPlugins()).find(item => item.patchId === id)?.enabled, id).toBe(false)
+    expect(ctx.get(`probe:${id}`), id).toBeUndefined()
+  }
+  // The switch was saved, so only the overlay keeps the rows off.
+  expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8').match(/disabled: false/g)).toHaveLength(HOST_OFF_ROWS.length)
+  overlays.length = 0
+  await manager.setBundleEnabled('extra', false)
+  await manager.setBundleEnabled('extra', true)
+  for (const id of HOST_OFF_ROWS) expect(ctx.get(`probe:${id}`), id).toBe(true)
 })
 
 it('saves startup-only toggles and refuses removal of currently used packages', async () => {
