@@ -53,8 +53,7 @@ const CREATE_DESCRIPTION =
   'Create a persisted goal that keeps this session working across automatic continuation rounds. '
   + 'Use it when the direct human request is a long-running objective, even if the user did not say "goal"; '
   + 'not for single-turn work. It also replaces a goal that is stopped (paused, blocked, or active but disarmed) when a '
-  + 'person asks for a new or changed goal; to continue the same goal, use update_goal action resume. '
-  + 'A goal blocked with the reason code rights-missing cannot be resumed: when a person asks to continue it, create it again.'
+  + 'person asks for a new or changed goal; to continue the same goal, use update_goal action resume.'
 
 const GET_DESCRIPTION = 'Read the current session goal, including the id and revision that update_goal requires.'
 

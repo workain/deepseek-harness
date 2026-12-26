@@ -224,18 +224,6 @@ export function apply(ctx: Context): void {
       await Promise.race([subagents.waitForTreeWork(agent), unloading.promise])
       if (!readyAfterCheckpoint(state)) return
     }
-    const attribution = await Promise.race([ctx.goals.attribution(agent, goalRef(goal)), unloading.promise])
-    if (attribution === undefined || !readyAfterCheckpoint(state)) return
-    // On such a Host a round has the rights of the people who set the goal. When they are not known, tools that ask for
-    // those rights refuse, and tools that do not ask would work for nobody known. Neither a resume nor an edit helps:
-    // only a new goal records who set it.
-    if (launchRequiresTenantAdmission() && (attribution.settersUnknown !== undefined || attribution.setBy.length === 0)) {
-      ctx.goals.block(agent, goalRef(goal), {
-        code: 'rights-missing',
-        message: 'Write in the chat what this goal should be, and the agent sets it anew with your rights. It stopped because it is not known who set it.',
-      })
-      return
-    }
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       ctx.goals.block(agent, goalRef(goal), {
         code: 'round-limit',
@@ -243,6 +231,9 @@ export function apply(ctx: Context): void {
       })
       return
     }
+
+    const attribution = await Promise.race([ctx.goals.attribution(agent, goalRef(goal)), unloading.promise])
+    if (attribution === undefined || !readyAfterCheckpoint(state)) return
 
     const round = goal.roundsStarted + 1
     const content = renderGoalRoundPrompt(goal, round)

@@ -96,9 +96,7 @@ export async function drive(steps: Step[], ctx?: Context, name = 'waiting') {
   services.llm.registerAdapter([name], model)
   const agent = await services.agentLoop.create(SessionId(name), { provider: name, model: 'mock' })
   model.agent = agent
-  // A person sets the goal: on a Host launched for an organization nobody else gives it rights.
-  const principal = { kind: 'tenant', tenantId: 'org', subjectId: 'alice', roles: ['tenant-member'] }
-  services.extend({ invocation: { peer: { principal } } } as never).goals.create(agent, { objective: 'finish', maxGoalRounds: 2 })
+  services.goals.create(agent, { objective: 'finish', maxGoalRounds: 2 })
   const settled = async () => {
     await vi.waitFor(() => { expect(services.goals.get(agent)?.phase).toBe('blocked') })
     await agent.whenIdle()

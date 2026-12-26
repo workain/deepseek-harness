@@ -66,7 +66,7 @@ it('blocks the goal after an unanswered question, and lets the model resume it o
   ])
   ctx.llm.registerAdapter(['mock'], model)
   const agent = await ctx.agentLoop.create(SessionId('goal'), { provider: 'mock', model: 'mock' })
-  ctx.extend({ invocation: { peer: { principal: alice } } } as never).goals.create(agent, { objective: 'send the report' })
+  ctx.goals.create(agent, { objective: 'send the report' })
   const rounds = (): number[] => agent.session.snapshotEvents().flatMap(event =>
     event.type === 'user/message' && event.data.source.kind === 'goal' && event.data.source.round > 0 ? [event.data.source.round] : [])
 
@@ -107,27 +107,14 @@ async function olderGoal(replies: (() => Reply)[]) {
 }
 const create = (): Reply => ({ name: 'create_goal', arguments: { objective: 'watch the build and publish it', max_goal_rounds: 1 } })
 
-it('stops a goal without rights before its first round, and replaces it when a person asks in ordinary words', async () => {
-  const { ctx, agent, goal, say, rounds } = await olderGoal([create, () => 'I set it anew.', () => 'Working.'])
-  ctx.goals.resume(agent, goal)
-  await vi.waitFor(() => { expect(ctx.goals.get(agent)?.phase).toBe('blocked') })
-  expect(ctx.goals.get(agent)).toMatchObject({ roundsStarted: 0, blockedReason: { code: 'rights-missing', message: expect.stringContaining('Write in the chat') as string } })
-  expect(rounds()).toEqual([])
-
+it('replaces a goal from an older build when a person asks in ordinary words', async () => {
+  const { ctx, agent, say, rounds } = await olderGoal([create, () => 'I set it anew.', () => 'Working.'])
   say({ kind: 'user', rpcId: 'rpc-1', principal: alice })
   await vi.waitFor(() => { expect(ctx.goals.get(agent)?.blockedReason?.code).toBe('round-limit') })
   expect(ctx.goals.get(agent)).toMatchObject({ objective: 'watch the build and publish it', roundsStarted: 1 })
   // The round stands on the turn of the person's request and on nothing of the old goal.
   expect(rounds()).toEqual([expect.objectContaining({ round: 1, setBy: [{ sessionId: 'older', turn: 1 }] })])
   expect(rounds()[0]).not.toHaveProperty('settersUnknown')
-})
-
-it('stops a goal that nobody set', async () => {
-  const { ctx, agent, goal, rounds } = await olderGoal([])
-  ctx.goals.clear(agent, goal)
-  ctx.goals.create(agent, { objective: 'nobody asked' })
-  await vi.waitFor(() => { expect(ctx.goals.get(agent)?.blockedReason?.code).toBe('rights-missing') })
-  expect(rounds()).toEqual([])
 })
 
 it.each([

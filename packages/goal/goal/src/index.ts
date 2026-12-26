@@ -352,7 +352,7 @@ export class GoalService extends TypertRemoteService {
     const [state, runtime] = this.prepareMutation(agent)
     const { goal: current } = this.expectCurrent(state, ref)
     if (current.phase === 'active' && runtime.activation === 'armed') {
-      throw new GoalError(`goal "${current.id}" is still running; edit it instead of replacing it`, 'GOAL_ALREADY_EXISTS')
+      throw new GoalError(`goal "${current.id}" is still running; edit it, or pause it first and then replace it`, 'GOAL_ALREADY_EXISTS')
     }
     if (current.phase !== 'complete') this.clear(agent, ref)
     return this.create(agent, { objective, maxGoalRounds })
