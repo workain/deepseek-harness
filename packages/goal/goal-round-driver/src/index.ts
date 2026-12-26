@@ -51,8 +51,8 @@ interface DriverState {
   unanswered: boolean
   /** The goal of a turn that ended that way; it gets no further round until the user writes. */
   waiting: GoalRef | undefined
-  /** Whether the open turn is the round of the current attempt. */
-  inRound: boolean
+  /** The goal the open turn is a round of, as it was when the round began; the current goal may be another by now. */
+  roundOf: GoalRef | undefined
   /** The goal of a round in which a tool refused because the goal has no rights; it gets no further round. */
   rightless: GoalRef | undefined
 }
@@ -132,7 +132,7 @@ export function apply(ctx: Context): void {
       stopping: false,
       unanswered: false,
       waiting: undefined,
-      inRound: false,
+      roundOf: undefined,
       rightless: undefined,
     }
     states.set(agent, state)
@@ -414,14 +414,11 @@ export function apply(ctx: Context): void {
       if (agent === undefined || agent.session !== session) return
       const state = stateFor(agent)
       if (launchRequiresTenantAdmission() && isUnansweredRequest(event)) state.unanswered = true
-      if (state.inRound && isRightsRefusal(event)) {
-        const goal = currentGoal(state)
-        if (goal !== undefined) state.rightless = goalRef(goal)
-      }
+      if (state.roundOf !== undefined && isRightsRefusal(event)) state.rightless = state.roundOf
       switch (event.type) {
         case 'turn/start':
           state.unanswered = false
-          state.inRound = false
+          state.roundOf = undefined
           return
         case 'user/message':
           // Only the user can bring the answer, in the turn of the request or a later one. A scheduled task cannot.
@@ -431,7 +428,7 @@ export function apply(ctx: Context): void {
           }
           if (state.attempt !== undefined && event.data.id === state.attempt.messageId) {
             state.attempt.phase = 'admitted'
-            state.inRound = true
+            state.roundOf = { id: state.attempt.goalId, revision: state.attempt.revision }
           }
           return
         case 'turn/end':

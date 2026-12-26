@@ -20,15 +20,27 @@ it('goes on when no tool refused, although nobody is known to have set the goal'
   expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
 })
 
-it('gives an edited goal one more round, and stops again when the refusal comes back', async () => {
+it.each(['before', 'after'] as const)('gives a goal edited %s the refusal one more round, and stops again when the refusal comes back', async (order) => {
   const goal = await drive([
     (session, agent) => {
-      ENDED.rights(session)
+      if (order === 'after') ENDED.rights(session)
       goal.ctx.goals.edit(agent, goalRef(goal), { objective: 'finish it locally', maxGoalRounds: 3 })
+      if (order === 'before') ENDED.rights(session)
     },
     (session) => { ENDED.rights(session) },
   ])
   expect(await goal.settled()).toEqual({ rounds: 2, code: 'rights-missing' })
+})
+
+it.each(['before', 'after'] as const)('does not stop a goal set %s the refusal in a round of the old goal', async (order) => {
+  const goal = await drive([(session, agent) => {
+    if (order === 'after') ENDED.rights(session)
+    goal.ctx.goals.clear(agent, goalRef(goal))
+    goal.ctx.goals.create(agent, { objective: 'finish something else', maxGoalRounds: 2 })
+    if (order === 'before') ENDED.rights(session)
+  }])
+  expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+  expect(goal.ctx.goals.get(goal.agent)?.objective).toBe('finish something else')
 })
 
 it('does not count a refusal in a turn that is no round of the goal', async () => {
