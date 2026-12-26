@@ -66,6 +66,8 @@ export interface PermissionSelectInjected {
   }
   /** Submit one current-session preset through the existing command writer. */
   select: (preset: string) => Promise<boolean>
+  /** Choose the page's language from a text the Host sent. */
+  resolveText: (text: NonNullable<PresetOption['warning']>) => string
 }
 
 /** Complete props derived from the conversation slot, injected hooks, and locale. */
@@ -75,7 +77,7 @@ export type PermissionSelectProps =
   & PropsLocale<typeof PERMISSION_ACCESS_NS>
 
 export function PermissionSelect({
-  locked, select, usePermissionCatalog, useProjection, t,
+  locked, select, resolveText, usePermissionCatalog, useProjection, t,
 }: PermissionSelectProps) {
   const selection = useProjection('permissions')
   const catalog = usePermissionCatalog(state => state.value)
@@ -151,9 +153,10 @@ export function PermissionSelect({
   const confirmationTitle = confirmation === AUTO_REVIEW
     ? t('auto.confirm.title')
     : t('confirm.title')
+  const warning = catalog.options.find(option => option.value === confirmation)?.warning
   const confirmationDescription = confirmation === AUTO_REVIEW
     ? t('auto.confirm.description')
-    : t('confirm.description')
+    : warning === undefined ? t('confirm.description') : resolveText(warning)
   const confirmationAcknowledge = confirmation === AUTO_REVIEW
     ? t('auto.confirm.acknowledge')
     : t('confirm.acknowledge')
@@ -174,9 +177,9 @@ export function PermissionSelect({
         anchor={
           <button
             type="button"
-            className={css.trigger}
+            className={clsx(css.trigger, currentValue === FULL_ACCESS && css.triggerFullAccess)}
             aria-label={t('mode', { name: currentLabel })}
-            title={current === undefined ? undefined : optionDescription(current, t)}
+            title={currentValue === FULL_ACCESS ? t('fullAccess.active') : current === undefined ? undefined : optionDescription(current, t)}
             disabled={locked || busy}
             onClick={() => { setOpen(!open) }}
           >
@@ -190,6 +193,7 @@ export function PermissionSelect({
           </button>
         }
       />
+      {selection.fullAccessEnded === true && <span className={css.ended} role="status">{t('fullAccess.ended')}</span>}
       {confirmation !== null && (
         <RiskConfirmation
           open

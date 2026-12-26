@@ -18,6 +18,7 @@ import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepsee
 const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with `grep -n` in order to find the line numbers of what you are looking for.</NOTE>'
 const LOST_PREFIX_MESSAGE = '<response clipped><NOTE>The beginning of this command output was dropped by the terminal scrollback limit. The following text is the earliest retained output.</NOTE>\n'
 const SHELL_RESET_MESSAGE = 'The persistent bash shell was reset; the next bash call starts from the workspace with a fresh current directory and environment.'
+const SHELL_CLOSED_MESSAGE = '[shell closed before the command finished, for example because the permissions of this session changed; the command may not have run]'
 // Status trailer for a command that never reported an exit code; settled
 // commands append `[Command finished with exit code N]` instead (see renderCaptured).
 const TIMEOUT_STATUS_MARKER = '[Command timed out or OOM]'
@@ -28,6 +29,9 @@ const SCROLLBACK_PAGE_LINES = 1_000
 const POLL_INTERVAL_MS = 25
 
 const DEFAULT_DESCRIPTION = 'Run commands in a persistent bash shell. State, including the current directory and exported environment variables, persists across calls for this agent.'
+
+/** What the terminal service answers for a shell that is closed or closing. */
+const CLOSED_CODES: ReadonlySet<string> = new Set(['NO_SESSION', 'SESSION_CLOSING'])
 
 interface ResolvedConfig {
   backendType: string
@@ -434,7 +438,14 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
       if (owner === undefined) throw new ToolContextUnavailableError('bash requires an owning agent session')
       return serialized(owner, async () => {
         if (exec.signal.aborted) return '' // ToolRuntime publishes ABORTED after settlement.
-        return executeCommand(ctx, shells, owner, args.command, config, exec.signal)
+        try {
+          return await executeCommand(ctx, shells, owner, args.command, config, exec.signal)
+        } catch (error: unknown) {
+          // Somebody else closed the shell. Forget it, so that the next call starts a new one.
+          if (!(error instanceof TerminalError) || !CLOSED_CODES.has(error.code)) throw error
+          await shells.reset(owner, 'persistent bash shell closed')
+          return `${SHELL_CLOSED_MESSAGE}\n${SHELL_RESET_MESSAGE}`
+        }
       })
     },
     presentCall: args => ({ card: 'terminal', title: args.command }),

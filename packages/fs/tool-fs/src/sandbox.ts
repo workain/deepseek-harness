@@ -140,6 +140,6 @@ export class FsSandboxController {
     // A FS_SANDBOX_DENIED only arises under a confining backend, whose tool
     // path always resolves a policy before mutation.
     const mode = (policy as SandboxExecutionPolicy).mode
-    return new FsError(`${sandboxDenialMarker(mode)}\n${escalationHintMarker('operation')}`, 'FS_SANDBOX_DENIED', { cause: error })
+    return new FsError(`${sandboxDenialMarker(mode)}\n${escalationHintMarker('operation', mode)}`, 'FS_SANDBOX_DENIED', { cause: error })
   }
 }

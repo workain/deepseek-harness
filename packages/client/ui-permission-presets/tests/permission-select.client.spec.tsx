@@ -50,6 +50,7 @@ function setup(options: {
     useProjection,
     usePermissionCatalog: bindSnapshotSelector(catalog),
     select,
+    resolveText: (text: { en: string; zh?: string }) => text.zh ?? text.en,
     t,
   } as unknown as PermissionSelectProps
   const view = render(<PermissionSelect {...props} />)
@@ -237,5 +238,31 @@ describe('PermissionSelect', () => {
     expect(trigger().textContent).toBe('Custom')
     act(() => { selection.set({ value: { currentValue: 'workspace-write' } }) })
     expect(trigger().textContent).toBe('工作区内修改')
+  })
+
+  it('warns with the text of the Host before full access when it sent one', () => {
+    const { select } = setup({ catalog: { ...CATALOG, options: CATALOG.options.map(option => option.value === 'danger-full-access'
+      ? { ...option, warning: { en: 'Host warning', zh: 'Host 的警告' } } : option) } })
+    fireEvent.click(trigger())
+    fireEvent.click(screen.getByRole('menuitem', { name: '完全权限' }))
+    expect(screen.getByText('Host 的警告')).toBeTruthy()
+    expect(screen.queryByText(accessZh['confirm.description'])).toBeNull()
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('marks a session with full access, also for somebody who may not choose it', () => {
+    const others = CATALOG.options.filter(option => option.value !== 'danger-full-access')
+    setup({ selection: { currentValue: 'danger-full-access' }, catalog: { ...CATALOG, options: others } })
+    expect(trigger().textContent).toBe('完全权限')
+    expect(trigger().title).toBe(accessZh['fullAccess.active'])
+    expect(screen.queryByRole('status')).toBeNull()
+    cleanup()
+    setup()
+    expect(trigger().title).not.toBe(accessZh['fullAccess.active'])
+  })
+
+  it('says that the Host ended full access', () => {
+    setup({ selection: { currentValue: 'workspace-write', fullAccessEnded: true } })
+    expect(screen.getByRole('status').textContent).toBe(accessZh['fullAccess.ended'])
   })
 })

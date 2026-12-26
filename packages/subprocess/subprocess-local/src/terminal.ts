@@ -340,28 +340,42 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     return this.survivors(this.unionMembers(survivors, this.descendants(observed)), observed)
   }
 
-  private async stopShell(): Promise<void> {
-    if (this.platform === 'win32') {
-      await this.stopShellWindows()
-      return
+  private signalShell(signal: 'SIGTERM' | 'SIGSTOP' | 'SIGKILL'): void {
+    if (this.exited) return
+    try {
+      this.terminal.kill(signal)
+    } catch (_topLevelAlreadyExited) {
+      // The exit callback is authoritative.
+    }
+  }
+
+  private async waitForShellExit(): Promise<void> {
+    if (!this.exited) await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+  }
+
+  /**
+   * End a POSIX shell and what it started. A shell that ignores TERM, as an interactive one does, or that starts processes
+   * faster than they are ended, is suspended first: it can then start nothing between the last scan and its KILL.
+   */
+  private async stopShellAndDescendants(): Promise<void> {
+    let survivors = await this.stopDescendants()
+    if (survivors.length === 0) {
+      this.signalShell('SIGTERM')
+      await this.waitForShellExit()
     }
     if (!this.exited) {
-      try {
-        this.terminal.kill('SIGTERM')
-      } catch (_topLevelAlreadyExitedDuringTerm) {
-        // The exit callback is authoritative.
-      }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      this.signalShell('SIGSTOP')
+      survivors = await this.stopDescendants()
     }
-    if (!this.exited) {
-      try {
-        this.terminal.kill('SIGKILL')
-      } catch (_topLevelAlreadyExitedDuringKill) {
-        // The exit callback is authoritative.
-      }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
-    }
+    this.assertNoSurvivors(survivors)
+    this.signalShell('SIGKILL')
+    await this.waitForShellExit()
     if (!this.exited) throw new Error(`terminal cleanup failed; surviving pid: ${this.pid}`)
+  }
+
+  private assertNoSurvivors(survivors: ProcessIdentity[]): void {
+    if (survivors.length === 0) return
+    throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
   }
 
   private async stopShellWindows(): Promise<void> {
@@ -414,15 +428,13 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       }
       return
     }
-    let survivors = await this.stopDescendants()
-    if (survivors.length > 0) {
-      throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
+    if (this.platform === 'win32') {
+      this.assertNoSurvivors(await this.stopDescendants())
+      await this.stopShellWindows()
+    } else {
+      await this.stopShellAndDescendants()
     }
-    await this.stopShell()
-    survivors = await this.stopDescendants()
-    if (survivors.length > 0) {
-      throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
-    }
+    this.assertNoSurvivors(await this.stopDescendants())
     this.settleExitIfGone()
     this.dataDisposable.dispose()
     this.exitDisposable.dispose()

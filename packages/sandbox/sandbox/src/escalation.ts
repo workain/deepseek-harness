@@ -19,7 +19,7 @@
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { unansweredRequestGuidance } from '@deepseek-ai/dsh-launch-environment'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { admittedSandboxMode, fullAccessAvailable } from './full-access.ts'
+import { admittedSandboxMode, fullAccessAvailable, fullAccessHasPeople } from './full-access.ts'
 import { escalationDisplayReason } from './locales.ts'
 import type { SandboxMode } from './index.ts'
 
@@ -118,12 +118,23 @@ export function sandboxDenialMarker(mode: SandboxMode): string {
  * The same-turn escalation hint that rides a denial when the composition
  * advertises the escalation fields — the nudge lives at the decision point so
  * the sanctioned retry does not depend on the model recalling the tool
- * description.
+ * description. On a Host launched for an organization nobody can approve a
+ * wider mode, so the line says that instead.
  * @param subject - the family's noun for the denied action (`command` for
  *   bash, `operation` for a filesystem mutation).
+ * @param mode - the mode the denied call ran under.
  * @returns the hint line, exactly as the model sees it.
  */
-export function escalationHintMarker(subject: string): string {
+export function escalationHintMarker(subject: string, mode: SandboxMode): string {
+  if (!fullAccessAvailable()) {
+    const writable = mode === 'read-only'
+      ? 'this session may not write files'
+      : 'this session may write only in its workspace folder, in the additional writable directories its file policy names, and in temporary directories'
+    const person = fullAccessHasPeople()
+      ? ' If the task needs more, say so in the chat: a person who is allowed to can turn full access on for this session.'
+      : ''
+    return `[sandbox: ${writable}. Nobody can approve a wider mode for this ${subject}, so do not retry it with sandbox_permissions.${person}]`
+  }
   return `[sandbox: escalation available — retry this exact ${subject} once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]`
 }
 

@@ -34,7 +34,7 @@ function sandboxNotes(sandbox: ShellSandboxInfo | undefined, escalationModes: re
   }
   if (sandbox?.denied) {
     const notes = [sandboxDenialMarker(sandbox.mode)]
-    if (escalationModes.length > 0) notes.push(escalationHintMarker('command'))
+    if (escalationModes.length > 0) notes.push(escalationHintMarker('command', sandbox.mode))
     return notes
   }
   return []
