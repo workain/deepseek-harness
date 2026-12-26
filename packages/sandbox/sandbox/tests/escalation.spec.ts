@@ -74,8 +74,8 @@ describe('the model-facing markers', () => {
   })
 
   it('the hint marker names the family subject', () => {
-    expect(escalationHintMarker('command')).toContain('retry this exact command once with sandbox_permissions')
-    expect(escalationHintMarker('operation')).toContain('retry this exact operation once with sandbox_permissions')
+    expect(escalationHintMarker('command', 'workspace-write')).toContain('retry this exact command once with sandbox_permissions')
+    expect(escalationHintMarker('operation', 'workspace-write')).toContain('retry this exact operation once with sandbox_permissions')
   })
 })
 

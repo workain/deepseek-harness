@@ -28,7 +28,7 @@ import { z as zod } from 'zod'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { SandboxInvalidRootError, admittedSandboxMode } from '@deepseek-ai/dsh-sandbox'
-import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import type { FullAccessGrant, SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -119,12 +119,22 @@ export interface SandboxPolicyRequest {
   mode?: SandboxMode
 }
 
-/** The sandbox-mode projection's state schema (state equals the public shape). */
-const sandboxModeStateSchema = zod.union([
-  zod.literal('read-only'),
-  zod.literal('workspace-write'),
-  zod.literal('danger-full-access'),
-]).nullable()
+/** The last `sandbox/mode` event: the mode, and who turned full access on. */
+interface SandboxModeState {
+  readonly mode: SandboxMode
+  readonly grant: FullAccessGrant | null
+}
+
+const sandboxModeStateSchema = zod.object({
+  mode: zod.union([
+    zod.literal('read-only'),
+    zod.literal('workspace-write'),
+    zod.literal('danger-full-access'),
+  ]),
+  grant: zod.object({
+    subjectId: zod.string(), displayName: zod.string().optional(), sessionId: zod.string(),
+  }).nullable(),
+}).nullable() as zod.ZodType<SandboxModeState | null>
 
 /**
  * The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment
@@ -154,7 +164,7 @@ export class SandboxPolicyService extends Service {
   private readonly writableRootRegistrations = new WeakMap<Session, Map<symbol, string>>()
   /** Live replacements of each Session's `workspace-write` root; the newest registration applies. */
   private readonly workspaceRootConfinements = new WeakMap<Session, Map<symbol, string>>()
-  private sandboxModeProjectionHandle!: ProjectionHandle<SandboxMode | null>
+  private sandboxModeProjectionHandle!: ProjectionHandle<SandboxModeState | null>
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sandboxPolicy')
@@ -175,10 +185,10 @@ export class SandboxPolicyService extends Service {
     const ctx = this.ctx
     this.sandboxModeProjectionHandle = await ctx.sessionProjections.register({
       key: 'sandboxMode',
-      stateVersion: 1,
+      stateVersion: 2,
       stateSchema: sandboxModeStateSchema,
       init: () => null,
-      apply: (state, event) => (event.type === 'sandbox/mode' ? event.data.mode : state),
+      apply: (state, event) => (event.type === 'sandbox/mode' ? { mode: event.data.mode, grant: event.data.grant ?? null } : state),
     })
 
     ctx.inject(['systemPrompt'], (scope: Context) => {
@@ -199,8 +209,9 @@ export class SandboxPolicyService extends Service {
    * Resolve the complete policy for one capability call. An approved explicit
    * mode outranks the session's last `sandbox/mode` event, which outranks the
    * deployment default. On a Host that belongs to an organization none of them
-   * yields `danger-full-access`: `workspace-write` applies instead, also for a
-   * log written before that rule. A confined root, else the session cwd, is its workspace-write boundary; the
+   * yields `danger-full-access`, except in a session where a listed person turned
+   * it on: `workspace-write` applies instead, also for a log written before that
+   * rule. A confined root, else the session cwd, is its workspace-write boundary; the
    * configured root is the fallback for agentless calls and sessions without a
    * cwd. Configured extra roots and this Session's active registrations are
    * snapshotted together; existing operations and processes keep their policy.
@@ -218,7 +229,7 @@ export class SandboxPolicyService extends Service {
     return {
       mode: request.mode === undefined
         ? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode
-        : admittedSandboxMode(request.mode),
+        : this.admitted(request.mode, session),
       workspaceRoot: this.sessionWorkspaceRoot(session),
       ...additionalWritableRoots === undefined ? {} : { additionalWritableRoots },
       ...session === undefined ? {} : { sessionId: session.id },
@@ -308,7 +319,22 @@ export class SandboxPolicyService extends Service {
    */
   overrideOf(session: Session): SandboxMode | undefined {
     const logged = this.sandboxModeProjectionHandle.stateOf(session)
-    return logged === null ? undefined : admittedSandboxMode(logged)
+    return logged === null ? undefined : admittedSandboxMode(logged.mode, logged.grant, session.id)
+  }
+
+  /**
+   * Who turned full access on in a session, for passing the mode on to its child.
+   * @param session - session whose log is read.
+   * @returns the grant while it applies; `undefined` otherwise, and on a Host where the mode needs none.
+   */
+  grantOf(session: Session): FullAccessGrant | undefined {
+    const logged = this.sandboxModeProjectionHandle.stateOf(session)
+    return logged?.grant != null && this.overrideOf(session) === 'danger-full-access' ? logged.grant : undefined
+  }
+
+  /** One call's explicit mode; full access only in a session that has it. */
+  private admitted(mode: SandboxMode, session: Session | undefined): SandboxMode {
+    return session !== undefined && mode === 'danger-full-access' && this.overrideOf(session) === mode ? mode : admittedSandboxMode(mode)
   }
 }
 

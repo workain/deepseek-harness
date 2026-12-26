@@ -75,11 +75,12 @@ const REFUSED: ReadonlySet<number> = new Set([403, 404, 409])
  * @param key - this launch's key.
  * @param body - the exact text that is sent.
  * @param seconds - Unix seconds.
+ * @param prefix - what the signature is for; one made for another purpose is refused.
  * @returns the value of {@link VIEW_AUTH_HEADER}.
  */
-export function signQuestion(key: HostKey, body: string, seconds: number): string {
+export function signQuestion(key: HostKey, body: string, seconds: number, prefix = QUESTION_PREFIX): string {
   const ws = Number(key.organizationId)
-  const message = `${QUESTION_PREFIX}${ws}\n${key.generation}\n${seconds}\n${createHash('sha256').update(body).digest('hex')}`
+  const message = `${prefix}${ws}\n${key.generation}\n${seconds}\n${createHash('sha256').update(body).digest('hex')}`
   return `v1.${ws}.${key.generation}.${seconds}.${createHmac('sha256', key.key).update(message).digest('base64url')}`
 }
 
@@ -87,12 +88,13 @@ export function signQuestion(key: HostKey, body: string, seconds: number): strin
  * Read a yes that this launch's key signed.
  * @param key - this launch's key.
  * @param text - the `yes` of the answer.
+ * @param prefix - what the yes must have been signed for.
  * @returns its payload, not yet compared with any question; `undefined` when the signature is not valid.
  */
-export function openYes(key: HostKey, text: string): unknown {
+export function openYes(key: HostKey, text: string, prefix = YES_PREFIX): unknown {
   const [version, segment = '', mac = '', ...more] = text.split('.')
   if (version !== 'v1' || more.length > 0) return undefined
-  const expected = Buffer.from(createHmac('sha256', key.key).update(YES_PREFIX + segment).digest('base64url'))
+  const expected = Buffer.from(createHmac('sha256', key.key).update(prefix + segment).digest('base64url'))
   const given = Buffer.from(mac)
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined
   return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'))

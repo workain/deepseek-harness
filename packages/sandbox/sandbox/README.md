@@ -92,12 +92,16 @@ This section explains the design decisions behind the contract and points at the
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `SandboxProvider` service, mode/enforcement/policy types, fail-closed error |
 | [`src/escalation.ts`](src/escalation.ts) | Escalation vocabulary: wider-mode ladder, argument validation, denial and hint markers, approval choreography |
-| [`src/full-access.ts`](src/full-access.ts) | Whether this Host allows `danger-full-access`, and the mode that applies when it does not |
+| [`src/full-access.ts`](src/full-access.ts) | Whether this Host allows `danger-full-access`, who may turn it on when it does not, and the mode that applies otherwise |
 | [`src/roots.ts`](src/roots.ts) | Shared workspace/extra-root validation and backend-specific temporary-area derivation |
 
 ### Escalation choreography
 
 The ladder is a closed table — `read-only` may escalate to `workspace-write` or `danger-full-access`, `workspace-write` only to `danger-full-access` — checked at execution, never baked into a tool schema, whose enum stays the closed target vocabulary. [`approveEscalation`](src/escalation.ts) returns the current mode without approval when it is repeated, rejects narrower or unsupported targets, and requests approval for wider modes. Callers validate the `sandbox_permissions`/`justification` pairing first. On a Host launched for an organization `danger-full-access` is no target: [`approveEscalation`](src/escalation.ts) refuses it at once with `SANDBOX_ESCALATION_UNAVAILABLE` and asks nobody.
+
+### Full access on a Host launched for an organization
+
+The launch variable `WORKAIN_FULL_ACCESS_LIST` is the absolute path of a JSON file with `"version": 1` and `"fullAccess": { "people": ["<id>"], "warning": { "en": "..." } }`. It is latched at load; the file is read again when it changes. Without the variable, the file or the field, and with anything malformed, nobody is listed. A listed person alone starts nothing: each start is confirmed by `ctx.fullAccessAuthority`, which records it first, and confirmations live only in this process. [dsh-permission-presets](../../interaction/permission-presets/README.md) does the switching.
 
 ### Writable roots
 
