@@ -692,6 +692,27 @@ describe('an own empty session whose stored state is of an earlier version', () 
     expect(await search(), 'the state stored since then goes before the one read from the log').toEqual([])
   })
 
+  it('is reached by the next search when the first one met only logs that cannot be read', async () => {
+    let test = await host()
+    const mine = (await test.create(MEMBER)).sessionId
+    await later()
+    const damaged: SessionId[] = []
+    for (let index = 0; index < OrgScope.UNKNOWN_SESSIONS_READ; index += 1) damaged.push((await test.create(ADMIN)).sessionId)
+    test = await test.restart([mine, ...damaged])
+    for (const id of damaged) test.unreadable.add(id)
+    const search = () => test.ctx.blankSessionPolicy.own(MEMBER, test.workspace.sessionIds, undefined, false)
+    const warnings = () => test.warn.mock.calls.filter(([text]) => String(text).includes('cannot be read')).length
+
+    expect(await search()).toEqual([])
+    expect(new Set(test.opened)).toEqual(new Set(damaged))
+    expect(warnings()).toBe(damaged.length)
+
+    test.opened.length = 0
+    expect(await search(), 'the damaged ones take no place any more').toEqual([mine])
+    expect(new Set(test.opened), 'and are not read again').toEqual(new Set([mine]))
+    expect(warnings(), 'nor named again').toBe(damaged.length)
+  })
+
   it('is searched for in a limited number of logs, the newest first, and none is read twice', async () => {
     let test = await host()
     const older = [(await test.create(ADMIN)).sessionId, (await test.create(ADMIN)).sessionId]
