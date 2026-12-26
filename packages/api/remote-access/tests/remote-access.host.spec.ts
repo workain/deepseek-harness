@@ -55,12 +55,12 @@ const DESK: RemoteAccessResourceOf<'test-desk'> = { kind: 'test-desk', id: 'd1' 
 const READER: RemoteAccessRole<'global'> = {
   name: 'test:reader',
   resource: 'global',
-  actions: ['notes/read', 'notes/rooms', 'notes/roomsAtOnce', 'notes/write', 'event:notes/changed'],
+  actions: ['notes/read', 'notes/rooms', 'notes/write', 'event:notes/changed'],
 }
 const SHELF_READER: RemoteAccessRole<'test-shelf'> = {
   name: 'test:shelf-reader',
   resource: 'test-shelf',
-  actions: ['notes/rooms', 'notes/roomsAtOnce', 'notes/read', 'event:notes/changed'],
+  actions: ['notes/rooms', 'notes/read', 'event:notes/changed'],
 }
 const SHELF_WRITER: RemoteAccessRole<'test-shelf'> = { name: 'test:shelf-writer', resource: 'test-shelf', actions: ['notes/write'] }
 const DESK_WRITER: RemoteAccessRole<'test-desk'> = { name: 'test:desk-writer', resource: 'test-desk', actions: ['notes/write'] }
@@ -331,7 +331,12 @@ describe('RemoteAccessService.decide', () => {
     await expect(call(ctx, OWNER, 'roomsAtOnce')).resolves.toEqual(['r1', 'r2'])
     const policy = new GuestPolicy()
     access.registerPolicy('test-guest', policy)
-    policy.hold(GUEST, { role: READER, resource: GLOBAL }, { role: SHELF_READER, resource: ROOM })
+    const actions = ['notes/roomsAtOnce'] as const
+    policy.hold(
+      GUEST,
+      { role: { name: 'test:lister', resource: 'global', actions }, resource: GLOBAL },
+      { role: { name: 'test:shelf-lister', resource: 'test-shelf', actions }, resource: ROOM },
+    )
     policy.bindings.mockClear()
     await expect(call(ctx, GUEST, 'roomsAtOnce')).resolves.toEqual(['r1'])
     // One for the call itself, one for the list.

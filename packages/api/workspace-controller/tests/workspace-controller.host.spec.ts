@@ -588,12 +588,17 @@ describe('WorkspaceController follow', () => {
     expect(withSession.value.items.map(item => item.sessionIds)).toEqual([[], [session.id], []])
 
     // A report without a change for this caller sends nothing: the next frame is the next change.
-    ctx.remoteAccess.invalidate()
-    await controller.unpinSession({ sessionId: session.id })
-    await expect(nextFrame(iterator)).resolves.toEqual({ type: 'pinned', pinnedSessionIds: [] })
-    ctx.remoteAccess.invalidate()
-    await controller.archiveSession({ sessionId: session.id })
-    await expect(nextFrame(iterator)).resolves.toEqual({ type: 'archived', archivedSessionIds: [session.id] })
+    const afterReport = async (change: () => Promise<unknown>): Promise<WorkspaceFollowFrame> => {
+      const next = nextFrame(iterator)
+      ctx.remoteAccess.invalidate()
+      await new Promise((resolve) => { setImmediate(resolve) }) // the stream has read the report by then
+      await change()
+      return next
+    }
+    await expect(afterReport(() => controller.unpinSession({ sessionId: session.id }))).resolves
+      .toEqual({ type: 'pinned', pinnedSessionIds: [] })
+    await expect(afterReport(() => controller.archiveSession({ sessionId: session.id }))).resolves
+      .toEqual({ type: 'archived', archivedSessionIds: [session.id] })
 
     // Withdrawn access takes the Workspace away at once.
     workspaces = [first, third]
