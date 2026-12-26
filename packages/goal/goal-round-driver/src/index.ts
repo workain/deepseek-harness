@@ -63,9 +63,13 @@ interface DriverState {
  */
 const RIGHTS_MISSING = 'GOAL_RIGHTS_MISSING'
 
-/** Whether an event records such a refusal, of a tool called directly or from `run_code`. */
+/**
+ * Whether an event records such a refusal, of a tool called directly or from `run_code`. A result that replaces an
+ * older one, for example a shortened copy, is no new refusal.
+ */
 function isRightsRefusal(event: SessionEvent): boolean {
-  return (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') && event.data.error?.code === RIGHTS_MISSING
+  return ((event.type === 'tool/result' && event.surfaceOp === 'append') || event.type === 'tool/ptc-dispatch')
+    && event.data.error?.code === RIGHTS_MISSING
 }
 
 /**

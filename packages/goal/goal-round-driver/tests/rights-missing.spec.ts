@@ -43,6 +43,19 @@ it.each(['before', 'after'] as const)('does not stop a goal set %s the refusal i
   expect(goal.ctx.goals.get(goal.agent)?.objective).toBe('finish something else')
 })
 
+it('does not take a shortened copy of an old refusal for a new one', async () => {
+  let refusal: ReturnType<typeof ENDED.rightsResult>
+  const goal = await drive([
+    (session, agent) => {
+      refusal = ENDED.rightsResult(session)
+      goal.ctx.goals.clear(agent, goalRef(goal))
+      goal.ctx.goals.create(agent, { objective: 'finish something else', maxGoalRounds: 2 })
+    },
+    (session) => { ENDED.rightsResult(session, refusal) },
+  ])
+  expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
+})
+
 it('does not count a refusal in a turn that is no round of the goal', async () => {
   const goal = await drive([
     (_session, agent) => { agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Publish it.' }], source: { kind: 'user' } })) },

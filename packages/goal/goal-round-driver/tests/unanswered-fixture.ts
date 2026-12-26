@@ -5,8 +5,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import GoalService, { type GoalRef } from '@deepseek-ai/dsh-goal'
-import { createUserMessage, LlmAdapter, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { createToolResultMessage, createUserMessage, LlmAdapter, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { SessionId, type Session, type SessionSeq } from '@deepseek-ai/dsh-session'
 import ApprovalService, { ApprovalRequestId, MEMBER_ANSWERED_TOOL, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as goalRoundDriver from '../src/index.ts'
 
@@ -53,6 +53,11 @@ export const ENDED = {
     rootCallId: ToolCallId('root'), parentCallId: ToolCallId('root'), subCallId: ToolCallId('sub'), name: 'publish', arguments: {},
     isError: true, error: { name: 'HarnessError', code }, content: [{ type: 'text', text: 'Error: GOAL_RIGHTS_MISSING' }],
   }),
+  /** The same refusal of a tool the model called itself; with `of`, a shortened copy in the place of an older result. */
+  rightsResult: (session: Session, of?: SessionSeq) => session.append('tool/result', {
+    turn: 1, step: 1, error: { name: 'HarnessError', code: 'GOAL_RIGHTS_MISSING' },
+    message: createToolResultMessage({ callId: ToolCallId('publish'), content: [{ type: 'text', text: 'Error: no rights' }], isError: true }),
+  }, of === undefined ? { surfaceOp: 'append' } : { surfaceOp: { op: 'replace', startSeq: of, endSeq: of }, sourceEventSeqs: [of] }).seq,
   answered: (_session: Session, agent: Agent) => agent.steer(answer()),
   answeredNext: (_session: Session, agent: Agent) => { agent.followup(answer()) },
   /** A message no person wrote, in this turn or as the next one. */

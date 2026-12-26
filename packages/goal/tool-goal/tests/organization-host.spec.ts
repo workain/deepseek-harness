@@ -11,10 +11,11 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import GoalService, { GoalId } from '@deepseek-ai/dsh-goal'
 import * as goalRoundDriver from '@deepseek-ai/dsh-goal-round-driver'
-import { createUserMessage, LlmAdapter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError, LlmAdapter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import * as askUser from '@deepseek-ai/dsh-tool-ask-user'
 import * as toolGoal from '@deepseek-ai/dsh-tool-goal'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 
 type Reply = string | { name: string; arguments: Record<string, unknown> }
@@ -115,6 +116,21 @@ it('replaces a goal from an older build when a person asks in ordinary words', a
   // The round stands on the turn of the person's request and on nothing of the old goal.
   expect(rounds()).toEqual([expect.objectContaining({ round: 1, setBy: [{ sessionId: 'older', turn: 1 }] })])
   expect(rounds()[0]).not.toHaveProperty('settersUnknown')
+})
+
+it('stops the goal of a person after the round in which a tool refused for missing rights', async () => {
+  const { ctx, agent, say, rounds } = await olderGoal([
+    () => ({ name: 'create_goal', arguments: { objective: 'publish the build', max_goal_rounds: 5 } }), () => 'Set.',
+    () => ({ name: 'publish', arguments: {} }), () => 'It was refused.',
+  ])
+  ctx.tools.register(defineTool({
+    name: 'publish', description: 'Publish.', parameters: {},
+    output: { schema: { type: 'string' }, render: () => [] },
+    execute: () => Promise.reject(new HarnessError('no rights', 'GOAL_RIGHTS_MISSING')),
+  }))
+  say({ kind: 'user', rpcId: 'rpc-1', principal: alice })
+  await vi.waitFor(() => { expect(ctx.goals.get(agent)?.blockedReason?.code).toBe('rights-missing') })
+  expect(rounds()).toHaveLength(1)
 })
 
 it.each([
