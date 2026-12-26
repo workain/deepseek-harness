@@ -51,7 +51,7 @@ it('does not take a shortened copy of an old refusal for a new one', async () =>
       goal.ctx.goals.clear(agent, goalRef(goal))
       goal.ctx.goals.create(agent, { objective: 'finish something else', maxGoalRounds: 2 })
     },
-    (session) => { ENDED.rightsResult(session, refusal) },
+    (session) => { ENDED.shortened(session, refusal) },
   ])
   expect(await goal.settled()).toEqual({ rounds: 2, code: 'round-limit' })
 })
