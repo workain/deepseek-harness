@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/goal/tool-goal/README.md
 /:
-  en: 1965bb8d690c2163
-  zh: ccbb80e24190cb70
+  en: 15fa8bb30a9994b7
+  zh: ce708d9ec953cc2c
 /deepseek-ai-dsh-tool-goal:
   en: 942b1a25c527fe81
   zh: f688d651470c7c5a
 /deepseek-ai-dsh-tool-goal/summary:
-  en: e949bc54b6e81b98
-  zh: 728896898f55353f
+  en: 79081d0e6f0f8d4c
+  zh: 217f9ac78375fc01
 /deepseek-ai-dsh-tool-goal/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,11 +18,14 @@
   en: 0a5939086aa67be0
   zh: c97e18432e623631
 /deepseek-ai-dsh-tool-goal/use-this-package/tools:
-  en: 360a780ed56b0161
-  zh: d5c0f14510d5b299
+  en: 8cdc2a8d20011991
+  zh: aab8eb7c71e77b8f
+/deepseek-ai-dsh-tool-goal/use-this-package/wait-without-using-rounds:
+  en: 419e88ed3ec48a8b
+  zh: fc4f0b41d7d47ccb
 /deepseek-ai-dsh-tool-goal/use-this-package/configure-it:
-  en: e3f5e8d634a488b7
-  zh: 04dcf916aa2114d2
+  en: 52d7eb62eb71b8f2
+  zh: 72134b0e7ea7b5b1
 /deepseek-ai-dsh-tool-goal/use-this-package/authority-rules:
   en: 07c8faec67b981b0
   zh: f54b7d608945a158
@@ -33,11 +36,11 @@
   en: 3e0735d353de2137
   zh: 58b6fede85818840
 /deepseek-ai-dsh-tool-goal/understand-the-implementation/source-map:
-  en: 4d5c648787409868
-  zh: b4938bfe660f18aa
+  en: 883ac93653f42ca6
+  zh: 098f5adbeb8da2c8
 /deepseek-ai-dsh-tool-goal/understand-the-implementation/tool-output:
-  en: 79e54f40e0bfbe2b
-  zh: 895f7ba22749bc07
+  en: ad730c31cd0eb0ff
+  zh: d23406a216f404b7
 /deepseek-ai-dsh-tool-goal/further-exploration:
   en: 870f9cbbc201e7f1
   zh: 6fa3e87efd10940b
@@ -63,8 +66,8 @@
   en: cadc497841430a21
   zh: af4cc374d7d16917
 /deepseek-ai-dsh-tool-goal/model-experience/tool-schemas-and-results/what-the-model-sees:
-  en: a935557ea8afce8e
-  zh: 3e2b8208d0a22672
+  en: db32551f45ac88e0
+  zh: 44c459572b4681ca
 /deepseek-ai-dsh-tool-goal/model-experience/tool-schemas-and-results/token-effect:
   en: 636b06a2958786bd
   zh: 4bb09f24ef382b3b
@@ -72,8 +75,8 @@
   en: c2d2e98ce08fb40e
   zh: 54d278190a1a9ed5
 /deepseek-ai-dsh-tool-goal/known-limitations-and-deferred-work:
-  en: c9b0f788467a5062
-  zh: 1a94e89fbb2e1e41
+  en: a4d6722ff423ab9f
+  zh: 392298bbd115f428
 /deepseek-ai-dsh-tool-goal/known-limitations-and-deferred-work/dev-note:
   en: 47101daa04549489
   zh: 1a3babd48193c068

@@ -220,7 +220,7 @@ describe('GoalBar', () => {
 
   it.each([
     ['round-limit', '轮次已用完。'],
-    ['rights-missing', '不知道是谁设置了此目标，因此它没有任何权限。'],
+    ['rights-missing', '工具拒绝了操作：此目标没有权限。'],
     ['model-reported', 'the message of the agent'],
   ])('blocked goal: shows why it stopped (%s) and one labelled action to go on', (code, text) => {
     const actions = makeActions()

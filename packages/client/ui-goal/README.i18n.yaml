@@ -15,8 +15,11 @@
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-client-ui-goal/use-this-package:
-  en: 796ed31dda615e5a
-  zh: b797d7bd3d3f34bc
+  en: c858296856b85195
+  zh: eb140451d02ec21f
+/deepseek-ai-dsh-client-ui-goal/use-this-package/why-a-goal-stopped-and-how-it-goes-on:
+  en: 8a3632ccedecce30
+  zh: cf7394e73f9a2967
 /deepseek-ai-dsh-client-ui-goal/use-this-package/the-command-input-bubble:
   en: 05f0360b6c6dd3e9
   zh: d14c3f15dc4cea5b
@@ -30,14 +33,14 @@
   en: 591a317a4f0af7d9
   zh: b1665ca4f6fb811e
 /deepseek-ai-dsh-client-ui-goal/model-experience:
-  en: 53ca3b1f16b1ef44
-  zh: 39254d4076e3723d
+  en: ca007abf92e62523
+  zh: 504fd8bd31de1638
 /deepseek-ai-dsh-client-ui-goal/model-experience/kv-cache-effect:
   en: 68c9a2a057acb6cf
   zh: baba87876e432666
 /deepseek-ai-dsh-client-ui-goal/known-limitations-and-deferred-work:
-  en: 7b69fe29ac31722e
-  zh: eef4e78fa12b4ff3
+  en: e2b8de140d1261a2
+  zh: 132f31988eba6460
 /deepseek-ai-dsh-client-ui-goal/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98
