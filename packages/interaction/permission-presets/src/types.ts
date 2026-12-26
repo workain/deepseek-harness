@@ -17,6 +17,8 @@ export interface PresetOption {
   name: string
   /** One user-facing sentence on what the value means; omitted when not configured. */
   description?: string
+  /** What to warn of before this value is chosen, by language; omitted when the Host has no text of its own for it. */
+  warning?: { readonly en: string; readonly [locale: string]: string }
 }
 
 /**
@@ -24,7 +26,7 @@ export interface PresetOption {
  * deliberately separate from Session history.
  */
 export interface PermissionCatalog {
-  /** Every currently selectable preset, in contribution order. */
+  /** Every preset the caller may select now, in contribution order. */
   options: PresetOption[]
   /** Configured presets eligible as defaults for future sessions. */
   defaultOptions: PresetOption[]
@@ -36,6 +38,8 @@ export interface PermissionCatalog {
 export interface PermissionSelection {
   /** The effective current value: a configured preset key, `auto`, or `custom`. */
   currentValue: string
+  /** The Host ended full access here: it was not, or no longer, confirmed for this session. Absent after the next switch. */
+  fullAccessEnded?: true
 }
 
 declare module '@deepseek-ai/cordis' {

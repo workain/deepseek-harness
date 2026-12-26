@@ -46,6 +46,10 @@ Being admitted opens nothing. `ctx.workainViews` asks harness-control about one 
 
 `workain-org-scope` decides what a view may read. The service is absent when `hcUrl` or the key file is missing.
 
+## Full access
+
+`ctx.fullAccessAuthority` asks harness-control before a session starts with full access, by its contract `docs/full-access-api.md`: a person turned the mode on, such a session is opened again, or a child agent of one starts. harness-control records the start and then says yes. The question and the yes are signed like those about a view, under prefixes of their own; the yes must repeat the question with its random value and name this organization and launch. Anything else, no answer included, means no. Like `ctx.workainViews`, the service is absent when `hcUrl` or the key file is missing, and then nobody can turn the mode on. Who may do it is not decided here; [dsh-sandbox](../../sandbox/sandbox/README.md) reads that list.
+
 ## Service
 
 `ctx.workainIdentity.organizationId` is the organization id from the key file, or `undefined` when the key file is unusable.

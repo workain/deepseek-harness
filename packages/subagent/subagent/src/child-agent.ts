@@ -8,7 +8,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentOptions, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
-import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import type { FullAccessGrant, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
@@ -227,6 +227,8 @@ export interface DelegatedPolicyOverrides {
   readonly permissionPreset: 'auto' | 'danger-full-access' | undefined
   /** The parent session's explicit sandbox-mode override, or `undefined` without one. */
   readonly sandboxMode: SandboxMode | undefined
+  /** Who turned full access on in the parent, where the mode needs a listed person; the child records it as its own. */
+  readonly fullAccessGrant: FullAccessGrant | undefined
   /**
    * `'never'` whenever the approval capability is composed, `undefined`
    * otherwise: a delegated child acts only within the sandbox scope fixed at
@@ -248,9 +250,11 @@ export interface DelegatedPolicyOverrides {
  */
 export function captureDelegatedPolicyOverrides(parent: Agent): DelegatedPolicyOverrides {
   const preset = parent.ctx.get('permissionPresets')?.current(parent.session)
+  const sandboxMode = parent.ctx.get('sandboxPolicy')?.overrideOf(parent.session)
   return {
     permissionPreset: preset === 'auto' || preset === 'danger-full-access' ? preset : undefined,
-    sandboxMode: parent.ctx.get('sandboxPolicy')?.overrideOf(parent.session),
+    sandboxMode,
+    fullAccessGrant: sandboxMode === 'danger-full-access' ? parent.ctx.get('sandboxPolicy')?.grantOf(parent.session) : undefined,
     approvalPolicy: parent.ctx.get('approval') === undefined ? undefined : 'never',
   }
 }
@@ -269,7 +273,11 @@ export function appendDelegatedPolicyOverrides(
   overrides: DelegatedPolicyOverrides,
 ): void {
   if (overrides.sandboxMode !== undefined) {
-    childSession.append('sandbox/mode', { mode: overrides.sandboxMode, source: 'delegation' })
+    const grant = overrides.fullAccessGrant
+    childSession.append('sandbox/mode', {
+      mode: overrides.sandboxMode, source: 'delegation',
+      ...grant === undefined ? {} : { grant: { ...grant, sessionId: childSession.id } },
+    })
   }
   if (overrides.approvalPolicy !== undefined) {
     childSession.append('approval/policy', { policy: overrides.approvalPolicy, source: 'delegation' })

@@ -33,6 +33,18 @@
   cursor: default;
 }
 
+/* Full access has to stand out for everybody who reads or writes here. */
+.triggerFullAccess,
+.triggerFullAccess:disabled {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.ended {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
 .triggerIcon {
   display: inline-flex;
   flex: 0 0 auto;
@@ -92,7 +104,7 @@
    starts squeezing labels; the container is the composer row (InputBar .row —
    anonymous query because CSS modules hash container-names per module). */
 @container (max-width: 460px) {
-  .trigger:has(.triggerIcon) .triggerLabel {
+  .trigger:has(.triggerIcon):not(.triggerFullAccess) .triggerLabel {
     display: none;
   }
 }

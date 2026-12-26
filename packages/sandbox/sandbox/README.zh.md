@@ -92,12 +92,16 @@ kind: "package-reference"
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`SandboxProvider` 服务、模式/强制执行/策略类型、故障关闭错误 |
 | [`src/escalation.ts`](src/escalation.ts) | 升权词汇：更宽模式阶梯、参数校验、拒绝与提示标记、审批编排 |
-| [`src/full-access.ts`](src/full-access.ts) | 本 Host 是否允许 `danger-full-access`，以及不允许时实际适用的模式 |
+| [`src/full-access.ts`](src/full-access.ts) | 本 Host 是否允许 `danger-full-access`，不允许时谁可以开启它，以及其他情况下适用的模式 |
 | [`src/roots.ts`](src/roots.ts) | 共享的工作区和额外根目录验证，以及后端特定的临时区域推导 |
 
 ### 升权编排
 
 阶梯是封闭表——`read-only` 可升权到 `workspace-write` 或 `danger-full-access`，`workspace-write` 只能升权到 `danger-full-access`——在执行时检查，绝不写入工具 schema，schema 的枚举保持封闭的目标词汇。[`approveEscalation`](src/escalation.ts) 在请求重复当前模式时无需审批就返回该模式，拒绝更窄或不支持的目标，并为更宽模式请求审批。调用方先校验 `sandbox_permissions`/`justification` 配对。在为组织启动的 Host 上，`danger-full-access` 不是可用目标：[`approveEscalation`](src/escalation.ts) 立即以 `SANDBOX_ESCALATION_UNAVAILABLE` 拒绝，不会询问任何人。
+
+### 为组织启动的 Host 上的完全访问权限
+
+启动变量 `WORKAIN_FULL_ACCESS_LIST` 是一个 JSON 文件的绝对路径，其中包含 `"version": 1` 和 `"fullAccess": { "people": ["<id>"], "warning": { "en": "..." } }`。变量在加载时锁定；文件变化时会重新读取。没有该变量、文件或字段，或者任何内容格式错误时，名单为空。仅在名单上并不会开始任何事情：每次开始都由 `ctx.fullAccessAuthority` 确认，后者会先作记录，确认只存在于本进程中。切换由 [dsh-permission-presets](../../interaction/permission-presets/README.zh.md) 完成。
 
 ### 可写根目录
 

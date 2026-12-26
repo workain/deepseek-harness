@@ -82,7 +82,7 @@ The agent preset `workain-ai-analyst` («AI-аналитик», row `preset-work
 | `@` path completion (`fileReferences/list`; lists only below the session's cwd) | yes | yes |
 | browse, create folders, register workspaces (`directoryPicker/list`, `createDirectory`, `workspace/create`) inside the organization's workspace roots, never in or around `DSH_HOME` | no | yes |
 | shell, the native folder chooser, Host paths outside the organization, desktop apps (`ORG_ADMIN_OUTSIDE_TENANT_REFUSED`, `ORG_TENANT_UI_REFUSED`) | no | no: see below |
-| full access and Auto review as a session's permission mode, chosen, approved for one call or stored (harness-control#2908) | no | no, until Hosts are isolated from each other (harness-control#2446) |
+| full access and Auto review as a session's permission mode, chosen, approved for one call or stored (harness-control#2908) | no | full access only: chosen for one session, where harness-control lists the person and records each start (harness-control#3191); otherwise no |
 
 The `workain:org-admin-host` action list is the census in `workain-org-scope/src/roles.ts`. `workain-org-scope/tests/census.spec.ts` scans the owning sources and fails when one of those namespaces gains an action that is neither granted nor refused there.
 

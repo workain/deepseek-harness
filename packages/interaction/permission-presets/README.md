@@ -65,7 +65,9 @@ The `permission` settings namespace holds `defaultPreset` for future sessions an
 
 ### Hosts launched for an organization
 
-Such a Host has no full access. Presets with the `danger-full-access` sandbox and Auto are missing from the catalog and refused by `/permission`, and a `defaultPreset` that names one is replaced by the preset matching the Host's starting sandbox mode. A session stored with one of them is switched when its Agent is next created: the service records the first preset with the `workspace-write` sandbox and that preset's approval policy; a delegated child keeps `never`. Until then its projection already shows that preset. The page shows no notice about the change.
+Such a Host has no full access, except as described below. Presets with the `danger-full-access` sandbox and Auto are missing from the catalog and refused by `/permission`, and a `defaultPreset` that names one is replaced by the preset matching the Host's starting sandbox mode. A session stored with one of them is switched when its Agent is next created: the service records the first preset with the `workspace-write` sandbox and that preset's approval policy; a delegated child keeps `never`. Until then its projection already shows that preset.
+
+The launch may name a list of people who may turn full access on (`WORKAIN_FULL_ACCESS_LIST`, see [dsh-sandbox](../../sandbox/sandbox/README.md)). A listed person is offered the configured presets with that sandbox, never Auto, and turns one on with `/permission` for that one session. It cannot be a default, a one-call approval gives nothing wider, and `set()` does not accept it. Each start needs a yes of `ctx.fullAccessAuthority`, which records it first: turning it on, opening the session again, and each child agent. A child has the mode only while its open parent has it; a fork or a session made by an agent has none. Without a yes, or once the person leaves the list, the session is switched to `workspace-write` and its projection carries `fullAccessEnded`, so that the page can say so.
 
 -----
 
