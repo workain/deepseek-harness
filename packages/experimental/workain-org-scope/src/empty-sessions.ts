@@ -210,18 +210,19 @@ export function guardEmptySessions(ctx: Context, options: EmptySessionOptions): 
       const { mode } = projection.stateOf(session)
       if (mode !== null) appendPluginRecord(session, DEFAULT_MODE_RECORD, { mode })
     }
-    // States read from logs, so that the next search does not read them again. A session that is opened later stores its
-    // state, which goes first; and `reuse` decides from the session itself.
-    const readStates = new Map<SessionId, EmptySessionState>()
-    const readState = async (id: SessionId): Promise<EmptySessionState | undefined> => {
+    // States read from logs, null for a log that cannot be read, so that the next search does not read them again. A
+    // session that is opened later stores its state, which goes first; and `reuse` decides from the session itself.
+    const readStates = new Map<SessionId, EmptySessionState | null>()
+    const readState = async (id: SessionId): Promise<EmptySessionState | null> => {
       try {
         using observed = await scope.sessionQuery.observeSession(id, { projectionMode: 'none' })
         const state = observed.events.reduce(definition.apply, definition.init(observed.header, observed.inheritedEventCount))
         readStates.set(id, state)
         return state
       } catch (error: unknown) {
+        readStates.set(id, null)
         scope.logger.warn(`workain-org-scope: empty session "${id}" is left out of the search, its log cannot be read: ${String(error)}`)
-        return undefined
+        return null
       }
     }
     const policy: BlankSessionPolicy = {
@@ -253,7 +254,7 @@ export function guardEmptySessions(ctx: Context, options: EmptySessionOptions): 
             read += 1
             state = await readState(header.id)
           }
-          if (state === undefined) continue
+          if (state === undefined || state === null) continue
           if (reuseOf(state, startedBy(state, caller), requested, options.listPrepared, requestedIsDefault) === undefined) continue
           found.push({ id: header.id, plain: !prepared(state), createdAt: header.createdAt })
         }
