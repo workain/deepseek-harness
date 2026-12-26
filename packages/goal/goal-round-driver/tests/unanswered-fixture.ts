@@ -48,6 +48,11 @@ export const ENDED = {
     rootCallId: ToolCallId('root'), parentCallId: ToolCallId('root'), subCallId: ToolCallId('sub'), name: 'bash', arguments: {},
     isError: true, error: { name: 'SandboxEscalationError', code: 'SANDBOX_ESCALATION_UNAVAILABLE' }, content: [],
   }),
+  /** A tool that refuses with a code of its own, and by default because the goal has no rights. */
+  rights: (session: Session, code = 'GOAL_RIGHTS_MISSING') => session.append('tool/ptc-dispatch', {
+    rootCallId: ToolCallId('root'), parentCallId: ToolCallId('root'), subCallId: ToolCallId('sub'), name: 'publish', arguments: {},
+    isError: true, error: { name: 'HarnessError', code }, content: [{ type: 'text', text: 'Error: GOAL_RIGHTS_MISSING' }],
+  }),
   answered: (_session: Session, agent: Agent) => agent.steer(answer()),
   answeredNext: (_session: Session, agent: Agent) => { agent.followup(answer()) },
   /** A message no person wrote, in this turn or as the next one. */
