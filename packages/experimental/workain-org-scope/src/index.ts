@@ -166,12 +166,13 @@ export function orgBindings(
     },
     ...sessions.map(resource => ({ role: ORG_MEMBER_PLUGIN_SESSION_ROLE, resource })),
     ...sessions.map(resource => ({ role: ORG_MEMBER_SESSION_ROLE, resource })),
-    // harness-control#2270: file reads only inside the session's own workspace root (files.ts).
+    // harness-control#2270: file reads only inside the session's own workspace root (files.ts). Without arguments
+    // there is no path to admit, so the root is not looked up: that reads every workspace (harness-control#3105).
     ...sessions.map(resource => ({
       role: ORG_MEMBER_FILES_ROLE,
       resource,
       condition: ({ action, args }: { readonly action: string; readonly args?: Readonly<Record<string, unknown>> }) =>
-        fileCallContained(action, args, rootOf(resource.id), realpath)
+        args !== undefined && fileCallContained(action, args, rootOf(resource.id), realpath)
           ? { kind: 'allow' as const }
           : { kind: 'deny' as const, reason: 'tenant-path-outside-workspace' },
     })),
