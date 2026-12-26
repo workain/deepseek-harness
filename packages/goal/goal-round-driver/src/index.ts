@@ -51,6 +51,25 @@ interface DriverState {
   unanswered: boolean
   /** The goal of a turn that ended that way; it gets no further round until the user writes. */
   waiting: GoalRef | undefined
+  /** The goal the open turn is a round of, as it was when the round began; the current goal may be another by now. */
+  roundOf: GoalRef | undefined
+  /** The goal of a round in which a tool refused because the goal has no rights; it gets no further round. */
+  rightless: GoalRef | undefined
+}
+
+/**
+ * Error code of a tool that refuses because of the goal itself: it has no rights and gets none until a person sets it anew.
+ * Only this code counts, never the text of an error.
+ */
+const RIGHTS_MISSING = 'GOAL_RIGHTS_MISSING'
+
+/**
+ * Whether an event records such a refusal, of a tool called directly or from `run_code`. A result that replaces an
+ * older one, for example a shortened copy, is no new refusal.
+ */
+function isRightsRefusal(event: SessionEvent): boolean {
+  return ((event.type === 'tool/result' && event.surfaceOp === 'append') || event.type === 'tool/ptc-dispatch')
+    && event.data.error?.code === RIGHTS_MISSING
 }
 
 /**
@@ -117,6 +136,8 @@ export function apply(ctx: Context): void {
       stopping: false,
       unanswered: false,
       waiting: undefined,
+      roundOf: undefined,
+      rightless: undefined,
     }
     states.set(agent, state)
     return state
@@ -213,6 +234,14 @@ export function apply(ctx: Context): void {
       ctx.goals.block(agent, goalRef(goal), {
         code: 'unanswered-request',
         message: 'The last turn needed an answer or an approval that nobody can give on this Host. Answer in the chat and ask to continue the goal.',
+      })
+      return
+    }
+    // A resume does not bring the rights. An edit has a new revision and gets a round of its own.
+    if (state.rightless?.id === goal.id && state.rightless.revision === goal.revision) {
+      ctx.goals.block(agent, goalRef(goal), {
+        code: 'rights-missing',
+        message: 'Write in the chat what this goal should be, and the agent sets it anew with your rights. It stopped because a tool refused: this goal has no rights.',
       })
       return
     }
@@ -389,9 +418,11 @@ export function apply(ctx: Context): void {
       if (agent === undefined || agent.session !== session) return
       const state = stateFor(agent)
       if (launchRequiresTenantAdmission() && isUnansweredRequest(event)) state.unanswered = true
+      if (state.roundOf !== undefined && isRightsRefusal(event)) state.rightless = state.roundOf
       switch (event.type) {
         case 'turn/start':
           state.unanswered = false
+          state.roundOf = undefined
           return
         case 'user/message':
           // Only the user can bring the answer, in the turn of the request or a later one. A scheduled task cannot.
@@ -401,6 +432,7 @@ export function apply(ctx: Context): void {
           }
           if (state.attempt !== undefined && event.data.id === state.attempt.messageId) {
             state.attempt.phase = 'admitted'
+            state.roundOf = { id: state.attempt.goalId, revision: state.attempt.revision }
           }
           return
         case 'turn/end':

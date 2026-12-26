@@ -5,8 +5,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import GoalService, { type GoalRef } from '@deepseek-ai/dsh-goal'
-import { createUserMessage, LlmAdapter, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { createToolResultMessage, createUserMessage, LlmAdapter, ToolCallId, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import ApprovalService, { ApprovalRequestId, MEMBER_ANSWERED_TOOL, type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import * as goalRoundDriver from '../src/index.ts'
 
@@ -48,6 +48,20 @@ export const ENDED = {
     rootCallId: ToolCallId('root'), parentCallId: ToolCallId('root'), subCallId: ToolCallId('sub'), name: 'bash', arguments: {},
     isError: true, error: { name: 'SandboxEscalationError', code: 'SANDBOX_ESCALATION_UNAVAILABLE' }, content: [],
   }),
+  /** A tool that refuses with a code of its own, and by default because the goal has no rights. */
+  rights: (session: Session, code = 'GOAL_RIGHTS_MISSING') => session.append('tool/ptc-dispatch', {
+    rootCallId: ToolCallId('root'), parentCallId: ToolCallId('root'), subCallId: ToolCallId('sub'), name: 'publish', arguments: {},
+    isError: true, error: { name: 'HarnessError', code }, content: [{ type: 'text', text: 'Error: GOAL_RIGHTS_MISSING' }],
+  }),
+  /** The same refusal of a tool the model called itself. */
+  rightsResult: (session: Session) => session.append('tool/result', {
+    turn: 1, step: 1, error: { name: 'HarnessError', code: 'GOAL_RIGHTS_MISSING' },
+    message: createToolResultMessage({ callId: ToolCallId('publish'), content: [{ type: 'text', text: 'Error: no rights' }], isError: true }),
+  }, { surfaceOp: 'append' }),
+  /** A shortened copy in the place of an older result, as the pruner writes it. */
+  shortened: (session: Session, { seq, data }: SessionEvent<'tool/result'>) => session.append('tool/result', {
+    ...data, message: { ...data.message, content: [{ type: 'text', text: 'Error' }] },
+  }, { surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] }),
   answered: (_session: Session, agent: Agent) => agent.steer(answer()),
   answeredNext: (_session: Session, agent: Agent) => { agent.followup(answer()) },
   /** A message no person wrote, in this turn or as the next one. */
