@@ -9,6 +9,12 @@ Organization scope and Host administration for a Host that serves one organizati
 - Keeps empty sessions apart (harness-control#2977, #3011; `src/empty-sessions.ts`). It records in a new session's log who started it, taken from the verified caller, and answers the session controller through `ctx.blankSessionPolicy`: a person reuses only an empty session they started themselves. A session without the record, a fork and a session that a scheduled task opened are nobody's and are not reused. To find a person's own empty session it reads the session headers and the stored projection states in memory, and offers at most three candidates; only a candidate that is tried has its log opened. When the record cannot be written, the session still opens, and the Host logs one line.
 - Registers the access policy of `tenant-view` callers, an admin who looks at a person's work (harness-control#2938): a closed list of reads in `src/views.ts`, each shown only while harness-control says yes (`ctx.workainViews`). Files that hold secrets by their name (`src/secret-paths.ts`) show their name only. An exact route is open to views when its grant has `view: true`, and no cache may keep its answer.
 
+## Peer board reads
+
+Before each read, Host code calls `ctx.workainPeerBoardAccess.allows(principal, workspaceId, sessionId, source)` with the verified peer's effective role. `board` requires the mounted `dsh-board` package's GET grant for `/api/dsh-board`; `tracker` requires its GET grant for `/api/dsh-board.tracker`. A grant for one source or a mutation does not authorize the other read.
+
+The Host must still recognize the person in this organization. A member can use only member grants, even if the Host now recognizes an admin. An admin must still be an admin. Views, owners and unknown roles cannot use this service. Both IDs must be in the fresh tenant scope, and the live workspace must contain the session. Missing or unreadable facts and disposal deny the read. This check grants no Fetch or Remote access.
+
 Mounted only by `workain/host-package/roles.patch.yml`; see [ROLES.md](../../../workain/host-package/ROLES.md).
 
 ## Configuration

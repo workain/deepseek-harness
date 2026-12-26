@@ -13,7 +13,7 @@
  */
 
 import type { ConnectionFetchAdmission } from '@deepseek-ai/dsh-client-connection'
-import { hasRole, tenantOf } from '@deepseek-ai/dsh-experimental-tenancy/types'
+import { hasRole, tenantOf, type TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import type { TenantScopeFacts } from '@deepseek-ai/dsh-experimental-tenancy'
 import type { FetchRouteGrant, RouteGrantMap } from './route-grants.ts'
 
@@ -59,6 +59,18 @@ export function routeGrantOf(path: string, plugins: RouteGrantMap): FetchRouteGr
 }
 
 /**
+ * Check a person's roles against an exact route, without applying request-specific restrictions.
+ * @param principal - the tenant caller.
+ * @param method - the requested HTTP method.
+ * @param grant - the current grant, if any.
+ * @returns whether this method and audience are granted.
+ */
+export function allowsMethod(principal: TenantPrincipal, method: string, grant: FetchRouteGrant | undefined): boolean {
+  return grant !== undefined && grant.methods.includes(method)
+    && (hasRole(principal, 'tenant-admin') || (grant.audience === 'member' && hasRole(principal, 'tenant-member')))
+}
+
+/**
  * Build the exact-route admission for one organization.
  * @param facts - the organization's scope projection.
  * @param tenantId - the organization this Host serves.
@@ -77,10 +89,7 @@ export function createFetchAdmission(
     if (principal?.tenantId !== tenantId) return false
     // The same fail-closed rule as the tenant policy: no fresh projection, no access.
     if (!facts.isFresh(tenantId, nowMs())) return false
-    const grant = routeGrantOf(path, pluginGrants())
-    if (grant === undefined || !grant.methods.includes(method)) return false
-    const admin = hasRole(principal, 'tenant-admin')
-    if (grant.audience === 'admin' ? !admin : !admin && !hasRole(principal, 'tenant-member')) return false
+    if (!allowsMethod(principal, method, routeGrantOf(path, pluginGrants()))) return false
     // The handler opens any absolute path the Host user can read, so the path is decided here, on the value
     // the handler reads. It takes the first `path`; a request naming several is refused. Its redirect to
     // the versioned URL is a new request and is decided again.

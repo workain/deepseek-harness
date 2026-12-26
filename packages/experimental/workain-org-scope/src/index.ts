@@ -34,7 +34,7 @@ import type {} from '@deepseek-ai/dsh-experimental-tenancy'
 import { hasRole, tenantOf, type TenantPrincipal } from '@deepseek-ai/dsh-experimental-tenancy/types'
 import { viewOf } from '@deepseek-ai/dsh-workain-identity'
 import z from '@deepseek-ai/schemastery'
-import { createFetchAdmission, routeGrantOf } from './routes.ts'
+import { allowsMethod, createFetchAdmission, routeGrantOf } from './routes.ts'
 import { mountedPackages, pluginGrantSource, type LoaderEntryLike, type PluginPackagesLike } from './mounted.ts'
 import { VETTED_ROUTE_OVERLAY } from './vetted-routes.ts'
 import { createViewAdmission, viewPolicy, type ViewHost } from './views.ts'
@@ -93,6 +93,24 @@ export {
 export { mountedPackages, packageNameOf, pluginGrantSource } from './mounted.ts'
 export { VIEW_REFUSED_READS, VIEW_ROLES } from './views.ts'
 export { VETTED_ROUTE_OVERLAY } from './vetted-routes.ts'
+
+/** Host-only authorization for a peer reading board data from a session. */
+export interface WorkainPeerBoardAccess {
+  /**
+   * @param principal - the verified peer with its single effective role, or undefined to deny.
+   * @param workspaceId - the workspace whose board is requested.
+   * @param sessionId - the session that must belong to that workspace.
+   * @param source - the board or Tracker read route, never a mutation.
+   * @returns true only for the current read; missing facts, views and disposed services deny.
+   */
+  allows(principal: Parameters<typeof tenantOf>[0] | undefined, workspaceId: string, sessionId: string, source: 'board' | 'tracker'): boolean
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    workainPeerBoardAccess: WorkainPeerBoardAccess
+  }
+}
 
 /** The part of the core's `workspaceChanges` service a view needs, which not every Host mounts. */
 interface ChangeSummaries {
@@ -314,12 +332,6 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   const tenantId = ctx.workainIdentity.organizationId
-  if (tenantId === undefined) {
-    // workain-identity already refuses every request and logged why; there is no scope to feed.
-    ctx.logger.warn('workain-org-scope: no organization id; the scope projection stays empty')
-    return
-  }
-
   // harness-control#2443 S7: plugin route grants come from the mounted packages, read per request
   // and recollected when the mounted set changes. Without a Loader nothing is mounted: core grants only.
   const pluginGrants = pluginGrantSource(
@@ -335,6 +347,40 @@ export function apply(ctx: Context, config: Config): void {
       granted: (sources) => { ctx.logger.info(`workain-org-scope: plugin route grants from ${JSON.stringify(sources)}`) },
     },
   )
+  const lifetime = new AbortController()
+  ctx.effect(() => () => { lifetime.abort() }, 'workain-org-scope: rebuild and board access cancellation')
+  ctx.provide('workainPeerBoardAccess', {
+    allows(principal, workspaceId, sessionId, source) {
+      if (lifetime.signal.aborted || !tenantId || !principal || !workspaceId || !sessionId) return false
+      const paths = { board: '/api/dsh-board', tracker: '/api/dsh-board.tracker' }
+      if (!Object.hasOwn(paths, source)) return false
+      try {
+        const tenant = tenantOf(principal)
+        const identity = ctx.get('workainIdentity')
+        if (identity?.organizationId !== tenantId || tenant?.tenantId !== tenantId || !tenant.subjectId) return false
+        // The peer's effective role is a ceiling, even if the Host now knows the person as an admin.
+        const current = identity.currentRole(tenant)
+        if (current !== 'tenant-admin' && current !== 'tenant-member') return false
+        if (!Array.isArray(tenant.roles) || tenant.roles.length !== 1) return false
+        const role: unknown = tenant.roles[0]
+        if (role !== 'tenant-member' && !(role === 'tenant-admin' && current === 'tenant-admin')) return false
+        if (!store.isFresh(tenantId, Date.now()) || !store.allowsWorkspace(tenantId, workspaceId)
+          || !store.allowsSession(tenantId, sessionId)) return false
+        const workspace = ctx.get('workspaceRegistry')?.get(workspaceId as WorkspaceId)
+        if (workspace?.id !== workspaceId || !workspace.sessionIds.includes(sessionId as SessionId)) return false
+        const grant = routeGrantOf(paths[source], pluginGrants())
+        return grant?.owner === 'dsh-board' && allowsMethod(tenant, 'GET', grant)
+      } catch (_error) {
+        // Unreadable identity, scope or plugin state cannot authorize a read.
+        return false
+      }
+    },
+  })
+  if (tenantId === undefined) {
+    // workain-identity already refuses every request and logged why; there is no scope to feed.
+    ctx.logger.warn('workain-org-scope: no organization id; the scope projection stays empty')
+    return
+  }
   const sessions = new Set<string>()
   /** The session that started a subagent's session. */
   const startedBy = new Map<string, string>()
@@ -405,8 +451,6 @@ export function apply(ctx: Context, config: Config): void {
     for (const workspace of list) for (const id of workspace.sessionIds) sessions.add(String(id))
   }
 
-  const lifetime = new AbortController()
-  ctx.effect(() => () => { lifetime.abort() }, 'workain-org-scope: rebuild cancellation')
   let rebuilding = false
   const rebuild = async (): Promise<void> => {
     if (rebuilding) return
