@@ -20,7 +20,7 @@ A Host that harness-control launches for one organization admits each request by
 
 `assemble.mjs` copies `roles.patch.yml` to `<tree>/workain-roles.patch.yml`.
 
-**The overlay also decides what a Host switches off (harness-control#3138).** The session log and the plugin list for the official DeepSeek API, usage events and DeepSeek's own account are off by rows of this overlay, not by a plugin. The overlay is applied after every bundle and after the profile's own patch.
+**The overlay also decides what a Host switches off (harness-control#3138).** The session log and the plugin list for the official DeepSeek API, usage events and DeepSeek's own account are off by rows of this overlay, whichever plugins are on. The overlay is applied after every bundle and after the profile's own patch.
 
 **Plugins released on their own (harness-control#2443 S6).** session-outcome, instructions, prompt-dryrun and the analyst preset left this tree for `workain/dsh-workain-plugins`. They are not in the build: harness-control installs each as a plugin release into the profile (`deploy/dsh-plugin-delivery.md` §8), and each one's own bundle patch mounts its row, under the id this overlay used. A change to one of them is a release of that package, not a build. Their route grant stays here (`workain-org-scope` `routes.ts`, owner `@deepseek-ai/dsh-workain-prompt-dryrun`).
 

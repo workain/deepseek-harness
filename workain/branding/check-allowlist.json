@@ -4,17 +4,17 @@
     {
       "needle": "feishu",
       "path": "^packages/client/ui-settings-account/lib/client[^/]*\\.js$",
-      "reason": "Default Feishu feedback form URL of the DeepSeek account UI. That plugin is disabled by the launch overlay workain/host-package/roles.patch.yml (row ui-settings-account), so its bundle is never served to a browser; the module still ships in the tree."
+      "reason": "Default Feishu feedback form URL of the DeepSeek account UI. That plugin is disabled by the @workain/dsh-brand bundle patch (row ui-settings-account), so its bundle is never served to a browser; the module still ships in the tree."
     },
     {
       "needle": "platform.deepseek.com",
       "path": "^packages/client/ui-settings-account/lib/client[^/]*\\.js$",
-      "reason": "DeepSeek account/billing links of the account UI, disabled by the launch overlay workain/host-package/roles.patch.yml (row ui-settings-account)."
+      "reason": "DeepSeek account/billing links of the account UI, disabled by the @workain/dsh-brand bundle patch (row ui-settings-account)."
     },
     {
       "needle": "harness.deepseek.com",
       "path": "^packages/client/ui-settings-account/lib/client[^/]*\\.js$",
-      "reason": "DeepSeek account sign-in origin of the account UI, disabled by the launch overlay workain/host-package/roles.patch.yml (row ui-settings-account)."
+      "reason": "DeepSeek account sign-in origin of the account UI, disabled by the @workain/dsh-brand bundle patch (row ui-settings-account)."
     },
     {
       "needle": "deepseek-harness",

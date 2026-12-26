@@ -1,7 +1,7 @@
 {
   "name": "@workain/dsh-brand",
-  "version": "0.1.2",
-  "description": "Workain brand for the dsh web UI: mark, wordmark and palette",
+  "version": "0.1.1",
+  "description": "Workain brand for the dsh web UI: mark, wordmark, palette, and DeepSeek's own account UI switched off",
   "private": true,
   "repository": {
     "type": "git",
@@ -21,7 +21,7 @@
     "cordis.patch.yml"
   ],
   "engines": {
-    "dsh": ">=0.2.2-rc.5-workain.62 <0.2.3-0"
+    "dsh": ">=0.2.2-rc.5 <0.2.3-0"
   },
   "dsh": {
     "bundle": {

@@ -1,7 +1,7 @@
 /**
  * The Host launch overlay decides what stays off: what goes to DeepSeek besides the request itself, and DeepSeek's
  * account (harness-control#3138).
- * No plugin takes part, and nothing below the overlay can switch these rows on.
+ * It needs no plugin for that, and nothing below the overlay can switch these rows on.
  */
 import { expect, it } from 'vitest'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
@@ -27,6 +27,9 @@ it('keeps them off when a bundle or the profile\'s own patch switches them on', 
   expect(composed(web(), overlay(), on), 'only a layer above it could').toEqual(all(false))
 })
 
-it('is the only place: the brand plugin mounts itself and nothing else', () => {
-  expect(repositoryPatches('workain/branding/plugin/cordis.patch.yml')).toEqual([{ insert: [{ id: 'workain-brand', name: '@workain/dsh-brand' }] }])
+it('covers every row that the brand plugin switches off', () => {
+  const brand = repositoryPatches('workain/branding/plugin/cordis.patch.yml').filter(patch => patch.disabled === true)
+  expect(brand).toHaveLength(6)
+  for (const { id, name } of brand) expect(HOST_OFF, id).toHaveProperty([id!], name)
+  expect(composed(web(), repositoryPatches('workain/branding/plugin/cordis.patch.yml'), overlay())).toEqual(all(true))
 })

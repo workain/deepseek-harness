@@ -75,9 +75,10 @@ packs `workain-dsh-brand-0.1.0.tgz` (4 files) with `engines_dsh >=0.2.2-rc.5`, w
 `0.2.2-rc.5-workain.N` with prereleases included (the rule assemble.mjs applies).
 
 ### 1.3 DeepSeek service UI off (operator decision 5), by the launch overlay
-Decided by the Host's launch overlay `workain/host-package/roles.patch.yml` (harness-control#3138), not by the brand
-plugin: the overlay is applied after every bundle and after the profile's own patch. The brand plugin mounts only its
-own row. The overlay disables nine rows; `packages/boot/plugin-manager/tests/host-overlay.spec.ts` checks them:
+Decided by the Host's launch overlay `workain/host-package/roles.patch.yml` (harness-control#3138), which is applied
+after every bundle and after the profile's own patch. It disables nine rows;
+`packages/boot/plugin-manager/tests/host-overlay.spec.ts` checks them. The brand plugin's bundle patch
+`plugin/cordis.patch.yml` disables the first six as well, next to inserting its own row:
 
 | Row | What disappears |
 |---|---|
@@ -91,8 +92,8 @@ own row. The overlay disables nine rows; `packages/boot/plugin-manager/tests/hos
 | `product-analytics`, `desktop-product-telemetry` | usage events; upstream mounts them only for its desktop app |
 
 DeepSeek **as a model provider** (`llm-deepseek`, API key, model names) is untouched (decision 6).
-The design's separate `service.patch.yml` is part of this overlay: one place, applied on every launch by
-harness-control with `DSH_HOST_ROLES_OVERLAY` on. A Host started without the overlay keeps upstream's defaults.
+The design's separate `service.patch.yml` is part of this overlay, which harness-control applies on every launch with
+`DSH_HOST_ROLES_OVERLAY` on.
 
 ### 1.4 Languages: en and ru only (operator decision 3)
 `packages/client/locale` has no config for the catalog: zh is a built-in (`LOCALE_IDS = ['zh','en']`)
