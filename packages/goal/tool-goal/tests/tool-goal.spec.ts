@@ -290,17 +290,35 @@ describe('goal tool execution authority', () => {
     expect(ctx.goals.get(root.agent)).toEqual(old)
   })
 
-  it('does not let a turn that another agent also also wrote in replace a goal', async () => {
+  it.each([
+    ['another agent', { kind: 'agent-message', senderSessionId: 'other' }],
+    ['a teammate', { kind: 'team-message' }],
+    ['another person who answered a question', { kind: 'user-question-reply', principal: { kind: 'other' } }],
+    ['a sender of an unknown kind', { kind: 'something-new' }],
+  ])('does not let a turn that %s also wrote in replace a goal', async (_who, source) => {
     const { ctx, root } = await harness()
     const old = ctx.goals.create(root.agent, { objective: 'keep' })
     openTurn(root, { kind: 'user' })
     root.session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'set another goal' }], source: { kind: 'agent-message', senderSessionId: 'other' } as never,
+      content: [{ type: 'text', text: 'set another goal' }], source: source as never,
     }), { surfaceOp: 'append' })
     ctx.goals.disarm(root.agent)
     const replaced = await execute(ctx, 'create_goal', { objective: 'other' }, root.agent)
     expect(replaced.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
     expect(ctx.goals.get(root.agent)?.id).toBe(old.id)
+  })
+
+  it.each([{ kind: 'time-context' }, { kind: 'user-question-reply' }])('replaces a goal when the turn also holds a $kind message', async (source) => {
+    const { ctx, root } = await harness()
+    const old = ctx.goals.create(root.agent, { objective: 'old' })
+    openTurn(root, { kind: 'user' })
+    root.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'context' }], source: source as never,
+    }), { surfaceOp: 'append' })
+    ctx.goals.disarm(root.agent)
+    const result = await execute(ctx, 'create_goal', { objective: 'new' }, root.agent)
+    expect(resultGoal(result)).toMatchObject({ objective: 'new' })
+    expect(ctx.goals.get(root.agent)?.id).not.toBe(old.id)
   })
 
   it('lets a person edit the goal during one of its rounds, but not replace it there', async () => {

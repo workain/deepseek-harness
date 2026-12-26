@@ -54,7 +54,7 @@ kind: "package-reference"
 
 工具只为活跃驱动器内、处于开放轮次中的精确活跃调用 agent 执行。`create`、`edit`、`pause` 和 `resume` 还要求运行时根 agent 的当前轮次中存在人类直接消息——subagent 或非人类生产方不能创建或编辑 goal。`resume` 会在 goal 服务执行前拒绝持久的 paused goal；该状态只属于面向用户的恢复路径。`complete` 和 `blocked` 还接受完全一致的当前 Goal Round：来源为 goal 的 Round 可以立即完成 goal，但 `blocked` 调用在达到配置的连续 Round 数量之前会被机械拒绝——模型判断同一条件是否确实持续，并必须在 `blocked_reason` 中说明。人类直接请求可以立即停止 goal。
 
-只有用户在当前轮次中亲自写了消息，`create_goal` 才会替换已暂停、已阻塞或 active 但已停用续行的 goal。其他来源以用户名义发送的消息（带 `via`，或自动通知）不算；在为组织启动的 Host 上，消息还必须带有成员的 principal。如果轮次中还有其他 agent、定时器、webhook 或重试的消息，则会拒绝，因为新 goal 会获得设置它的轮次背后所有人的权限。旧 goal 的 Round 也是如此。仍在运行的 goal 不会被替换。
+只有用户在当前轮次中亲自写了消息，`create_goal` 才会替换已暂停、已阻塞或 active 但已停用续行的 goal。其他来源以用户名义发送的消息（带 `via`，或自动通知）不算；在为组织启动的 Host 上，消息还必须带有成员的 principal。如果轮次中还有其他来源的消息，例如其他 agent、团队成员、定时器、webhook、重试，或他人对问题的回答，则会拒绝，因为新 goal 会获得设置它的轮次背后所有人的权限。旧 goal 的 Round 以及本包不认识的消息种类也是如此。仍在运行的 goal 不会被替换。`edit`、`resume` 和 `complete` 沿用上述人类直接请求规则，在已完成的 goal 之后创建新 goal 也是如此。
 
 成功报告 `complete` 或 `blocked` 的自主 Round 还会在该步骤后结束物理轮次，模型会收到一条结束指令，要求向用户写出最终消息。人类直接变更绝不会触发这种停止：assistant 可以确认变更，循环仍可接收并发的人类 steering（中途引导）。
 

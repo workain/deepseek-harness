@@ -96,10 +96,19 @@ function isWrittenByPerson(source: MessageSource): boolean {
   return !launchRequiresTenantAdmission() || principal?.kind === 'tenant'
 }
 
-/** Messages that bring somebody else's request or rights into a turn. Every other kind is context. */
-const OTHER_AUTHORS: ReadonlySet<string> = new Set([
-  'goal', 'schedule', 'extended-schedule', 'webhook', 'agent-message', 'subagent-settled', 'retry',
+/** Messages that dsh itself adds as context. Every other kind may be somebody's request, so an unknown one is refused. */
+const CONTEXT_KINDS: ReadonlySet<string> = new Set([
+  'action-cards', 'agent-instructions', 'compact-checkpoint', 'cordis-host-runner', 'hooks-claude-code', 'hooks-codex',
+  'model-selection', 'plan-mode', 'ptc-mode', 'repeat-tool-reminder', 'runtime-context', 'session-reference',
+  'skill-catalog', 'skill-invocation', 'time-context', 'tmux-context', 'tool-goal', 'tool-jobs', 'tool-registry',
+  'user-approval', 'working-directory',
 ])
+
+/** Whether a message brings nobody's request: context, or a late answer of the session's owner, which names no principal. */
+function isContext(source: MessageSource): boolean {
+  const { kind } = source as { kind: string }
+  return CONTEXT_KINDS.has(kind) || (kind === 'user-question-reply' && !Object.hasOwn(source, 'principal'))
+}
 
 /**
  * Require that only people wrote in this turn, for the replacement of a stopped goal. The new goal gets the rights of
@@ -117,7 +126,7 @@ export function requirePersonsRequest(ctx: Context, execution: GoalToolExecution
       written = true
       return false
     }
-    return source.kind === 'user' || OTHER_AUTHORS.has(source.kind)
+    return !isContext(source)
   })
   if (written && !other) return
   reject('only a person can replace a goal, with a message of their own in a turn that nothing else started. '
