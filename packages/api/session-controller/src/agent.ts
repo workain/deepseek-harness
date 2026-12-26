@@ -442,7 +442,7 @@ export class ApiSessionAgentController {
       if (admitted === undefined) return { kind: 'declined' }
       const composition = await this.composeAdmitted(request, admitted)
       if (composition === undefined) return { kind: 'declined' }
-      const agent = await this.reuseLive(live, request, composition)
+      const agent = await this.reuseLive(live, request, admitted, composition)
       return agent === undefined ? declined(request, admitted, composition) : { kind: 'reused', agent }
     }
     let observation: SessionObservation
@@ -474,7 +474,7 @@ export class ApiSessionAgentController {
       return { kind: 'reused', agent: (await this.ctx.agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
-        setup: this.reuseSetup(composition),
+        setup: this.reuseSetup(admitted, composition),
       })).agent }
     } catch (error: unknown) {
       if (admitted.agentPreset !== request.agentPreset && presetUnusable(error)) return { kind: 'declined' }
@@ -504,6 +504,7 @@ export class ApiSessionAgentController {
   private async reuseLive(
     live: Agent,
     request: ApiSessionCreateRequest,
+    admitted: BlankSessionReuse,
     composition: ApiSessionComposition,
   ): Promise<Agent | undefined> {
     if (!request.reusable(live.id) || !this.isBlank(live.session)) return undefined
@@ -518,17 +519,28 @@ export class ApiSessionAgentController {
       if (remoteErrorOf(error)?.code !== 'agent-preset/locked') throw error
       return undefined
     }
+    this.reportPresetChange(admitted, live.session)
     return live
   }
 
+  /** Tell the policy about a recorded preset change. The Session runs the preset either way, so a failure keeps its reuse. */
+  private reportPresetChange(admitted: BlankSessionReuse, session: Session): void {
+    try {
+      admitted.presetChanged?.(session)
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`api-session: the reason for the preset change of session "${session.id}" is not recorded: ${String(error)}`)
+    }
+  }
+
   /** Setup that re-checks blankness under the acquired writer, then records a preset change before publication. */
-  private reuseSetup(composition: ApiSessionComposition): AgentSetup {
+  private reuseSetup(admitted: BlankSessionReuse, composition: ApiSessionComposition): AgentSetup {
     return async (agentCtx, agent) => {
       if (!this.isBlank(agent.session)) throw new ApiSessionStartedSinceObserved()
       const commit = await composition.setup(agentCtx, agent)
       const target = composition.agentPreset
       if (target !== undefined && this.presetForSession(agent.session) !== target) {
         agent.session.append('agent-preset/selected', { agentPreset: target })
+        this.reportPresetChange(admitted, agent.session)
       }
       return commit
     }

@@ -82,7 +82,8 @@ export { containedIn, fileCallContained, hostTarget, isRealSpelling, pathAdmitte
 export { SCHEDULE_WORKSPACE_REQUIRED, scheduleCallAllowed } from './schedule-calls.ts'
 export { guardSessionFolders } from './session-folders.ts'
 export {
-  emptySessionProjection, guardEmptySessions, OWN_SESSIONS_OFFERED, reuseOf, STARTED_BY_RECORD,
+  DEFAULT_MODE_RECORD, emptySessionProjection, guardEmptySessions, OWN_SESSIONS_OFFERED, reuseOf, STARTED_BY_RECORD,
+  UNKNOWN_SESSIONS_READ,
   type EmptySessionOptions, type EmptySessionProjection, type EmptySessionState, type StartedByRecord,
 } from './empty-sessions.ts'
 export { CORE_ROUTE_GRANTS, createFetchAdmission, type FetchRouteGrant, type RouteAudience, type RouteGrantMap } from './routes.ts'
