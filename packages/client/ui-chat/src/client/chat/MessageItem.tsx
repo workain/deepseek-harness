@@ -361,7 +361,11 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
 })
 
 /** Injected-context keyed Chat renderer. */
-export const ContextMessageNodeView = memo(function ContextMessageNodeView({ node, t }: ChatNodeViewProps<'context'>) {
+export const ContextMessageNodeView = memo(function ContextMessageNodeView({ node, t, renderFactorySlot }: ChatNodeViewProps<'context'>) {
+  const source = node.data.source as Record<string, unknown> | null
+  if (source?.kind === 'agent-message' && (source.ledgered === true || source.withheld === true)) {
+    return renderFactorySlot('conversation.peer.message', node.data)
+  }
   const data = node.data
   return (
     <ContextInjectionRow
