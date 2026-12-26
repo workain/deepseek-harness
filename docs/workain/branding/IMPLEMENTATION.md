@@ -74,9 +74,10 @@ package that declares `dsh.bundle`, appending it after `dsh-web-app` in the prof
 packs `workain-dsh-brand-0.1.0.tgz` (4 files) with `engines_dsh >=0.2.2-rc.5`, which semver accepts for
 `0.2.2-rc.5-workain.N` with prereleases included (the rule assemble.mjs applies).
 
-### 1.3 DeepSeek service UI off (operator decision 5), by config
-The plugin's bundle patch `plugin/cordis.patch.yml` inserts its own row and disables four rows
-(each disable names its package, so a reused id is skipped with a warning instead of disabling something else):
+### 1.3 DeepSeek service UI off (operator decision 5), by the launch overlay
+Decided by the Host's launch overlay `workain/host-package/roles.patch.yml` (harness-control#3138), not by the brand
+plugin: the overlay is applied after every bundle and after the profile's own patch. The brand plugin mounts only its
+own row. The overlay disables nine rows; `packages/boot/plugin-manager/tests/host-overlay.spec.ts` checks them:
 
 | Row | What disappears |
 |---|---|
@@ -84,10 +85,14 @@ The plugin's bundle patch `plugin/cordis.patch.yml` inserts its own row and disa
 | `llm-deepseek-account` | the "DeepSeek Account" model route (unusable without the account) |
 | `ui-settings-account` | Settings -> Account, sidebar account launcher, sign-in, balance, top-up/quota notice, and the account-menu Feedback entry that opens DeepSeek's Feishu form |
 | `ui-account-notifications` | DeepSeek platform notices; it injects `accountUi`, which only ui-settings-account provides |
+| `session-log-deepseek` | the session log that goes along with requests to the official DeepSeek API |
+| `ui-settings-session-log` | the switch for it in Settings -> General |
+| `plugin-package-inventory-deepseek` | the list of active plugin packages in the same requests |
+| `product-analytics`, `desktop-product-telemetry` | usage events; upstream mounts them only for its desktop app |
 
 DeepSeek **as a model provider** (`llm-deepseek`, API key, model names) is untouched (decision 6).
-The design's separate `service.patch.yml` was folded into this bundle patch: one place, applied on every
-launch of a profile that has the plugin, with or without harness-control's `--patch` roles overlay.
+The design's separate `service.patch.yml` is part of this overlay: one place, applied on every launch by
+harness-control with `DSH_HOST_ROLES_OVERLAY` on. A Host started without the overlay keeps upstream's defaults.
 
 ### 1.4 Languages: en and ru only (operator decision 3)
 `packages/client/locale` has no config for the catalog: zh is a built-in (`LOCALE_IDS = ['zh','en']`)
@@ -197,4 +202,4 @@ and check.mjs denies "DeepSeek Harness" in any language.
    remaining lowercase `dsh` in copy is package-name examples (`dsh-xxx`), the `.dsh-created-plugins/`
    folder and the `dsh.keybindings.v1` storage key, which name real artefacts and were left.
 6. Optional: extend `smoke.sh` to fetch `/` and assert `<title>Workain</title>`, and `--dump-config` to
-   assert the four disabled rows.
+   assert the nine disabled rows.

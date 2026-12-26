@@ -26,6 +26,33 @@
 - id: spill-local
   config:
     root: !!js dshHomePath('cache', 'tool-results')
+# harness-control#3138: off on every Host this overlay launches. The launch overlay decides this, not a plugin: it is
+# applied after every bundle and after the profile's own patch. The rows are the base and web-app bundles'; they carry
+# no package key here, because harness-control links every package this file names.
+#
+# The session log that goes along with requests to the official DeepSeek API, and its switch in Settings -> General.
+# DSH_TELEMETRY_DISABLED (harness-control#2371) covers only the OTel feedback exporter.
+- id: session-log-deepseek
+  disabled: true
+- id: ui-settings-session-log
+  disabled: true
+# The list of active plugin packages that goes along with the same requests, and usage events of the web page.
+- id: plugin-package-inventory-deepseek
+  disabled: true
+- id: product-analytics
+  disabled: true
+- id: desktop-product-telemetry
+  disabled: true
+# DeepSeek's own account: sign-in, the model route that needs it, Settings -> Account with the feedback form, and the
+# platform's notices. DeepSeek stays available as a model provider with an API key (llm-deepseek).
+- id: deepseek-account
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: ui-settings-account
+  disabled: true
+- id: ui-account-notifications
+  disabled: true
 - insert:
     - id: tenancy
       name: '@deepseek-ai/dsh-experimental-tenancy'
