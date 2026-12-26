@@ -58,6 +58,7 @@ const operation: z.ZodType<PluginOperation> = z.discriminatedUnion('phase', [
       'incompatible-version': 'incompatible-version',
       'unsupported-platform': 'unsupported-platform',
       'unexpected-package': 'unexpected-package',
+      'managed-version': 'managed-version',
       'operation-error': 'operation-error',
     } satisfies { [K in ManagementError['code']]: K }).optional(),
     restartReason: z.enum({

@@ -2522,3 +2522,34 @@ it('refuses an update whose target does not match where the copy was installed f
   expect(view).not.toHaveBeenCalled()
   expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
 })
+
+it('refuses to install, update, or remove a bundle whose version harness-control sets, and still turns it off and on', async () => {
+  const name = '@workain/dsh-forge'
+  const { manager, dir, bundle } = await fixture()
+  bundle(name, [{ id: 'forge', name: './plugin.mjs', config: { service: 'forgeProbe' } }])
+  const manifest = readProfileManifest('test', dir)
+  manifest.dependencies = { ...manifest.dependencies, [name]: '1.0.0' }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm')
+  onTestFinished(() => { pnpm.mockRestore() })
+  const refused = { changed: false, application: 'failed', error: { code: 'managed-version' } }
+  const listed = (await manager.listBundles()).find(item => item.name === name)
+  expect(listed).toMatchObject({ installed: true, removable: false })
+  expect(listed?.update).toBeUndefined()
+  expect(await manager.installBundle(`${name}@1.1.0`)).toMatchObject(refused)
+  expect((await manager.updateBundle(name, '1.1.0')).result).toMatchObject(refused)
+  expect(await manager.removeBundle(name)).toMatchObject(refused)
+  expect(pnpm).not.toHaveBeenCalled()
+  expect(await manager.setBundleEnabled(name, true)).toMatchObject({ application: 'applied' })
+  expect(await manager.setBundleEnabled(name, false)).toMatchObject({ application: 'applied' })
+})
+
+it('reports a run that changed a managed package under another spec', async () => {
+  const { manager } = await fixture()
+  const pnpm = vi.spyOn(operations, 'runProfilePnpm').mockResolvedValue({
+    exitCode: 1, output: 'refused', truncated: false, logPath: '/install.log', unmet: 'managed-version',
+  })
+  onTestFinished(() => { pnpm.mockRestore() })
+  expect(await manager.installBundle('https://host.example/m.tgz')).toMatchObject({ application: 'failed', error: { code: 'managed-version' } })
+  expect(pnpm.mock.calls[0]?.[2].managed?.has('@workain/dsh-forge')).toBe(true)
+})

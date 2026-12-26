@@ -1111,3 +1111,44 @@ it('uses application-owned executable arguments and environment for package oper
     [...runtime.args, 'view', 'example', 'name', 'version', 'description', 'dsh', '--json', '--config.fetch-retries=0'],
     expect.objectContaining({ env: expect.objectContaining(runtime.env) as unknown }))
 })
+
+const MANAGED = new Set(['managed'])
+const service = { execution: 'service' as const, outputBytes: 8192, activateNewBundles: false, managed: MANAGED }
+
+it.each([
+  ['its registry name', 'managed@1.1.0'],
+  ['a path whose manifest names it', './folder'],
+])('refuses a managed package by %s before pnpm runs', async (_name, spec) => {
+  const { home, dir, context, pnpm } = fixture()
+  mkdirSync(join(home, 'folder'))
+  writeFileSync(join(home, 'folder', 'package.json'), '{"name":"managed","version":"1.1.0"}')
+  pnpm.mutate = () => { throw new Error('pnpm add ran') }
+  const manifestBefore = readFileSync(join(dir, 'package.json'), 'utf8')
+  const outcome = await runProfilePnpm(context, ['add', spec], service)
+  expect(outcome).toMatchObject({ exitCode: 1, unmet: 'managed-version' })
+  expect(outcome.incompatible).toBeUndefined()
+  expect(outcome.output).toContain('the version of managed is set by harness-control')
+  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifestBefore)
+})
+
+it.each([
+  ['under its own name', 'managed'],
+  ['under another dependency name', 'alias'],
+])('undoes a run that changed a managed package %s', async (_name, dependency) => {
+  const { dir, context, pnpm } = fixture()
+  const manifestBefore = readFileSync(join(dir, 'package.json'), 'utf8')
+  pnpm.mutate = (target) => { installGuarded(target, dependency, 'managed', '1.1.0', '*') }
+  const outcome = await runProfilePnpm(context, ['add', `git+https://host.example/g/r.git#${'b'.repeat(40)}`], service)
+  expect(outcome).toMatchObject({ exitCode: 1, unmet: 'managed-version' })
+  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(manifestBefore)
+  expect(command.run).toHaveBeenLastCalledWith(expect.anything(), ['install', '--config.lockfile=false'], expect.anything())
+})
+
+it('leaves an unchanged managed package alone, and one that harness-control adds with the command', async () => {
+  const { dir, context, pnpm } = fixture()
+  pnpm.mutate = (target) => { installGuarded(target, 'managed', 'managed', '1.0.0', '*') }
+  expect((await runProfilePnpm(context, ['add', 'managed@1.0.0'], { execution: 'service', outputBytes: 8192 })).exitCode).toBe(0)
+  pnpm.mutate = (target) => { installGuarded(target, 'other', 'other', '1.0.0', '*') }
+  expect((await runProfilePnpm(context, ['add', 'other@1.0.0'], service)).exitCode).toBe(0)
+  expect(Object.keys(readProfileManifest('dsh', dir).dependencies ?? {})).toEqual(['managed', 'other'])
+})

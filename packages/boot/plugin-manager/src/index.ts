@@ -25,7 +25,7 @@ import {
   getDshRuntimeVersion, ResolutionRestartRequired,
   assertBundlePlatform, UnsupportedBundlePlatformError,
 } from '@deepseek-ai/dsh-app-boot'
-import { OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
+import { MANAGED_BUNDLES, OPTIONAL_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG, PROTECTED_PLUGINS } from '@deepseek-ai/dsh-official-bundles'
 import type {} from '@deepseek-ai/dsh-hmr'
 import type { ProfileContext, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
 import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
@@ -188,6 +188,7 @@ function updateRefusal<B extends Pick<BundleInfo, 'name' | 'installed' | 'availa
   if (bundle === undefined || !bundle.installed || bundle.availability !== 'profile' || bundle.official || bundle.source === undefined) {
     return `${name} is not a third-party package installed in this profile`
   }
+  if (MANAGED_BUNDLES.has(name)) return `the version of ${name} is set by harness-control`
   // A management bundle cannot be removed, so it cannot be replaced either.
   if (bundle.readOnlyReason !== undefined) return `${bundle.name} carries plugin management and cannot be removed`
   const installed = bundle.version
@@ -543,7 +544,7 @@ export class PluginManager extends TypertRemoteService {
       }
       // Installation-owned copies remain protected even if a profile also declares their names.
       const owned = installed && !shipped
-      const removable = owned || (enabled && !installed && !shipped)
+      const removable = !MANAGED_BUNDLES.has(name) && (owned || (enabled && !installed && !shipped))
       const sourceOf = (packageName?: string): { source?: string } =>
         owned ? { source: dependencySpec(name, recorded[name] as string, this.profile.dir, packageName) } : {}
       const readOnlyReason = this.protectsManager(name) ? 'management-required' as const : undefined
@@ -747,6 +748,7 @@ export class PluginManager extends TypertRemoteService {
       from, to: version, step: 'check',
       result: { changed: false, application: 'failed', stage: 'install', target: name, error },
     })
+    if (MANAGED_BUNDLES.has(name)) return refusedBefore({ code: 'managed-version' })
     if (typeof target === 'string') return refusedBefore({ code: 'invalid-spec', diagnostic: target })
     const { bundle } = target
     if (semver.valid(version) === null || !semver.gt(version, from)) {
@@ -980,6 +982,7 @@ export class PluginManager extends TypertRemoteService {
       const before = readProfileManifest('dsh', this.profile.dir).dependencies ?? {}
       // With HMR, an installed package is removed before another version is installed, so its plugins stop first.
       const known = specPackageName(spec, before, this.profile.dir)
+      if (known !== undefined && MANAGED_BUNDLES.has(known)) throw new ManagementFailure('managed-version')
       if (this.ownerContext.get('hmr') !== undefined && known !== undefined && Object.hasOwn(before, known)) {
         throw new ManagementFailure('already-installed')
       }
@@ -1147,6 +1150,7 @@ export class PluginManager extends TypertRemoteService {
   @Remote
   removeBundle(name: string): Promise<ChangeResult> {
     return this.change(async (result) => {
+      if (MANAGED_BUNDLES.has(name)) throw new ManagementFailure('managed-version')
       const installed = await this.configure(async () => {
         const bundle = (await this.listBundles()).find(item => item.name === name)
         if (bundle === undefined || !bundle.removable) throw new ManagementFailure('not-removable')
@@ -1223,7 +1227,7 @@ export class PluginManager extends TypertRemoteService {
     const task = runProfilePnpm({ ...this.profile, profile: this.profile.name }, args, {
       execution: 'service', ...this.profile.packageManager ?? { command: this.pnpmCommand },
       signal: signal === undefined ? this.abort.signal : AbortSignal.any([this.abort.signal, signal]),
-      outputBytes: this.outputBytes, activateNewBundles: false, idleTimeoutMs: this.idleTimeoutMs,
+      outputBytes: this.outputBytes, activateNewBundles: false, managed: MANAGED_BUNDLES, idleTimeoutMs: this.idleTimeoutMs,
       lookupTimeoutMs: this.inspectTimeoutMs, ...expected === undefined ? {} : { expected },
       onOutput: (text, stream) => {
         this.ownerContext.emit('plugin-manager/install-log', { ...identity, jobId, argv, cwd, stream, text })

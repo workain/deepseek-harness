@@ -61,6 +61,7 @@ const CODE_KEYS = {
   'incompatible-version': 'reasonIncompatibleVersionUnnamed',
   'unsupported-platform': 'reasonUnsupportedPlatform',
   'unexpected-package': 'reasonUnexpectedPackage',
+  'managed-version': 'reasonManagedVersion',
   'operation-error': 'reasonOperationError',
 } satisfies Record<ManagementError['code'], PluginManagerLocaleKey>
 
