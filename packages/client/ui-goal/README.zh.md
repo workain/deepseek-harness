@@ -25,7 +25,11 @@ Web GUI 的 goal 界面同时显示持久 goal 状态及当前的进程本地激
 <a id="use-this-package"></a>
 ## 使用本包
 
-与 `ui-conversation` 及 goal 领域包一起挂载本插件；只要会话存在目标，条带就会作为 composer 上下文堆栈的第二张卡片出现（位于 Todo 之后、Queue 之前）。Todo 与 Goal 使用相同的面板 elevation，使其位于 composer 层级之上。条带的动作按编辑、清除、暂停或恢复的顺序排列，与 Queue 行的编辑和移除位置一致。已 armed 的 active goal 提供暂停动作，激活状态未知时暂停按钮显示为禁用；active-but-disarmed、paused 或 blocked 的 goal 提供恢复；编辑在 ui-primitives 的 `InlineEditor` 中重写目标文本，多行目标编辑后仍保留换行；清除移除目标，并在投影追上之前抑制条带。
+与 `ui-conversation` 及 goal 领域包一起挂载本插件；只要会话存在目标，条带就会作为 composer 上下文堆栈的第二张卡片出现（位于 Todo 之后、Queue 之前）。Todo 与 Goal 使用相同的面板 elevation，使其位于 composer 层级之上。条带的动作按编辑、清除、暂停或恢复的顺序排列，与 Queue 行的编辑和移除位置一致。已 armed 的 active goal 提供暂停动作，激活状态未知时暂停按钮显示为禁用；active-but-disarmed、paused 或 blocked 的 goal 提供带文字的“继续”按钮；编辑在 ui-primitives 的 `InlineEditor` 中重写目标文本，多行目标编辑后仍保留换行；清除移除目标，并在投影追上之前抑制条带。
+
+### goal 为何停止，以及如何继续
+
+已阻塞的 goal 会在条带上以文字显示原因。Host 设置的原因（轮次上限、缺少权限、无人回答的请求）以页面语言显示，其他原因显示所记录的消息。“继续”会恢复 goal。没有权限或轮次已用完的 goal 无法恢复，因此“继续”会以相同目标和相同轮次上限重新设置：新 goal 从第零轮开始，并拥有按下按钮的用户的权限。
 
 ### 指令输入气泡
 
@@ -65,7 +69,7 @@ Web GUI 的 goal 界面同时显示持久 goal 状态及当前的进程本地激
 <a id="model-experience"></a>
 ## 模型体验
 
-间接影响：条带路由 `goals/edit`、`goals/pause`、`goals/resume` 与 `goals/clear` 变更；宿主 GoalService 拥有这些变更排队的模型可见 goal 上下文消息。
+间接影响：条带路由 `goals/create`、`goals/edit`、`goals/pause`、`goals/resume` 与 `goals/clear` 变更；宿主 GoalService 拥有这些变更排队的模型可见 goal 上下文消息。
 
 #### KV Cache 影响
 
@@ -79,7 +83,7 @@ Web GUI 的 goal 界面同时显示持久 goal 状态及当前的进程本地激
 这些限制界定了当前 goal 界面。它们是当前包约束，不是 goal 领域对比或任务积压。
 
 - **Host 状态与 preset 无关**——把活跃会话切换到 `minimal` 后，Host 拥有的 goal 仍会保留。`/goal` 与 goal 工具会消失，但该条带仍可编辑、暂停、恢复或清除 goal。
-- **无轮次预算控制**——该条带无法提高 `maxGoalRounds`。恢复已用完全部轮次的 goal（例如因轮次上限而受阻的 goal）会失败，并显示行内错误；需先请 agent 提高该 goal 的轮次上限。
+- **无轮次预算控制**——该条带无法更改 `maxGoalRounds`。继续已用完全部轮次的 goal 会以相同上限重新开始；如需其他上限，请让 agent 设置。
 
 <a id="dev-note"></a>
 ### 开发备注

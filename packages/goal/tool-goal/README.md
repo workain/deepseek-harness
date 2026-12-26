@@ -1,5 +1,5 @@
 ---
-description: "The model-facing goal tools for users and maintainers choosing, composing, or debugging get_goal, create_goal, and update_goal."
+description: "The model-facing goal tools for users and maintainers choosing, composing, or debugging get_goal, create_goal, wait_for_goal, and update_goal."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-tool-goal` lets a model read persisted goals and infer and create a long-running goal from a direct human request. Creating, editing, pausing, or resuming requires that direct request in a top-level agent turn; completing or blocking also works in an autonomous goal round. Updates require the exact goal id and revision returned by a prior read. `resume` rearms active-but-disarmed or blocked goals, while users resume durable paused goals through Web or `/goal resume`. Autonomous blocking requires the same condition for a configurable threshold of three consecutive rounds by default.
+`dsh-tool-goal` lets a model read persisted goals and infer and create a long-running goal from a direct human request. Creating, editing, pausing, or resuming requires that direct request in a top-level agent turn; completing or blocking also works in an autonomous goal round. Updates require the exact goal id and revision returned by a prior read. `resume` rearms active-but-disarmed or blocked goals, while users resume durable paused goals through Web or `/goal resume`. Autonomous blocking requires the same condition for a configurable threshold of three consecutive rounds by default. `wait_for_goal` lets a goal wait for something outside the session without using up a round.
 
 ## Table of Contents
 
@@ -29,15 +29,20 @@ Mount `dsh-tool-goal` beside the goal service when the model should create and u
 
 ### Tools
 
-All three tools return the same compact JSON — `{ goal: null }` when no goal is current, otherwise the goal's id, revision, objective, phase, rounds started, round cap, optional blocker reason, and whether continuation is armed — matching what Native callers already render.
+`get_goal`, `create_goal`, and `update_goal` return the same compact JSON — `{ goal: null }` when no goal is current, otherwise the goal's id, revision, objective, phase, rounds started, round cap, optional blocker reason, and whether continuation is armed — matching what Native callers already render.
 
 | Tool | What it does |
 |---|---|
 | `get_goal()` | Reads the current goal, or `null` when none is current |
 | `create_goal(objective, max_goal_rounds?)` | Creates one goal from a direct top-level human turn, or replaces a stopped one when a person asks |
+| `wait_for_goal(minutes, waiting_for)` | Waits inside the open turn and returns `{ outcome: "time" }` or `{ outcome: "message" }` |
 | `update_goal(goal_id, revision, action, objective?, max_goal_rounds?, blocked_reason?)` | `edit`, `pause`, `resume`, `complete`, or `blocked` on the exact goal revision |
 
 Call `get_goal` before `update_goal` and copy the exact `goal_id` and `revision`; all calls are exclusive, so a model-ordered batch observes earlier mutations and their new revisions. `objective` and `max_goal_rounds` affect only `edit` and are ignored for all other actions. `blocked_reason` is required and non-empty for `blocked`, persisted with the stable code `model-reported`, and ignored for all other actions. Ignored fields cannot change the objective, round cap, or blocker reason. Declared types, authority, and exact-revision checks still apply. For `edit`, exact empty-string objectives and zero round caps count as omitted, and at least one meaningful replacement is required.
+
+### Wait without using rounds
+
+The driver starts another round whenever a turn ends with an active goal, so a goal that only waits for CI, a review, or another session would spend its rounds on asking again. `wait_for_goal` keeps the turn open instead. It ends when the requested minutes are over, or as soon as a message waits for the agent, whichever comes first. Pausing the goal or stopping the turn cancels the wait. It does not watch the thing itself: after `time` the agent checks and may wait again. It needs an active goal and refuses other calls with `GOAL_TOOL_INVALID_WAIT`.
 
 ### Configure it
 
@@ -46,9 +51,10 @@ Call `get_goal` before `update_goal` and copy the exact `goal_id` and `revision`
   name: '@deepseek-ai/dsh-tool-goal'
   config:
     blockedAfterConsecutiveRounds: 3
+    maxWaitMinutes: 60
 ```
 
-The value must be a positive safe integer. It supplies both the hard lower bound on model self-blocking and the number named in model guidance. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-goal) is the exhaustive source for every accepted field.
+Both values must be positive safe integers. `maxWaitMinutes` is the longest single wait; a longer request is shortened to it. `blockedAfterConsecutiveRounds` supplies both the hard lower bound on model self-blocking and the number named in model guidance. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-goal) is the exhaustive source for every accepted field.
 
 ### Authority rules
 
@@ -81,11 +87,12 @@ This section explains how the tools enforce authority and render output; the obs
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: tool registration, config, system-prompt section, result rendering |
 | [`src/authority.ts`](src/authority.ts) | Execution-time authority checks and goal-round acceptance |
+| [`src/wait.ts`](src/wait.ts) | The wait: ends on time, on a message, or on cancellation |
 | [`src/wrapup.ts`](src/wrapup.ts) | Closing-message instruction for terminal autonomous updates |
 
 ### Tool output
 
-All three tools share one canonical output: the compact JSON `{ goal: null }` or `{ goal: { id, revision, objective, phase, roundsStarted, maxGoalRounds, blockedReason? }, activation }`. `activation` in a result is a live observation and never becomes replay authority. UI clients receive pure generic cards — read for `get_goal`, other for mutations.
+`get_goal`, `create_goal`, and `update_goal` share one canonical output: the compact JSON `{ goal: null }` or `{ goal: { id, revision, objective, phase, roundsStarted, maxGoalRounds, blockedReason? }, activation }`. `activation` in a result is a live observation and never becomes replay authority. UI clients receive pure generic cards — read for `get_goal`, other for mutations.
 
 </details>
 
@@ -115,7 +122,7 @@ A fixed goal policy allows inferring goal intent in any language, explains rearm
 ##### Goal policy
 
 ```markdown
-create_goal may infer goal intent from a direct human request in any language. After session resume or fork, an active goal is disarmed: when a human asks to continue or resume in any wording or language, use update_goal action resume to rearm it. Mark complete only when the objective is actually achieved. Mark blocked only after the same blocking condition persists for at least 3 consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, or useful remaining work is not blocked.
+create_goal may infer goal intent from a direct human request in any language. After session resume or fork, an active goal is disarmed: when a human asks to continue or resume in any wording or language, use update_goal action resume to rearm it. Mark complete only when the objective is actually achieved. Mark blocked only after the same blocking condition persists for at least 3 consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, or useful remaining work is not blocked. When all that is left for now is to wait for something outside, such as CI, a review, or another session, call wait_for_goal instead of ending the turn: ending it uses up a goal round.
 ```
 
 #### Token effect
@@ -130,7 +137,7 @@ Prefix-stable while the plugin scope, configured threshold, and guidance text ar
 
 #### What the model sees
 
-The generated [`get_goal`, `create_goal`, and `update_goal` schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-goal). Successful results are compact JSON. A mutation appends the goal domain's durable `goal/change` event without queuing model context. `activation` in a result is a live observation and never becomes replay authority.
+The generated [`get_goal`, `create_goal`, `wait_for_goal`, and `update_goal` schemas](../../../docs/tool-catalog.md#deepseek-aidsh-tool-goal). Successful results are compact JSON. A mutation appends the goal domain's durable `goal/change` event without queuing model context. `activation` in a result is a live observation and never becomes replay authority.
 
 #### Token effect
 
@@ -149,6 +156,8 @@ These limits define when the goal tools are a poor fit or need special care. The
 
 - **Semantic intent remains model judgment** — execution can prove that the current turn contains a direct human message, not whether the request is substantial enough to merit a goal.
 - **Same-condition blocking remains model judgment** — the runtime enforces distinct admitted-round count, not semantic equivalence of obstacles; an independent evaluator is deferred.
+- **No total limit on waiting** — each wait is bounded, their number is not; a person can pause the goal at any time.
+- **A wait does not survive a restart** — it lives in the open turn, like every other running tool call.
 - **No scheduling or direct human rendering** — these tools mutate state only; the same-session driver and `dsh-command-goal` are independent consumers of the same domain.
 - **Goal-round authority requires a driver** — the autonomous `complete`/`blocked` path is dormant unless a continuation driver admits goal-sourced user turns; mounting this tool package alone does not create them.
 - **Prompt registration is independent of filtering** — a scope may hide the tools while retaining their guidance unless the deployment scopes both registrations together.

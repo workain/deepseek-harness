@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 何时使用
 
-goal 适合一个需要跨自动 Goal Round 持续的长期完成目标——例如完成一次迁移，或修复所有失败的文档门禁。常规单轮工作不应创建 goal。服务每会话至多保留一个当前 goal：正在运行的 goal 必须先停止或清除，才能被另一个替代。`create()` 只替换已完成的 goal；`replaceStopped()` 还可替换已暂停、已阻塞或已停用续行的 goal，新 goal 不保留其 Round 计数和设置者。
+goal 适合一个需要跨自动 Goal Round 持续的长期完成目标——例如完成一次迁移，或修复所有失败的文档门禁。常规单轮工作不应创建 goal。服务每会话至多保留一个当前 goal：正在运行的 goal 必须先停止或清除，才能被另一个替代。`create()` 只替换已完成的 goal；`replaceStopped()` 还可替换已暂停、已阻塞或已停用续行的 goal，新 goal 不保留其 Round 计数和设置者。Remote 方法 `goals.create` 为页面上的用户执行同样的替换。
 
 ### 配置服务
 

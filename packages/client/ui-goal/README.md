@@ -25,7 +25,11 @@ The Web GUI goal surface shows both the durable goal state and its current proce
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this plugin alongside `ui-conversation` and the goal domain package; the strip then appears as the second card in the composer-context stack (after Todo, before Queue) whenever the session has a goal. Todo and Goal use the same panel elevation above the composer. The strip orders its actions edit, clear, then pause or resume, matching the Queue rows' edit and remove positions. An armed active goal offers pause, shown disabled until its activation is known; an active-but-disarmed, paused, or blocked goal offers resume; edit rewrites the objective in the ui-primitives `InlineEditor`, so multi-line objectives survive editing; clear removes the goal and suppresses the strip until the projection catches up.
+Mount this plugin alongside `ui-conversation` and the goal domain package; the strip then appears as the second card in the composer-context stack (after Todo, before Queue) whenever the session has a goal. Todo and Goal use the same panel elevation above the composer. The strip orders its actions edit, clear, then pause or resume, matching the Queue rows' edit and remove positions. An armed active goal offers pause, shown disabled until its activation is known; an active-but-disarmed, paused, or blocked goal offers a labelled Continue button; edit rewrites the objective in the ui-primitives `InlineEditor`, so multi-line objectives survive editing; clear removes the goal and suppresses the strip until the projection catches up.
+
+### Why a goal stopped, and how it goes on
+
+A blocked goal shows its reason as text on the strip. Reasons set by the Host (round limit, missing rights, an unanswered request) appear in the language of the page; other reasons show the recorded message. Continue resumes the goal. When it has no rights or no rounds left it cannot be resumed, so Continue sets the same objective with the same round cap anew: the new goal starts at round zero and has the rights of the person who pressed the button.
 
 ### The command-input bubble
 
@@ -65,7 +69,7 @@ Read these pages when the goal surface is not enough. They move from the browser
 <a id="model-experience"></a>
 ## Model Experience
 
-Indirectly, through the `goals/edit`, `goals/pause`, `goals/resume`, and `goals/clear` mutations the strip routes; the host GoalService owns the model-visible goal context message those mutations queue.
+Indirectly, through the `goals/create`, `goals/edit`, `goals/pause`, `goals/resume`, and `goals/clear` mutations the strip routes; the host GoalService owns the model-visible goal context message those mutations queue.
 
 #### KV Cache effect
 
@@ -79,7 +83,7 @@ None unless the queued goal context is admitted. An admitted context extends the
 These limits define the current goal surface. They are current package constraints, not a goal-domain comparison or a task backlog.
 
 - **Preset-independent host state** — switching an active session to `minimal` leaves its host-owned goal intact. `/goal` and goal tools disappear, while this strip can still edit, pause, resume, or clear the goal.
-- **No round-budget control** — the strip cannot raise `maxGoalRounds`. Resuming a goal that used every round, such as one blocked by its round limit, fails with an inline error; ask the agent to raise the goal's round limit first.
+- **No round-budget control** — the strip cannot change `maxGoalRounds`. Continuing a goal that used every round starts it anew with the same cap; ask the agent to set another one.
 
 <a id="dev-note"></a>
 ### Dev Note
