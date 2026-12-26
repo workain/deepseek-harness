@@ -215,6 +215,7 @@ describe('GoalBar', () => {
     render(<GoalBar goal={goal} {...actions} t={t} />)
     expect(screen.getByText('受阻的目标')).toBeTruthy()
     expect(screen.getByText('受阻的目标').closest('[title]')?.getAttribute('title')).toBe('No progress in 3 rounds')
+    expect(screen.getByText('No progress in 3 rounds')).toBeTruthy()
   })
 
   it('blocked goal: offers resume and no pause', () => {

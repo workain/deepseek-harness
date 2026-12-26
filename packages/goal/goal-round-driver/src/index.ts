@@ -226,12 +226,13 @@ export function apply(ctx: Context): void {
     }
     const attribution = await Promise.race([ctx.goals.attribution(agent, goalRef(goal)), unloading.promise])
     if (attribution === undefined || !readyAfterCheckpoint(state)) return
-    // On such a Host a round has the rights of the people who set the goal. Without them it could do nothing, and
-    // neither a resume nor an edit brings them back: only a new goal records who set it.
+    // On such a Host a round has the rights of the people who set the goal. When they are not known, tools that ask for
+    // those rights refuse, and tools that do not ask would work for nobody known. Neither a resume nor an edit helps:
+    // only a new goal records who set it.
     if (launchRequiresTenantAdmission() && (attribution.settersUnknown !== undefined || attribution.setBy.length === 0)) {
       ctx.goals.block(agent, goalRef(goal), {
         code: 'rights-missing',
-        message: 'This goal stopped because it is not known who set it, so it has no rights to work with. Write in the chat what the goal should be, and the agent sets it anew with your rights.',
+        message: 'Write in the chat what this goal should be, and the agent sets it anew with your rights. It stopped because it is not known who set it.',
       })
       return
     }
