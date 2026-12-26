@@ -678,14 +678,15 @@ export class GoalService extends TypertRemoteService {
   }
 
   /**
-   * Create one Goal through the remote boundary.
+   * Create one Goal through the remote boundary, also in the place of a stopped one.
    * @param agent - exact live Agent resolved from the wire identity.
    * @param request - objective and optional round cap.
    * @returns the created Goal identity.
    */
   @Remote('create')
   remoteExportCreate(agent: Agent, request: CreateGoalRequest): CreateGoalResult {
-    const view = this.create(agent, request)
+    const current = this.get(agent)
+    const view = current === undefined ? this.create(agent, request) : this.replaceStopped(agent, current, request)
     return { ref: { id: view.id, revision: view.revision } }
   }
 }

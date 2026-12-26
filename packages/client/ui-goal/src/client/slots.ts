@@ -53,7 +53,7 @@ export interface GoalBarActions {
   onEdit: (objective: string) => Promise<GoalActionResult>
   /** Pause an active goal. */
   onPause: () => Promise<GoalActionResult>
-  /** Resume a paused goal. */
+  /** Continue a stopped goal; one without rights or rounds left is set anew. */
   onResume: () => Promise<GoalActionResult>
   /** Clear the current goal (tombstone). */
   onClear: () => Promise<GoalActionResult>

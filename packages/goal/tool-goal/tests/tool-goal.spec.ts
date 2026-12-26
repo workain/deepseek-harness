@@ -167,12 +167,12 @@ function resultGoal(result: ToolExecutionResult): Record<string, unknown> {
 }
 
 describe('goal tool registration and presentation', () => {
-  it('registers three exclusive tools plus configured guidance and disposes all contributions', async () => {
+  it('registers its exclusive tools plus configured guidance and disposes all contributions', async () => {
     const { ctx, fiber } = await harness({ blockedAfterConsecutiveRounds: 5 })
     expect(['create_goal', 'get_goal', 'update_goal'].map(name => ctx.tools.get(name)?.name))
       .toEqual(['create_goal', 'get_goal', 'update_goal'])
     const pipeline = new ToolExecutionPipeline(ctx)
-    for (const name of ['create_goal', 'get_goal', 'update_goal']) {
+    for (const name of ['create_goal', 'get_goal', 'update_goal', 'wait_for_goal']) {
       expect(pipeline.executionMode({ signal: testToolSignal, callId: ToolCallId(name), name, arguments: {} }))
         .toEqual({ kind: 'exclusive' })
     }
@@ -245,6 +245,17 @@ describe('goal tool registration and presentation', () => {
       'blockedAfterConsecutiveRounds must be a positive safe integer',
     )
     expect(ctx.tools.get('get_goal')).toBeUndefined()
+  })
+
+  it('refuses a wait limit below one minute, and a wait without an active goal', async () => {
+    const { ctx, root } = await harness()
+    expect(() => { toolGoal.apply(ctx, { maxWaitMinutes: 0 }) }).toThrow('maxWaitMinutes must be a positive safe integer')
+    openTurn(root, { kind: 'user' })
+    const result = await execute(ctx, 'wait_for_goal', { minutes: 5, waiting_for: 'CI' }, root.agent)
+    expect(result.error?.info?.code).toBe('GOAL_TOOL_INVALID_WAIT')
+    expect(ctx.tools.get('wait_for_goal')?.presentCall?.({ minutes: 5, waiting_for: 'CI' })).toEqual({
+      card: 'generic', title: 'Wait up to 5 min: CI', kind: 'other',
+    })
   })
 
   it('resolves the direct-apply default before registration', async () => {

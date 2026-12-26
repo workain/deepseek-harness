@@ -24,6 +24,7 @@ import {
   requireDirectHuman,
   requirePersonsRequest,
 } from './authority.ts'
+import { waitForMessage } from './wait.ts'
 import { renderWrapupContext } from './wrapup.ts'
 
 export const name = 'tool-goal'
@@ -33,16 +34,20 @@ export const inject = ['agents', 'goals', 'tools', 'systemPrompt']
 export interface Config {
   /** Minimum admitted goal rounds before the model may self-report `blocked`. */
   blockedAfterConsecutiveRounds?: number
+  /** Longest single wait of `wait_for_goal` in minutes; a longer request is shortened to it. */
+  maxWaitMinutes?: number
 }
 
 /** Schemastery config for the goal-tool policy. */
 export const Config: z<Config> = z.object({
   blockedAfterConsecutiveRounds: z.number().step(1).min(1).default(3),
+  maxWaitMinutes: z.number().step(1).min(1).default(60),
 })
 
 /** Fully materialized tool policy. */
 interface ResolvedConfig {
   readonly blockedAfterConsecutiveRounds: number
+  readonly maxWaitMinutes: number
 }
 
 type UpdateAction = 'edit' | 'pause' | 'resume' | 'complete' | 'blocked'
@@ -123,7 +128,8 @@ function guidance(blockedAfter: number): string {
     + 'resume to rearm it. Mark complete only when the objective is actually achieved. Mark '
     + `blocked only after the same blocking condition persists for at least ${blockedAfter} `
     + 'consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, '
-    + 'or useful remaining work is not blocked.'
+    + 'or useful remaining work is not blocked. When all that is left for now is to wait for something outside, such as '
+    + 'CI, a review, or another session, call wait_for_goal instead of ending the turn: ending it uses up a goal round.'
 }
 
 /** Validate config even when apply is called directly outside Loader normalization. */
@@ -132,7 +138,11 @@ function resolveConfig(config: Config): ResolvedConfig {
   if (!Number.isSafeInteger(blockedAfter) || blockedAfter < 1) {
     throw new TypeError('blockedAfterConsecutiveRounds must be a positive safe integer')
   }
-  return { blockedAfterConsecutiveRounds: blockedAfter }
+  const maxWaitMinutes = config.maxWaitMinutes ?? 60
+  if (!Number.isSafeInteger(maxWaitMinutes) || maxWaitMinutes < 1) {
+    throw new TypeError('maxWaitMinutes must be a positive safe integer')
+  }
+  return { blockedAfterConsecutiveRounds: blockedAfter, maxWaitMinutes }
 }
 
 /** Whether optional text is meaningful rather than a strict-schema empty filler. */
@@ -187,7 +197,7 @@ function present(title: string, kind: 'read' | 'other', rawInput?: unknown): Gen
   return { card: 'generic', title, kind, ...rawInput === undefined ? {} : { rawInput } }
 }
 
-/** Register the three Codex-shaped goal tools and their shared policy section. */
+/** Register the three Codex-shaped goal tools, the wait, and their shared policy section. */
 export function apply(ctx: Context, config: Config): void {
   const resolved = resolveConfig(config)
   ctx.systemPrompt.section({
@@ -239,6 +249,39 @@ export function apply(ctx: Context, config: Config): void {
       return Promise.resolve(goalValue(goal))
     },
     presentCall: args => present('Create goal', 'other', args.objective),
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'wait_for_goal',
+    description: 'Wait while the active goal depends on something outside this session, such as CI, a review, or another session. '
+      + 'It uses up no goal round. It returns early when a message arrives; outcome "message" then means: end your turn if the message is not in it yet. '
+      + 'After outcome "time", check the thing you wait for and wait again if it is not ready.',
+    parameters: {
+      minutes: { type: 'number', required: true, description: `Whole minutes until you want to check again, at most ${resolved.maxWaitMinutes}.` },
+      waiting_for: { type: 'string', required: true, description: 'What you wait for, in a few words. The user sees it.' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          outcome: { type: 'string', required: true, enum: ['time', 'message'] },
+        },
+      },
+      render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+    },
+    async execute(args, exec) {
+      const { agent } = goalToolExecution(ctx, exec)
+      if (!Number.isSafeInteger(args.minutes) || args.minutes < 1 || args.waiting_for.trim() === '') {
+        throw new HarnessError('minutes must be a positive whole number and waiting_for must not be empty', 'GOAL_TOOL_INVALID_WAIT')
+      }
+      if (ctx.goals.get(agent)?.phase !== 'active') {
+        throw new HarnessError('there is no active goal to wait for', 'GOAL_TOOL_INVALID_WAIT')
+      }
+      const minutes = Math.min(args.minutes, resolved.maxWaitMinutes)
+      return { outcome: await waitForMessage(ctx, agent, minutes * 60_000, exec.signal) }
+    },
+    presentCall: args => present(`Wait up to ${args.minutes} min: ${args.waiting_for}`, 'other'),
   }))
 
   ctx.tools.register(defineTool({

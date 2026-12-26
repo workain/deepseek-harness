@@ -14,6 +14,10 @@ export const zh = {
   'action.resume': '恢复目标',
   'action.edit': '编辑目标',
   'action.clear': '清除目标',
+  'action.continue': '继续',
+  'reason.round-limit': '轮次已用完。',
+  'reason.rights-missing': '不知道是谁设置了此目标，因此它没有任何权限。',
+  'reason.unanswered-request': '需要有人回答，但当时无人能回答。请在聊天中回答。',
 } satisfies Record<string, string>
 
 /** The goal namespace key union. */
@@ -33,6 +37,10 @@ export const en = {
   'action.resume': 'Resume goal',
   'action.edit': 'Edit goal',
   'action.clear': 'Clear goal',
+  'action.continue': 'Continue',
+  'reason.round-limit': 'All rounds are used up.',
+  'reason.rights-missing': 'It is not known who set this goal, so it has no rights.',
+  'reason.unanswered-request': 'An answer was needed that nobody could give. Answer in the chat.',
 } satisfies Record<GoalKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -49,6 +57,10 @@ export const ja = {
   'action.resume': '目標を再開',
   'action.edit': '目標を編集',
   'action.clear': '目標をクリア',
+  'action.continue': '続ける',
+  'reason.round-limit': 'ラウンドを使い切りました。',
+  'reason.rights-missing': 'この目標を設定した人が不明なため、権限がありません。',
+  'reason.unanswered-request': '必要な回答を誰も返せませんでした。チャットで回答してください。',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -65,6 +77,10 @@ export const es = {
   'action.resume': 'Reanudar objetivo',
   'action.edit': 'Editar objetivo',
   'action.clear': 'Objetivo claro',
+  'action.continue': 'Continuar',
+  'reason.round-limit': 'Se han agotado todas las rondas.',
+  'reason.rights-missing': 'No se sabe quién fijó este objetivo, así que no tiene permisos.',
+  'reason.unanswered-request': 'Hacía falta una respuesta que nadie podía dar. Responde en el chat.',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -81,6 +97,10 @@ export const fr = {
   'action.resume': "Reprendre l'objectif",
   'action.edit': "Modifier l'objectif",
   'action.clear': 'Objectif clair',
+  'action.continue': 'Continuer',
+  'reason.round-limit': 'Tous les tours sont épuisés.',
+  'reason.rights-missing': "On ne sait pas qui a défini cet objectif, il n'a donc aucun droit.",
+  'reason.unanswered-request': 'Il fallait une réponse que personne ne pouvait donner. Répondez dans le chat.',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -97,6 +117,10 @@ export const de = {
   'action.resume': 'Ziel fortsetzen',
   'action.edit': 'Ziel bearbeiten',
   'action.clear': 'Klares Ziel',
+  'action.continue': 'Fortsetzen',
+  'reason.round-limit': 'Alle Runden sind aufgebraucht.',
+  'reason.rights-missing': 'Es ist nicht bekannt, wer dieses Ziel gesetzt hat, daher hat es keine Rechte.',
+  'reason.unanswered-request': 'Es fehlte eine Antwort, die niemand geben konnte. Antworte im Chat.',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -113,6 +137,10 @@ export const ru = {
   'action.resume': 'Возобновить цель',
   'action.edit': 'Изменить цель',
   'action.clear': 'Четкая цель',
+  'action.continue': 'Продолжить',
+  'reason.round-limit': 'Все раунды израсходованы.',
+  'reason.rights-missing': 'Неизвестно, кто поставил эту цель, поэтому у неё нет прав.',
+  'reason.unanswered-request': 'Нужен был ответ, который никто не мог дать. Ответьте в чате.',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -129,4 +157,8 @@ export const pt = {
   'action.resume': 'Retomar meta',
   'action.edit': 'Editar meta',
   'action.clear': 'Objetivo claro',
+  'action.continue': 'Continuar',
+  'reason.round-limit': 'Todas as rodadas foram usadas.',
+  'reason.rights-missing': 'Não se sabe quem definiu esta meta, por isso ela não tem permissões.',
+  'reason.unanswered-request': 'Era necessária uma resposta que ninguém podia dar. Responda no chat.',
 } satisfies Record<keyof typeof en, string>

@@ -316,6 +316,16 @@ describe('GoalService creation and replay', () => {
 })
 
 describe('GoalService mutations', () => {
+  it('replaces a stopped goal through Remote creation, but not a running one', async () => {
+    const { ctx, agent } = await harness()
+    const first = ctx.goals.remoteExportCreate(agent, { objective: 'first' })
+    expect(() => ctx.goals.remoteExportCreate(agent, { objective: 'second' })).toThrow('still running')
+    ctx.goals.block(agent, first.ref, { code: 'round-limit', message: 'Stopped.' })
+    const second = ctx.goals.remoteExportCreate(agent, { objective: 'second' })
+    expect(second.ref.id).not.toBe(first.ref.id)
+    expect(ctx.goals.get(agent)).toMatchObject({ objective: 'second', phase: 'active', activation: 'armed', roundsStarted: 0 })
+  })
+
   it('adapts Remote creation and reuses business methods for later mutations', async () => {
     const { ctx, agent } = await harness()
     const created = ctx.goals.remoteExportCreate(agent, { objective: 'remote lifecycle' })

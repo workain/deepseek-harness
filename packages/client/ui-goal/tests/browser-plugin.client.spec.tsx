@@ -92,6 +92,7 @@ async function bench(options: {
   }
   const goals = (prefix: string) => ({
     get: answer(`${prefix}/get`, goalView()),
+    create: answer(`${prefix}/create`, { ref }),
     edit: answer(`${prefix}/edit`, { ref }),
     pause: answer(`${prefix}/pause`, { ref }),
     resume: answer(`${prefix}/resume`, { ref }),
@@ -253,6 +254,19 @@ describe('ui-goal browser plugin', () => {
     expect(b.calls[1]?.args).toEqual(['s1', ref])
     expect(b.calls[2]?.args).toEqual(['s1', ref])
     expect(b.calls[3]?.args).toEqual(['s1', ref])
+  })
+
+  it.each([
+    ['round-limit', 8],
+    ['rights-missing', 0],
+  ])('sets a goal stopped by %s anew, because it cannot be resumed', async (code, roundsStarted) => {
+    const projection = makeProjection(5)
+    const b = await bench({ projection: {
+      ...projection, roundsStarted, goal: { ...projection.goal, phase: 'blocked', blockedReason: { code, message: 'Stopped.' } },
+    } })
+    await b.fiber.await()
+    expect(await b.entry()!.inject!(sid('s1')).onResume()).toMatchObject({ ok: true })
+    expect(b.calls).toEqual([expect.objectContaining({ method: 'goals/create', args: ['s1', { objective: 'Ship it', maxGoalRounds: 8 }] })])
   })
 
   it('verbs read a remounted Remote namespace at action time', async () => {

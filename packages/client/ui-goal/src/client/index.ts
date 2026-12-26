@@ -86,11 +86,13 @@ export function apply(ctx: ClientContext): void {
 
   const sessions = ctx.sessions
 
+  const projectionOf = (sessionId: SessionId): GoalProjection | undefined =>
+    (sessions.binding(sessionId)?.session.projections.faceOf('goal')?.getSnapshot() as GoalProjection | null | undefined) ?? undefined
+
   /** The session's current projected CAS ref, read at verb call time (no staleness fence: the RPC's CAS is the guard). */
   const refOf = (sessionId: SessionId): GoalRef | undefined => {
-    const face = sessions.binding(sessionId)?.session.projections.faceOf('goal')
-    const projection = face?.getSnapshot() as GoalProjection | null | undefined
-    if (projection == null) return undefined
+    const projection = projectionOf(sessionId)
+    if (projection === undefined) return undefined
     return { id: projection.goal.id, revision: projection.goal.revision }
   }
 
@@ -141,7 +143,13 @@ export function apply(ctx: ClientContext): void {
         },
         onResume: async () => {
           const ref = refOf(sessionId)
-          if (ref === undefined) return noCurrentGoal
+          const current = projectionOf(sessionId)
+          if (ref === undefined || current === undefined) return noCurrentGoal
+          const { goal, roundsStarted } = current
+          // A goal without rights or without rounds left cannot be resumed. The same goal is set anew, by this person.
+          if (goal.blockedReason?.code === 'rights-missing' || roundsStarted >= goal.maxGoalRounds) {
+            return await ctx.remote.goals.create(sessionId, { objective: goal.objective, maxGoalRounds: goal.maxGoalRounds })
+          }
           return await ctx.remote.goals.resume(sessionId, ref)
         },
         onClear: async () => {

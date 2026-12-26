@@ -218,6 +218,18 @@ describe('GoalBar', () => {
     expect(screen.getByText('No progress in 3 rounds')).toBeTruthy()
   })
 
+  it.each([
+    ['round-limit', '轮次已用完。'],
+    ['rights-missing', '不知道是谁设置了此目标，因此它没有任何权限。'],
+    ['model-reported', 'the message of the agent'],
+  ])('blocked goal: shows why it stopped (%s) and one labelled action to go on', (code, text) => {
+    const actions = makeActions()
+    render(<GoalBar goal={makeGoal({ phase: 'blocked', blockedReason: { code, message: 'the message of the agent' } })} {...actions} t={t} />)
+    expect(screen.getByText(text)).toBeTruthy()
+    fireEvent.click(screen.getByText('继续'))
+    expect(actions.onResume).toHaveBeenCalledTimes(1)
+  })
+
   it('blocked goal: offers resume and no pause', () => {
     const actions = makeActions()
     render(<GoalBar goal={makeGoal({ phase: 'blocked' })} {...actions} t={t} />)

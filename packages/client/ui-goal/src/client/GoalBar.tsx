@@ -34,6 +34,13 @@ const PHASE_LABELS = {
   blocked: 'phase.blocked',
 } as const satisfies Record<string, GoalKey>
 
+/** Why the Host stopped a goal, in the language of the page. Other codes show the Host's or the agent's own message. */
+const REASON_LABELS: Readonly<Record<string, GoalKey>> = {
+  'round-limit': 'reason.round-limit',
+  'rights-missing': 'reason.rights-missing',
+  'unanswered-request': 'reason.unanswered-request',
+}
+
 /** Strip label for an active goal using its process-local activation. */
 function activeLabel(activation: GoalActivation | undefined, t: TranslateNS<'goal'>): string {
   if (activation === 'disarmed') return t('phase.active.disarmed')
@@ -127,7 +134,9 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
     )
   }
 
-  const title = goal.phase === 'blocked' ? goal.blockedReason?.message : undefined
+  const reason = goal.phase === 'blocked' ? goal.blockedReason : undefined
+  const reasonKey = reason === undefined ? undefined : REASON_LABELS[reason.code]
+  const title = reasonKey === undefined ? reason?.message : t(reasonKey)
   const label = goal.phase === 'active' ? activeLabel(activation, t) : t(PHASE_LABELS[goal.phase])
   const resume = goal.phase !== 'active' || activation === 'disarmed'
   const toggleLabel = t(resume ? 'action.resume' : 'action.pause')
@@ -160,12 +169,12 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
           <Tooltip portal label={toggleLabel} side="bottom" delayMs={500}>
             <button
               type="button"
-              className={css.iconBtn}
+              className={resume ? `${css.iconBtn} ${css.continueBtn}` : css.iconBtn}
               disabled={pending || (!resume && activation === undefined)}
               onClick={() => { void runAction(resume ? onResume : onPause) }}
               aria-label={toggleLabel}
             >
-              {resume ? <IconPlayOutlineRegular size={14} /> : <IconPauseOutlineRegular size={14} />}
+              {resume ? <><IconPlayOutlineRegular size={14} /><span>{t('action.continue')}</span></> : <IconPauseOutlineRegular size={14} />}
             </button>
           </Tooltip>
         </div>
