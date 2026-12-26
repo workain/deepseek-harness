@@ -739,7 +739,8 @@ it('reports an overlay overriding a saved plugin toggle', async () => {
 
 it('keeps the rows that the Host launch overlay switches off, whatever a plugin switch saves (harness-control#3138)', async () => {
   const { manager, bundle, overlays, dir, ctx } = await fixture()
-  bundle('extra', HOST_OFF_ROWS.map(id => ({ id, name: './plugin.mjs', config: { service: `probe:${id}` } })))
+  // Off in the bundle: only then does the manager save that a row was switched on.
+  bundle('extra', HOST_OFF_ROWS.map(id => ({ id, name: './plugin.mjs', disabled: true, config: { service: `probe:${id}` } })))
   overlays.push(...hostOffOverrides())
   await manager.setBundleEnabled('extra', false)
   expect(await manager.setBundleEnabled('extra', true)).toMatchObject({ changed: true })
