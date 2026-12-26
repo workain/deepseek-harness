@@ -75,6 +75,7 @@ export class WorkspaceController extends TypertRemoteService {
     if (this.config.documentsDirectory !== undefined) validateDocumentsDirectory(this.config.documentsDirectory)
     this.commands = new WorkspaceCommands(ctx)
     this.feed = new WorkspaceFeed(ctx)
+    ctx.remoteAccess.onInvalidate(() => { this.feed.accessChanged() })
     // This package is the Loader entry for both Remote owners it hosts: the
     // directory-picking seam is abstract and never an entry itself. The child
     // stays pending until a picking backend is composed, so a host without one
@@ -193,46 +194,66 @@ export class WorkspaceController extends TypertRemoteService {
 
   /**
    * Stream a complete Workspace baseline followed by ordered increments. A
-   * non-owner receives only the Workspaces and Sessions `allows()` admits.
-   * When a delivered Workspace is no longer admitted at its next change or
-   * the next order change, the stream sends a `replace` frame with the
-   * complete filtered state instead of a `remove`, because a Client never
-   * resurrects a removed Workspace; a `remove` frame reports a deletion and
-   * reaches only a Client that received that Workspace.
+   * non-owner receives only the Workspaces and Sessions `remoteAccess` admits,
+   * and always all of them: whenever access may have changed, and the admitted
+   * part is no longer what this generation delivered, the stream sends a
+   * `replace` frame with the complete filtered state. A Workspace that is no
+   * longer admitted is taken away by such a frame too and not by a `remove`,
+   * because a Client never resurrects a removed Workspace; a `remove` frame
+   * reports a deletion and reaches only a Client that received that Workspace.
    * @param signal - generation cancellation.
    * @returns baseline followed by ordered Workspace increments.
    */
   @Remote({ mode: 'stream' })
   async *follow(signal: AbortSignal): AsyncIterable<WorkspaceFollowFrame> {
     const access = this.ctx.remoteAccess
-    const visible = (workspaceId: WorkspaceId): boolean => access.allows({ kind: 'workspace', id: workspaceId })
-    const sessions = (sessionIds: readonly SessionId[]): SessionId[] =>
-      sessionIds.filter(sessionId => access.allows({ kind: 'session', id: sessionId }))
-    /** Workspaces this generation has delivered and not yet removed. */
-    const delivered = new Set<WorkspaceId>()
-    /** The admitted part of `value`; it becomes the delivered set. */
-    const filtered = (value: WorkspaceBaseline): WorkspaceBaseline => {
-      const items = value.items.filter(item => visible(item.workspaceId))
-      delivered.clear()
-      for (const item of items) delivered.add(item.workspaceId)
+    /** What this generation has delivered: the Session ids of each Workspace, and both Session sets. */
+    let delivered = new Map<WorkspaceId, readonly SessionId[]>()
+    let archived: readonly SessionId[] = []
+    let pinned: readonly SessionId[] = []
+    /** The admitted part of the current state. */
+    const admitted = (value: WorkspaceBaseline): WorkspaceBaseline => {
+      const allows = access.filter()
+      const sessions = (ids: readonly SessionId[]): SessionId[] => ids.filter(id => allows({ kind: 'session', id }))
       return {
-        items: items.map(item => ({ ...item, sessionIds: sessions(item.sessionIds) })),
+        items: value.items.filter(item => allows({ kind: 'workspace', id: item.workspaceId }))
+          .map(item => ({ ...item, sessionIds: sessions(item.sessionIds) })),
         archivedSessionIds: sessions(value.archivedSessionIds),
         pinnedSessionIds: sessions(value.pinnedSessionIds),
       }
     }
+    const deliver = (value: WorkspaceBaseline): WorkspaceBaseline => {
+      delivered = new Map(value.items.map(item => [item.workspaceId, item.sessionIds]))
+      archived = value.archivedSessionIds
+      pinned = value.pinnedSessionIds
+      return value
+    }
+    const isDelivered = (value: WorkspaceBaseline): boolean =>
+      value.items.length === delivered.size
+      && value.items.every(item => sameIds(item.sessionIds, delivered.get(item.workspaceId)))
+      && sameIds(value.archivedSessionIds, archived) && sameIds(value.pinnedSessionIds, pinned)
     for await (const frame of this.feed.follow(signal)) {
+      if (frame.type === 'baseline') {
+        yield { type: 'baseline', value: deliver(admitted(frame.value)) }
+        continue
+      }
+      if (frame.type === 'access') {
+        const value = admitted(this.feed.baseline())
+        if (!isDelivered(value)) yield { type: 'replace', value: deliver(value) }
+        continue
+      }
+      const allows = access.filter()
+      const visible = (id: WorkspaceId): boolean => allows({ kind: 'workspace', id })
+      const sessions = (ids: readonly SessionId[]): SessionId[] => ids.filter(id => allows({ kind: 'session', id }))
       switch (frame.type) {
-        case 'baseline':
-          yield { type: 'baseline', value: filtered(frame.value) }
-          break
         case 'upsert': {
-          const workspaceId = frame.workspace.workspaceId
+          const { workspaceId } = frame.workspace
           if (visible(workspaceId)) {
-            delivered.add(workspaceId)
-            yield { type: 'upsert', workspace: { ...frame.workspace, sessionIds: sessions(frame.workspace.sessionIds) } }
+            const sessionIds = sessions(frame.workspace.sessionIds)
+            delivered.set(workspaceId, sessionIds)
+            yield { type: 'upsert', workspace: { ...frame.workspace, sessionIds } }
           } else if (delivered.has(workspaceId)) {
-            yield { type: 'replace', value: filtered(this.feed.baseline()) }
+            yield { type: 'replace', value: deliver(admitted(this.feed.baseline())) }
           }
           break
         }
@@ -241,16 +262,18 @@ export class WorkspaceController extends TypertRemoteService {
           break
         case 'order':
           if (frame.workspaceIds.some(workspaceId => delivered.has(workspaceId) && !visible(workspaceId))) {
-            yield { type: 'replace', value: filtered(this.feed.baseline()) }
+            yield { type: 'replace', value: deliver(admitted(this.feed.baseline())) }
           } else {
             yield { type: 'order', workspaceIds: frame.workspaceIds.filter(visible) }
           }
           break
         case 'archived':
-          yield { type: 'archived', archivedSessionIds: sessions(frame.archivedSessionIds) }
+          archived = sessions(frame.archivedSessionIds)
+          yield { type: 'archived', archivedSessionIds: archived }
           break
         case 'pinned':
-          yield { type: 'pinned', pinnedSessionIds: sessions(frame.pinnedSessionIds) }
+          pinned = sessions(frame.pinnedSessionIds)
+          yield { type: 'pinned', pinnedSessionIds: pinned }
           break
         /* v8 ignore next -- closed follow-frame union. */
         default:
@@ -258,6 +281,10 @@ export class WorkspaceController extends TypertRemoteService {
       }
     }
   }
+}
+
+function sameIds(left: readonly SessionId[], right: readonly SessionId[] | undefined): boolean {
+  return left.length === right?.length && left.every((id, index) => id === right[index])
 }
 
 /* v8 ignore next 3 -- closed-union backstop. */

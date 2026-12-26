@@ -549,6 +549,63 @@ describe('WorkspaceController follow', () => {
     await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
   })
 
+  it('sends a non-owner everything it may see once access arrives, not only the Workspaces that change afterwards', async () => {
+    const { controller, ctx, root } = await harness()
+    const ids: WorkspaceId[] = []
+    for (const name of ['first', 'second', 'third']) ids.push((await controller.create({ path: stageDir(root, name) })).workspace.workspaceId)
+    const [first, second, third] = ids as [WorkspaceId, WorkspaceId, WorkspaceId]
+    const session = ctx.sessions.create(SessionId('early'), { meta: { cwd: join(root, 'second') } })
+    await ctx.workspaceRegistry.get(second)!.attachSession(session.id)
+    await controller.pinSession({ sessionId: session.id })
+    let workspaces: readonly WorkspaceId[] = []
+    let sessions: readonly SessionId[] = []
+    ctx.remoteAccess.registerPolicy('test-guest', {
+      bindings: () => [
+        { role: FOLLOWER, resource: { kind: 'global' } },
+        ...workspaces.map(id => ({ role: WORKSPACE_VIEWER, resource: { kind: 'workspace', id } as const })),
+        ...sessions.map(id => ({ role: SESSION_VIEWER, resource: { kind: 'session', id } as const })),
+      ],
+    })
+    const abort = new AbortController()
+    const iterator = followerContext(ctx, { kind: 'test-guest', guest: 'early' }).workspaceController.follow(abort.signal)[Symbol.asyncIterator]()
+    await expect(nextFrame(iterator)).resolves.toEqual({ type: 'baseline', value: { items: [], archivedSessionIds: [], pinnedSessionIds: [] } })
+
+    // The Workspaces first, their Sessions later; two reports at once are answered by one frame.
+    workspaces = ids
+    ctx.remoteAccess.invalidate()
+    ctx.remoteAccess.invalidate()
+    await controller.rename({ workspaceId: first, title: 'changed' })
+    const all = await nextFrame(iterator)
+    expect(all).toMatchObject({ type: 'replace', value: { pinnedSessionIds: [] } })
+    if (all.type !== 'replace') throw new Error('expected a replace frame')
+    expect(all.value.items.map(item => [item.workspaceId, item.sessionIds])).toEqual([[third, []], [second, []], [first, []]])
+    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'upsert', workspace: { workspaceId: first, title: 'changed' } })
+    sessions = [session.id]
+    ctx.remoteAccess.invalidate()
+    const withSession = await nextFrame(iterator)
+    expect(withSession).toMatchObject({ type: 'replace', value: { pinnedSessionIds: [session.id] } })
+    if (withSession.type !== 'replace') throw new Error('expected a replace frame')
+    expect(withSession.value.items.map(item => item.sessionIds)).toEqual([[], [session.id], []])
+
+    // A report without a change for this caller sends nothing: the next frame is the next change.
+    ctx.remoteAccess.invalidate()
+    await controller.unpinSession({ sessionId: session.id })
+    await expect(nextFrame(iterator)).resolves.toEqual({ type: 'pinned', pinnedSessionIds: [] })
+    ctx.remoteAccess.invalidate()
+    await controller.archiveSession({ sessionId: session.id })
+    await expect(nextFrame(iterator)).resolves.toEqual({ type: 'archived', archivedSessionIds: [session.id] })
+
+    // Withdrawn access takes the Workspace away at once.
+    workspaces = [first, third]
+    ctx.remoteAccess.invalidate()
+    const withoutSecond = await nextFrame(iterator)
+    if (withoutSecond.type !== 'replace') throw new Error('expected a replace frame')
+    expect(withoutSecond.value.items.map(item => item.workspaceId)).toEqual([third, first])
+
+    abort.abort()
+    await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
+  })
+
   it('ignores unrelated domain writes and closes active followers on disposal', async () => {
     const { controller, ctx, root } = await harness()
     const abort = new AbortController()

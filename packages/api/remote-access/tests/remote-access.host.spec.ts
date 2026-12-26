@@ -55,12 +55,12 @@ const DESK: RemoteAccessResourceOf<'test-desk'> = { kind: 'test-desk', id: 'd1' 
 const READER: RemoteAccessRole<'global'> = {
   name: 'test:reader',
   resource: 'global',
-  actions: ['notes/read', 'notes/rooms', 'notes/write', 'event:notes/changed'],
+  actions: ['notes/read', 'notes/rooms', 'notes/roomsAtOnce', 'notes/write', 'event:notes/changed'],
 }
 const SHELF_READER: RemoteAccessRole<'test-shelf'> = {
   name: 'test:shelf-reader',
   resource: 'test-shelf',
-  actions: ['notes/rooms', 'notes/read', 'event:notes/changed'],
+  actions: ['notes/rooms', 'notes/roomsAtOnce', 'notes/read', 'event:notes/changed'],
 }
 const SHELF_WRITER: RemoteAccessRole<'test-shelf'> = { name: 'test:shelf-writer', resource: 'test-shelf', actions: ['notes/write'] }
 const DESK_WRITER: RemoteAccessRole<'test-desk'> = { name: 'test:desk-writer', resource: 'test-desk', actions: ['notes/write'] }
@@ -87,6 +87,13 @@ class Notes extends TypertRemoteService {
   @Remote
   rooms(): string[] {
     return ['r1', 'r2'].filter(id => this.ctx.remoteAccess.allows({ kind: 'test-shelf', id }))
+  }
+
+  /** The same list through one `filter()`. */
+  @Remote
+  roomsAtOnce(): string[] {
+    const allows = this.ctx.remoteAccess.filter()
+    return ['r1', 'r2'].filter(id => allows({ kind: 'test-shelf', id }))
   }
 }
 
@@ -314,6 +321,21 @@ describe('RemoteAccessService.decide', () => {
     // Without the Gateway's invocation, allows() inside the method admits every row.
     expect(direct).toEqual(['r1', 'r2'])
     expect(direct.filter(id => access.decide(ask(GUEST, 'notes/rooms', { kind: 'test-shelf', id })).kind === 'allow')).toEqual(['r1'])
+  })
+
+  it('filters a whole list like allows(), reading the bindings once', async () => {
+    const { ctx, access } = await setup()
+    let direct: string[] = []
+    await ctx.plugin({ inject: ['notes'], apply: (pluginCtx: Context) => { direct = (pluginCtx.get('notes') as Notes).roomsAtOnce() } })
+    expect(direct).toEqual(['r1', 'r2'])
+    await expect(call(ctx, OWNER, 'roomsAtOnce')).resolves.toEqual(['r1', 'r2'])
+    const policy = new GuestPolicy()
+    access.registerPolicy('test-guest', policy)
+    policy.hold(GUEST, { role: READER, resource: GLOBAL }, { role: SHELF_READER, resource: ROOM })
+    policy.bindings.mockClear()
+    await expect(call(ctx, GUEST, 'roomsAtOnce')).resolves.toEqual(['r1'])
+    // One for the call itself, one for the list.
+    expect(policy.bindings).toHaveBeenCalledTimes(2)
   })
 
   it('allows only actions a bound role lists on the resource the binding names', async () => {

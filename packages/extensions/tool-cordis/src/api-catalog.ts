@@ -2767,6 +2767,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true for the owner and outside a Remote call; otherwise whether the invocation\'s endpoint action is allowed on `resource` without call arguments, false when the policy is absent or fails.',
       },
       {
+        signature: 'filter(): (resource: RemoteAccessResource) => boolean',
+        description: 'Like `allows()`, for a whole list: the policy\'s bindings are read once and indexed by resource, so the work grows with the number of items and not with its product with the number of bindings. Take a new filter for every list; a kept one does not see binding changes.',
+        returns: 'the answer `allows()` would give for each resource at the time of this call.',
+      },
+      {
         signature: 'sameCaller(left: Principal, right: Principal): boolean',
         description: 'Whether two principals name the same caller. Host code asks this before it lets a caller change something that another call recorded a principal on.',
         parameters: [{ name: 'left', description: 'one principal, such as a Remote call\'s caller.' }, { name: 'right', description: 'the principal to compare with, such as a message source\'s.' }],
@@ -4949,7 +4954,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ mode: \'stream\' }) async *follow(signal: AbortSignal): AsyncIterable<WorkspaceFollowFrame>',
-        description: 'Stream a complete Workspace baseline followed by ordered increments. A non-owner receives only the Workspaces and Sessions `allows()` admits. When a delivered Workspace is no longer admitted at its next change or the next order change, the stream sends a `replace` frame with the complete filtered state instead of a `remove`, because a Client never resurrects a removed Workspace; a `remove` frame reports a deletion and reaches only a Client that received that Workspace.',
+        description: 'Stream a complete Workspace baseline followed by ordered increments. A non-owner receives only the Workspaces and Sessions `remoteAccess` admits, and always all of them: whenever access may have changed, and the admitted part is no longer what this generation delivered, the stream sends a `replace` frame with the complete filtered state. A Workspace that is no longer admitted is taken away by such a frame too and not by a `remove`, because a Client never resurrects a removed Workspace; a `remove` frame reports a deletion and reaches only a Client that received that Workspace.',
         parameters: [{ name: 'signal', description: 'generation cancellation.' }],
         returns: 'baseline followed by ordered Workspace increments.',
       },
