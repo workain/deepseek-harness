@@ -13,6 +13,11 @@ export type BlankSessionSource =
 export interface BlankSessionReuse {
   /** Preset the reused Session runs; the Host's default when omitted. */
   readonly agentPreset?: string
+  /**
+   * Called once after the reuse has recorded another preset in the Session's log.
+   * @param session - the reused Session, before it is returned to the caller.
+   */
+  readonly presetChanged?: (session: Session) => void
 }
 
 /**
@@ -27,24 +32,31 @@ export interface BlankSessionPolicy {
    * @param source - the empty Session.
    * @param caller - who asks for a new conversation.
    * @param requested - preset the request names, if any.
+   * @param requestedIsDefault - whether that preset is only the default of the place, not the caller's choice.
    * @returns the permission, or undefined to refuse.
    */
-  reuse(source: BlankSessionSource, caller: Principal, requested: string | undefined): BlankSessionReuse | undefined
+  reuse(
+    source: BlankSessionSource, caller: Principal, requested: string | undefined, requestedIsDefault: boolean,
+  ): BlankSessionReuse | undefined
   /**
    * Find the caller's own empty Sessions without opening a Session log.
    * @param caller - who asks for a new conversation.
    * @param members - Sessions of the requested Workspace.
    * @param requested - preset the request names, if any.
+   * @param requestedIsDefault - whether that preset is only the default of the place, not the caller's choice.
    * @returns a short list, best candidate first; each is still decided by {@link reuse}.
    */
-  own(caller: Principal, members: readonly SessionId[], requested: string | undefined): Promise<readonly SessionId[]>
+  own(
+    caller: Principal, members: readonly SessionId[], requested: string | undefined, requestedIsDefault: boolean,
+  ): Promise<readonly SessionId[]>
   /**
    * Record who started a new Session.
    * @param session - the Session just created for the caller.
    * @param caller - who asked for it.
    * @param defaultPreset - the Host's default preset at that moment, if it composes any.
+   * @param presetIsDefault - whether the Session runs the default of the place, which the caller did not choose.
    */
-  started(session: Session, caller: Principal, defaultPreset: string | undefined): void
+  started(session: Session, caller: Principal, defaultPreset: string | undefined, presetIsDefault: boolean): void
   /**
    * Name the caller in this process, so that the requests of one person run in order.
    * @param caller - who asks for a new conversation.

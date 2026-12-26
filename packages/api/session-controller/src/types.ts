@@ -281,6 +281,12 @@ export interface SessionCreateRequest {
   readonly sessionId?: SessionId
   /** Preset the Session runs, replacing a reused Session's recorded preset; the configured default when omitted. */
   readonly agentPreset?: string
+  /**
+   * Whether `agentPreset` is only the default of the place, such as the Workspace, and not the caller's choice. It is
+   * for a new Session then, and `ctx.blankSessionPolicy` may let a reused one keep the preset a person chose for it.
+   * Without that policy, and without `agentPreset`, it changes nothing.
+   */
+  readonly agentPresetIsDefault?: boolean
 }
 
 /** Session creation response value. */
