@@ -46,7 +46,7 @@ export function renderResult(
     markers.push(sandboxDenialMarker(result.sandbox.mode))
     // Hint only when the composition exposes escalation, before the final exit marker.
     if (escalationModes.length > 0) {
-      markers.push(escalationHintMarker('command'))
+      markers.push(escalationHintMarker('command', result.sandbox.mode))
     }
   }
   // A command may trap SIGTERM and exit 0 after timeout; still report interruption.
@@ -110,7 +110,7 @@ export function renderJobRead(
   } else if (sandbox?.denied) {
     notices.push(sandboxDenialMarker(sandbox.mode))
     if (escalationModes.length > 0) {
-      notices.push(escalationHintMarker('command'))
+      notices.push(escalationHintMarker('command', sandbox.mode))
     }
   }
   if (notices.length === 0) return delta

@@ -67,7 +67,7 @@ Both dialects expose the same readiness contract, so consumers are dialect-agnos
 
 ### Sandboxing and safe operation
 
-The shell runs under the effective sandbox boundary for its whole life. Changing the effective sandbox mode is rejected while the owner still has open sessions or a spawn in progress — wait for creation to settle and close the sessions first, so a terminal opened with wider access cannot survive a downgrade. The backend supplies only terminal-specific environment overrides; the subprocess provider applies its shared credential scrub.
+The shell runs under the effective sandbox boundary for its whole life. Changing the effective sandbox mode is rejected while the owner still has open sessions or a spawn in progress — wait for creation to settle and close the sessions first, so a terminal opened with wider access cannot survive a downgrade. On a Host where a listed person turns full access on for one session, turning it on or ending it is not rejected: the shells started with another mode close, whatever runs in them, and a shell started with full access takes no input from the moment that access ends. The backend supplies only terminal-specific environment overrides; the subprocess provider applies its shared credential scrub.
 
 ### Observable outcomes and failures
 
@@ -108,7 +108,7 @@ Cancellation marks queued input as canceled, then signals the current foreground
 
 ### Sandbox-mode fence
 
-A write that would change the effective sandbox mode is rejected before the `sandbox/mode` event commits while that owner has an open session or a spawn in progress. The fence is attached to the exact owner and outlives a provider reload that retains existing sessions.
+A write that would change the effective sandbox mode is rejected before the `sandbox/mode` event commits while that owner has an open session or a spawn in progress. A change that turns full access on with a grant, or that follows its end, passes instead; once the event is committed, every shell started with another mode closes and leaves the terminal registry, and a shell still starting is closed instead of handed out. Processes that detached themselves from their shell are not ended. The fence is attached to the exact owner and outlives a provider reload that retains existing sessions.
 
 </details>
 

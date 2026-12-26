@@ -792,6 +792,19 @@ describe('tool-pwsh-persistent', () => {
     expect(stub.sessions).toHaveLength(2)
   })
 
+  it('says that the shell was closed from outside, and starts a new one for the next call', async () => {
+    const { ctx, owner, stub } = await setup()
+    await call(ctx, owner, 'warm up')
+    const { sessionId } = ctx.terminals.list(owner)[0]!
+    await ctx.terminals.kill(owner, sessionId, 'sandbox mode changed')
+    const result = await call(ctx, owner, 'lost')
+    expect(result.isError).toBeFalsy()
+    expect(text(result)).toMatch(/^\[shell closed before the command finished.*\nThe persistent pwsh shell was reset;/)
+    expect(stub.sessions).toHaveLength(1)
+    expect(text(await call(ctx, owner, 'again'))).toContain('hello from stub')
+    expect(stub.sessions).toHaveLength(2)
+  })
+
   it('cancels and awaits a pending shell spawn when the plugin is disposed', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)

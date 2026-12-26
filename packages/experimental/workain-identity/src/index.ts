@@ -35,6 +35,7 @@ import { tenantIdentityKey, type TenantPrincipal, type TenantRole } from '@deeps
 import z from '@deepseek-ai/schemastery'
 import { Access } from './access.ts'
 import { parseHostKey, verifyAssertion, type HostKey, type VerifiedAssertion } from './assertion.ts'
+import { fullAccessAuthority } from './full-access.ts'
 import { LAST_SEEN_FILE, lastSeenFile } from './last-seen-file.ts'
 import { membersReader } from './members.ts'
 import { personSinceReader } from './person-since.ts'
@@ -268,6 +269,7 @@ export function apply(ctx: Context, config: Config): void {
       }), () => Date.now())
   // Before `workainIdentity`: what waits for that one reads this one when it starts.
   const views = hostKey === undefined ? undefined : provideViews(ctx, config as ResolvedConfig, hostKey)
+  if (hostKey !== undefined) provideFullAccessAuthority(ctx, config, hostKey)
   // Frozen, so no other plugin replaces an answer by accident. In-process code is trusted; this is no boundary.
   ctx.provide('workainIdentity', Object.freeze({
     organizationId: hostKey?.organizationId,
@@ -283,6 +285,20 @@ export function apply(ctx: Context, config: Config): void {
     views && ((view) => { views.requested(view) }))
     scope.effect(() => scope.connection.registerPrincipalResolver(resolver), 'workain-identity: principal resolver')
   })
+}
+
+/** Provide `fullAccessAuthority`, for as long as `ctx` lives; nothing without a harness-control URL. */
+function provideFullAccessAuthority(ctx: Context, { hcUrl }: Config, hostKey: HostKey): void {
+  if (hcUrl === undefined || hcUrl === '') return
+  const lifetime = new AbortController()
+  ctx.effect(() => () => { lifetime.abort() }, 'workain-identity: full access')
+  ctx.provide('fullAccessAuthority', Object.freeze(fullAccessAuthority({
+    baseUrl: hcUrl,
+    hostKey,
+    timeoutMs: VIEW_CHECK_TIMEOUT_MS,
+    signal: lifetime.signal,
+    onRefusal: (cause) => { ctx.logger.warn(`workain-identity: no yes for full access (${cause})`) },
+  })))
 }
 
 /** Provide `workainViews`, for as long as `ctx` lives; nothing without a harness-control URL. */

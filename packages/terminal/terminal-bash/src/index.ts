@@ -9,10 +9,11 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { TerminalBackendCleanupError, TerminalError } from '@deepseek-ai/dsh-terminal'
-import type { TerminalBackend, TerminalBackendSpawnSpec, TerminalSendOperation } from '@deepseek-ai/dsh-terminal'
+import type { TerminalBackend, TerminalBackendSpawnSpec, TerminalSendOperation, TerminalSessionId } from '@deepseek-ai/dsh-terminal'
 import { SubprocessError } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessTerminalHandle, SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
-import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import { admittedSandboxMode } from '@deepseek-ai/dsh-sandbox'
+import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { ENCODING_PREAMBLE } from '@deepseek-ai/dsh-pwsh-local'
 import { type Config, type ResolvedConfig, resolveConfig, type ShellDialect, validateConfig } from './config.ts'
@@ -27,23 +28,59 @@ export const name = 'terminal-bash'
 /** Required services: terminal registry, shared confinement policy, process substrate, and working directory. */
 export const inject = ['terminals', 'sandboxPolicy', 'subprocess', 'workingDirectory']
 
+/** One shell of an owner, from before its process starts until it is gone. */
+interface Shell {
+  /** The mode of the policy its process was started with. It never changes. */
+  readonly mode: SandboxMode
+  /** Set once it was handed out; a shell still starting is closed by its `spawn`. */
+  session?: LocalPtySession
+  /** Its session changed to another mode: it takes no more input and closes. */
+  ended: boolean
+}
+
 interface SandboxModeFenceState {
   pty: Context['terminals']
   sandboxPolicy: Context['sandboxPolicy']
+  readonly shells: Map<TerminalSessionId, Shell>
 }
 
 const sandboxModeFences = new WeakMap<Agent, SandboxModeFenceState>()
 
-function ensureSandboxModeFence(ctx: Context, owner: Agent): void {
+const isListed = (state: SandboxModeFenceState, owner: Agent, id: TerminalSessionId): boolean =>
+  state.pty.list(owner).some(snapshot => snapshot.sessionId === id)
+
+/** Whether full access ended in the owner's session after this shell was started with it. */
+function lostFullAccess(state: SandboxModeFenceState, owner: Agent, shell: Shell): boolean {
+  return shell.mode === 'danger-full-access' && state.sandboxPolicy.resolve({ session: owner.session }).mode !== shell.mode
+}
+
+/** Close a shell and take it out of the terminal registry, whatever runs in it. */
+async function closeShell(state: SandboxModeFenceState, owner: Agent, id: TerminalSessionId, session: LocalPtySession): Promise<void> {
+  const reason = 'sandbox mode changed'
+  if (isListed(state, owner, id)) await state.pty.kill(owner, id, reason)
+  else await session.close(reason)
+  state.shells.delete(id)
+}
+
+/**
+ * Keep every shell of one owner within the mode of its session. A change of mode is refused while terminals are open.
+ * Full access is the exception on a Host where a listed person turns it on for one session: there the change
+ * is never refused, because full access may have ended already, and the shells started with another mode close instead.
+ */
+function ensureSandboxModeFence(ctx: Context, owner: Agent): SandboxModeFenceState {
   const existing = sandboxModeFences.get(owner)
   if (existing !== undefined) {
     existing.pty = ctx.terminals
     existing.sandboxPolicy = ctx.sandboxPolicy
-    return
+    for (const [id, { session }] of existing.shells) {
+      if (session?.status().kind === 'exited' && !isListed(existing, owner, id)) existing.shells.delete(id)
+    }
+    return existing
   }
   const state: SandboxModeFenceState = {
     pty: ctx.terminals,
     sandboxPolicy: ctx.sandboxPolicy,
+    shells: new Map(),
   }
   sandboxModeFences.set(owner, state)
   owner.ctx.on('internal/dispatch', (_mode, eventName, args) => {
@@ -53,10 +90,23 @@ function ensureSandboxModeFence(ctx: Context, owner: Agent): void {
     const folded = state.sandboxPolicy.overrideOf(session) ?? null
     const currentMode = folded ?? state.sandboxPolicy.defaultMode
     if (event.data.mode === currentMode || !state.pty.hasOwnerActivity(owner)) return
+    if (event.data.grant !== undefined || [...state.shells.values()].some(shell => lostFullAccess(state, owner, shell))) return
     throw new Error(
       `cannot change sandbox mode from "${currentMode}" to "${event.data.mode}" while persistent terminal sessions are open or being created; wait for creation to settle and close them first`,
     )
   }, { global: true })
+  // After the event is committed, so a refused change closes nothing.
+  owner.ctx.on('session/event', (session, event) => {
+    if (session !== owner.session || event.type !== 'sandbox/mode') return
+    const mode = admittedSandboxMode(event.data.mode, event.data.grant, session.id)
+    for (const [id, shell] of state.shells) {
+      if (shell.mode === mode && !shell.ended) continue
+      shell.ended = true
+      if (shell.session === undefined) continue
+      void closeShell(state, owner, id, shell.session).catch((error: unknown) => { owner.ctx.logger.warn(error) })
+    }
+  }, { global: true })
+  return state
 }
 
 function childEnvironment(spec: TerminalBackendSpawnSpec, dialect: ShellDialect): Record<string, string> {
@@ -196,15 +246,31 @@ export class BashTerminalBackend implements TerminalBackend {
     private readonly createSession: (
       terminal: SubprocessTerminalHandle,
       config: ResolvedConfig,
-    ) => LocalPtySession = (terminal, config) => new LocalPtySession(terminal, config),
+      admitInput: () => void,
+    ) => LocalPtySession = (terminal, config, admitInput) => new LocalPtySession(terminal, config, admitInput),
   ) {
     this.type = config.backendType
   }
 
   async spawn(spec: TerminalBackendSpawnSpec): Promise<LocalPtySession> {
     spec.signal?.throwIfAborted()
-    ensureSandboxModeFence(this.ctx, spec.owner)
+    const state = ensureSandboxModeFence(this.ctx, spec.owner)
     const policy = this.ctx.sandboxPolicy.resolve({ session: spec.owner.session })
+    const shell: Shell = { mode: policy.mode, ended: false }
+    state.shells.set(spec.sessionId, shell)
+    try {
+      shell.session = await this.start(spec, policy, () => {
+        if (!shell.ended && !lostFullAccess(state, spec.owner, shell)) return
+        throw new TerminalError('the shell is closing because the sandbox mode of its session changed', 'SESSION_CLOSING')
+      })
+      return shell.session
+    } catch (error) {
+      state.shells.delete(spec.sessionId)
+      throw error
+    }
+  }
+
+  private async start(spec: TerminalBackendSpawnSpec, policy: SandboxExecutionPolicy, admitInput: () => void): Promise<LocalPtySession> {
     const argv = await spawnArgv(this.ctx, this.config, policy, spec.signal)
     spec.signal?.throwIfAborted()
     if (argv[0] === undefined) throw new SubprocessError('terminal-bash: sandbox returned empty argv', 'SUBPROCESS_INVALID_ARGV')
@@ -220,12 +286,14 @@ export class BashTerminalBackend implements TerminalBackend {
     })
     let session: LocalPtySession
     try {
-      session = this.createSession(terminal, this.config)
+      session = this.createSession(terminal, this.config, admitInput)
     } catch (error) {
       return rejectAfterStartupCleanup(error, () => terminal.terminate())
     }
     try {
       await startupSession(session, this.config.shellDialect, this.config.timeoutMs, spec.signal)
+      // The mode may have changed while the shell was starting.
+      admitInput()
       return session
     } catch (error) {
       return rejectAfterStartupCleanup(error, () => session.close('PTY startup failed'))

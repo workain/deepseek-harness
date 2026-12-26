@@ -673,6 +673,51 @@ describe('LocalTerminalHandle', () => {
     expect(inspector.processes).toEqual([[late.pid, 'SIGTERM'], [late.pid, 'SIGKILL']])
   })
 
+  it('ends a shell that keeps starting processes: it is suspended before its last process is ended', async () => {
+    const pty = new FakePty()
+    pty.autoExitOnKill = false
+    const inspector = new FakeInspector()
+    const started = (pid: number) => {
+      inspector.members = [{ pid, started: `loop-${pid}` }]
+      inspector.alive.add(pid)
+    }
+    started(200)
+    inspector.signalProcess = (identity, signal) => {
+      if (!inspector.alive.delete(identity.pid)) return
+      inspector.processes.push([identity.pid, signal])
+      if (!pty.kills.includes('SIGSTOP')) started(identity.pid + 1)
+    }
+    pty.onKill = () => { if (pty.kills.at(-1) === 'SIGKILL') pty.emitExit(0, 9) }
+    const handle = makeHandle(pty, inspector, 10)
+
+    await handle.terminate()
+
+    expect(pty.kills).toEqual(['SIGSTOP', 'SIGKILL'])
+    expect(inspector.alive.size).toBe(0)
+  })
+
+  it('leaves nothing behind that the shell starts while it ignores TERM', async () => {
+    const pty = new FakePty()
+    pty.autoExitOnKill = false
+    const inspector = new FakeInspector()
+    pty.onKill = () => {
+      if (pty.kills.at(-1) === 'SIGTERM') {
+        inspector.members = [{ pid: 300, started: 'next-command' }]
+        inspector.alive.add(300)
+      }
+      if (pty.kills.at(-1) === 'SIGKILL') {
+        expect(inspector.alive.size).toBe(0)
+        pty.emitExit(0, 9)
+      }
+    }
+    const handle = makeHandle(pty, inspector, 10)
+
+    await handle.terminate()
+
+    expect(pty.kills).toEqual(['SIGTERM', 'SIGSTOP', 'SIGKILL'])
+    expect(inspector.processes).toEqual([[300, 'SIGTERM']])
+  })
+
   it('retains captured descendants after reparenting', async () => {
     vi.useFakeTimers()
     const pty = new FakePty()
@@ -701,7 +746,7 @@ describe('LocalTerminalHandle', () => {
     const failed = expect(handle.terminate()).rejects.toThrow('surviving pid: 123')
     await vi.advanceTimersByTimeAsync(25)
     await failed
-    expect(pty.kills).toEqual(['SIGTERM', 'SIGKILL'])
+    expect(pty.kills).toEqual(['SIGTERM', 'SIGSTOP', 'SIGKILL'])
 
     pty.emitExit(0, 999)
     expect(await handle.done).toEqual({ exitCode: null, signal: null })
