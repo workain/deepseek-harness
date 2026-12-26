@@ -224,6 +224,17 @@ export function apply(ctx: Context): void {
       await Promise.race([subagents.waitForTreeWork(agent), unloading.promise])
       if (!readyAfterCheckpoint(state)) return
     }
+    const attribution = await Promise.race([ctx.goals.attribution(agent, goalRef(goal)), unloading.promise])
+    if (attribution === undefined || !readyAfterCheckpoint(state)) return
+    // On such a Host a round has the rights of the people who set the goal. Without them it could do nothing, and
+    // neither a resume nor an edit brings them back: only a new goal records who set it.
+    if (launchRequiresTenantAdmission() && (attribution.settersUnknown !== undefined || attribution.setBy.length === 0)) {
+      ctx.goals.block(agent, goalRef(goal), {
+        code: 'rights-missing',
+        message: 'This goal stopped because it is not known who set it, so it has no rights to work with. Write in the chat what the goal should be, and the agent sets it anew with your rights.',
+      })
+      return
+    }
     if (goal.roundsStarted >= goal.maxGoalRounds) {
       ctx.goals.block(agent, goalRef(goal), {
         code: 'round-limit',
@@ -231,9 +242,6 @@ export function apply(ctx: Context): void {
       })
       return
     }
-
-    const attribution = await Promise.race([ctx.goals.attribution(agent, goalRef(goal)), unloading.promise])
-    if (attribution === undefined || !readyAfterCheckpoint(state)) return
 
     const round = goal.roundsStarted + 1
     const content = renderGoalRoundPrompt(goal, round)

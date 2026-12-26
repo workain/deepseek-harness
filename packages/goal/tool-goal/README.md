@@ -34,7 +34,7 @@ All three tools return the same compact JSON — `{ goal: null }` when no goal i
 | Tool | What it does |
 |---|---|
 | `get_goal()` | Reads the current goal, or `null` when none is current |
-| `create_goal(objective, max_goal_rounds?)` | Creates one goal from a direct top-level human turn |
+| `create_goal(objective, max_goal_rounds?)` | Creates one goal from a direct top-level human turn, or replaces a stopped one when a person asks |
 | `update_goal(goal_id, revision, action, objective?, max_goal_rounds?, blocked_reason?)` | `edit`, `pause`, `resume`, `complete`, or `blocked` on the exact goal revision |
 
 Call `get_goal` before `update_goal` and copy the exact `goal_id` and `revision`; all calls are exclusive, so a model-ordered batch observes earlier mutations and their new revisions. `objective` and `max_goal_rounds` affect only `edit` and are ignored for all other actions. `blocked_reason` is required and non-empty for `blocked`, persisted with the stable code `model-reported`, and ignored for all other actions. Ignored fields cannot change the objective, round cap, or blocker reason. Declared types, authority, and exact-revision checks still apply. For `edit`, exact empty-string objectives and zero round caps count as omitted, and at least one meaningful replacement is required.
@@ -53,6 +53,8 @@ The value must be a positive safe integer. It supplies both the hard lower bound
 ### Authority rules
 
 The tools execute only for the exact live calling agent inside its active driver with an open turn. `create`, `edit`, `pause`, and `resume` additionally require a direct human message in a runtime-root agent's current turn — a subagent or a non-human producer cannot create or edit goals. `resume` rejects a durable paused goal before the goal service runs; that state belongs to the user-facing resume path. `complete` and `blocked` also accept the exact current goal round: a goal-sourced round may complete the goal immediately, but a blocked call is mechanically rejected until the configured number of consecutive rounds has passed — the model judges whether the same condition actually persisted and must describe it in `blocked_reason`. A direct human request may stop a goal immediately.
+
+`create_goal` replaces a paused, blocked, or active but disarmed goal only when a person wrote in the current turn themselves. A message sent in a person's name by something else (`via`, or an automatic notice) does not count, and on a Host launched for an organization the message must carry the principal of a member. A turn that also contains a message of another agent, a timer, a webhook, or a retry is refused, because the new goal gets the rights of everybody behind the turn that set it. The same holds for a round of the old goal. A goal that is still running is not replaced.
 
 An autonomous round that successfully reports `complete` or `blocked` also ends the physical turn after that step, and the model receives a closing instruction to write the final message to the user. Direct-human mutations never trigger that stop: the assistant may acknowledge the change and the loop keeps concurrent human steering available.
 
