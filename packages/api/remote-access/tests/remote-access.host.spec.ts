@@ -25,6 +25,7 @@ import RemoteAccessService, {
   type RemoteAccessResourceOf,
   type RemoteAccessRole,
 } from '../src/index.ts'
+import { choices, plainFrames, plainGrants } from './snapshot-reference.ts'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface PrincipalMap {
@@ -753,5 +754,153 @@ describe('remoteAccess/follow', () => {
     await expect(pending).resolves.toEqual({ done: true, value: undefined })
     // A cancelled generation no longer receives invalidations.
     access.invalidate()
+  })
+})
+
+/** Made-up bindings: few resources and actions, so that they overlap; conditions that allow, refuse, or throw. */
+function madeUpBindings(pick: (below: number) => number): RemoteAccessBinding[] {
+  const actions = ['notes/read', 'notes/rooms', 'notes/write', 'notes/hidden', 'notes/Read', 'event:notes/changed'] as const
+  // The same id under two kinds, ids that differ only in case, and resources without an id or with an empty one.
+  const resources = [
+    GLOBAL,
+    ...['r1', 'r2', 'R1', ''].flatMap(id => [{ kind: 'test-shelf', id }, { kind: 'test-desk', id }] as const),
+    { kind: 'test-shelf' }, { kind: 'global', id: 'r1' },
+  ]
+  return Array.from({ length: pick(24) }, () => {
+    // A new object each time: resources are equal by kind and id, not by identity.
+    const resource = { ...resources[pick(resources.length)] } as RemoteAccessResource
+    const listed = Array.from({ length: pick(5) }, () => actions[pick(actions.length)] as typeof actions[number])
+    const kind = pick(5)
+    const refused = actions[pick(actions.length)]
+    const condition = ({ action }: { readonly action: string }) => {
+      if (kind === 0) throw new Error('condition failed')
+      return kind === 1 || action === refused ? { kind: 'deny', reason: 'made-up' } : { kind: 'allow' }
+    }
+    return { role: { name: 'test:made-up', resource: resource.kind, actions: listed }, resource, ...(kind > 2 ? {} : { condition }) } as unknown as RemoteAccessBinding
+  })
+}
+
+/** What makes one made-up case difficult. The specs count these, so that equal results say something about each. */
+function difficulties(bindings: readonly RemoteAccessBinding[]): string[] {
+  const id = (resource: RemoteAccessResource): unknown => Reflect.get(resource, 'id')
+  const plain = bindings as readonly {
+    readonly role: { readonly actions: readonly string[] }
+    readonly resource: RemoteAccessResource
+    readonly condition?: unknown
+  }[]
+  const pairs = plain.flatMap((one, at) => plain.slice(at + 1).map(other => [one, other] as const))
+  const together = pairs.filter(([one, other]) => one.resource.kind === other.resource.kind && id(one.resource) === id(other.resource))
+  return Object.entries({
+    'no binding': bindings.length === 0,
+    'global beside single resources': new Set(plain.map(({ resource }) => resource.kind === 'global')).size === 2,
+    'several bindings on one resource': together.length > 0,
+    'one action from two bindings, only one of them with a condition': together.some(([one, other]) =>
+      (one.condition === undefined) !== (other.condition === undefined)
+      && one.role.actions.some(action => other.role.actions.includes(action))),
+    'one id under two kinds': pairs.some(([one, other]) =>
+      one.resource.kind !== other.resource.kind && id(one.resource) !== undefined && id(one.resource) === id(other.resource)),
+    'a resource without an id': plain.some(({ resource }) => resource.kind !== 'global' && id(resource) === undefined),
+    'an empty id': plain.some(({ resource }) => id(resource) === ''),
+    'a role without actions': plain.some(({ role }) => role.actions.length === 0),
+    'an action listed twice': plain.some(({ role }) => new Set(role.actions).size < role.actions.length),
+  }).filter(([, holds]) => holds).map(([what]) => what)
+}
+
+/** Every case a failure names can be repeated: the seed alone decides it. */
+const CASES = 1_000
+
+describe('the snapshot, computed by resource', () => {
+  it('equals the plain computation for made-up bindings, and what decide() says', async () => {
+    const { ctx, access } = await setup()
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const policy = new GuestPolicy()
+    access.registerPolicy('test-guest', policy)
+    let granted = 0
+    const seen = new Map<string, number>()
+    for (let seed = 1; seed <= CASES; seed++) {
+      const bindings = madeUpBindings(choices(seed))
+      for (const what of difficulties(bindings)) seen.set(what, (seen.get(what) ?? 0) + 1)
+      policy.hold(GUEST, ...bindings)
+      const grants = plainGrants(bindings)
+      expect(access.snapshotFor(GUEST), `seed ${seed}`).toEqual({ type: 'baseline', owner: false, grants })
+      for (const { resource } of bindings) {
+        const listed = grants.find(grant => grant.resource.kind === resource.kind && Reflect.get(grant.resource, 'id') === Reflect.get(resource, 'id'))
+        for (const action of ['notes/read', 'notes/rooms', 'notes/write', 'notes/hidden', 'notes/Read'] as const) {
+          expect(access.decide(ask(GUEST, action, resource)).kind === 'allow', `seed ${seed}`).toBe(listed?.actions.includes(action) === true)
+        }
+      }
+      // Somebody without bindings, and a resource nobody named.
+      expect(access.snapshotFor(OTHER)).toEqual({ type: 'baseline', owner: false, grants: [] })
+      expect(access.decide(ask(GUEST, 'notes/read', { kind: 'test-shelf', id: 'gone' })).kind).toBe('deny')
+      granted += grants.length
+    }
+    expect(granted).toBeGreaterThan(2_000)
+    expect(seen.size).toBe(9)
+    for (const [what, count] of seen) expect(count, what).toBeGreaterThan(what === 'no binding' ? 20 : 200)
+  }, 60_000)
+
+  it('sends an open page the same frames in the same order, over a long row of made-up changes', async () => {
+    const { ctx, access } = await setup()
+    vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const policy = new GuestPolicy()
+    access.registerPolicy('test-guest', policy)
+    const guest = await follow(ctx, GUEST)
+    await guest.next()
+    let held: RemoteAccessGrant[] = []
+    let removed = 0
+    for (let seed = 1; seed <= 400; seed++) {
+      const bindings = madeUpBindings(choices(seed))
+      policy.hold(GUEST, ...bindings)
+      access.invalidate()
+      const next = plainGrants(bindings)
+      const frames = plainFrames(held, next)
+      for (const frame of frames) expect(await guest.next(), `seed ${seed}`).toEqual(frame)
+      removed += frames.filter(frame => frame.type === 'remove').length
+      held = next
+    }
+    // Nothing beyond the expected frames: the next one belongs to a grant that was never there.
+    policy.hold(GUEST, ...madeUpBindings(choices(400)), { role: SHELF_WRITER, resource: { kind: 'test-shelf', id: 'last' } })
+    access.invalidate()
+    expect(await guest.next()).toEqual({ type: 'upsert', grant: { resource: { kind: 'test-shelf', id: 'last' }, actions: ['notes/write'] } })
+    expect(removed).toBeGreaterThan(400)
+    await guest.stop()
+  }, 60_000)
+
+  it('asks each condition again at every change, so an answer that turned to no is gone at once', async () => {
+    const { ctx, access } = await setup()
+    const policy = new GuestPolicy()
+    access.registerPolicy('test-guest', policy)
+    let open = true
+    const condition: RemoteAccessCondition<'test-shelf'> = () => open ? { kind: 'allow' } : { kind: 'deny', reason: 'over' }
+    policy.hold(GUEST, { role: SHELF_WRITER, resource: ROOM, condition })
+    const guest = await follow(ctx, GUEST)
+    expect(await guest.next()).toEqual({ type: 'baseline', owner: false, grants: [{ resource: ROOM, actions: ['notes/write'] }] })
+    open = false
+    access.invalidate()
+    expect(await guest.next()).toEqual({ type: 'remove', resource: ROOM })
+    expect(access.snapshotFor(GUEST)).toEqual({ type: 'baseline', owner: false, grants: [] })
+    await guest.stop()
+  })
+
+  it('reads the bindings once and compares each resource with its own bindings only, however many there are', async () => {
+    const { access } = await setup()
+    const policy = new GuestPolicy()
+    access.registerPolicy('test-guest', policy)
+    const condition = vi.fn(() => ({ kind: 'allow' } as const))
+    const role: RemoteAccessRole<'test-shelf'> = { name: 'test:counted', resource: 'test-shelf', actions: ['notes/read', 'notes/write'] }
+    const reads = (count: number): number => {
+      let kinds = 0
+      condition.mockClear()
+      policy.bindings.mockClear()
+      policy.hold(GUEST, ...Array.from({ length: count }, (_, i): RemoteAccessBinding => ({
+        role, condition, resource: { get kind() { kinds++; return 'test-shelf' as const }, id: `r${i}` },
+      })))
+      access.snapshotFor(GUEST)
+      expect(policy.bindings).toHaveBeenCalledOnce()
+      expect(condition).toHaveBeenCalledTimes(2 * count)
+      return kinds
+    }
+    // The work grows with the number of resources, not with its square: 15 times as many, and not 225 times.
+    expect(reads(1_500)).toBeLessThan(16 * reads(100))
   })
 })

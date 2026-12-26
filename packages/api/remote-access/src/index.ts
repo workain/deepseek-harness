@@ -81,6 +81,9 @@ type Evaluation =
   | { readonly kind: 'refuse'; readonly refusal: Refusal | undefined }
   | { readonly kind: 'failed' }
 
+/** Called with the action and the error when a condition throws. */
+type ConditionFailed = (action: RemoteAccessAction, error: unknown) => void
+
 const ALLOWED: Evaluation = Object.freeze({ kind: 'allow' })
 const FAILED: Evaluation = Object.freeze({ kind: 'failed' })
 
@@ -274,8 +277,9 @@ export class RemoteAccessService extends TypertRemoteService {
     if (entry === undefined) return NO_ALLOW
     const bindings = this.bindingsOf(entry, principal, action)
     if (bindings === undefined) return POLICY_FAILED
+    const failed = this.conditionFailed(entry)
     for (const resource of request.resources) {
-      const evaluation = this.evaluate(entry, bindings, action, resource, request.args)
+      const evaluation = evaluate(failed, bindings, action, resource, request.args)
       switch (evaluation.kind) {
         case 'allow':
           continue
@@ -331,7 +335,7 @@ export class RemoteAccessService extends TypertRemoteService {
     const entry = this.policies.get(principal.kind)
     if (entry === undefined) return false
     const bindings = this.bindingsOf(entry, principal, action)
-    return bindings !== undefined && this.evaluate(entry, bindings, action, resource, undefined).kind === 'allow'
+    return bindings !== undefined && evaluate(this.conditionFailed(entry), bindings, action, resource, undefined).kind === 'allow'
   }
 
   /**
@@ -395,14 +399,15 @@ export class RemoteAccessService extends TypertRemoteService {
       yield { type: 'baseline', owner: false, grants: sent }
       while (await follower.changed(generation)) {
         const next = this.grantsFor(principal)
-        const previous = sent
+        const previous = grantsByResource(sent)
+        const current = grantsByResource(next)
         sent = next
         for (const grant of next) {
-          const before = previous.find(other => sameResource(other.resource, grant.resource))
+          const before = previous.get(grant.resource)
           if (before === undefined || !sameActions(before.actions, grant.actions)) yield { type: 'upsert', grant }
         }
-        for (const grant of previous) {
-          if (!next.some(other => sameResource(other.resource, grant.resource))) yield { type: 'remove', resource: grant.resource }
+        for (const [resource] of previous.entries()) {
+          if (current.get(resource) === undefined) yield { type: 'remove', resource }
         }
       }
     } finally {
@@ -421,29 +426,9 @@ export class RemoteAccessService extends TypertRemoteService {
     }
   }
 
-  /** Find a binding on `resource` whose role lists `action` and whose condition, if any, allows. */
-  private evaluate(
-    entry: PolicyEntry,
-    bindings: readonly ErasedBinding[],
-    action: RemoteAccessAction,
-    resource: RemoteAccessResource,
-    args: Readonly<Record<string, unknown>> | undefined,
-  ): Evaluation {
-    let refusal: Refusal | undefined
-    for (const binding of bindings) {
-      if (!sameResource(binding.resource, resource) || !binding.role.actions.includes(action)) continue
-      if (binding.condition === undefined) return ALLOWED
-      let decision: RemoteAccessDecision
-      try {
-        decision = binding.condition(args === undefined ? { action, resource } : { action, resource, args })
-      } catch (error) {
-        this.report(entry, `evaluate a condition for ${action}`, error)
-        return FAILED
-      }
-      if (decision.kind === 'allow') return ALLOWED
-      refusal ??= decision
-    }
-    return { kind: 'refuse', refusal }
+  /** What to do with an error of a condition: log it. The decision is then a failure. */
+  private conditionFailed(entry: PolicyEntry): ConditionFailed {
+    return (action, error) => { this.report(entry, `evaluate a condition for ${action}`, error) }
   }
 
   /** The refusal reason `explain()` names, else `no-allow`; `policy-failed` when it throws. */
@@ -469,19 +454,23 @@ export class RemoteAccessService extends TypertRemoteService {
     if (entry === undefined) return []
     const bindings = this.bindingsOf(entry, principal, 'a snapshot')
     if (bindings === undefined) return []
+    // Grouped first, so that the work grows with the number of bindings and not with its square (harness-control#3105).
+    const byResource = new ResourceMap<ErasedBinding[]>()
+    for (const binding of bindings) {
+      const group = byResource.get(binding.resource)
+      if (group === undefined) byResource.set(binding.resource, [binding])
+      else group.push(binding)
+    }
+    const failed = this.conditionFailed(entry)
     const grants: RemoteAccessGrant[] = []
-    const seen: RemoteAccessResource[] = []
-    for (const { resource } of bindings) {
-      if (seen.some(other => sameResource(other, resource))) continue
-      seen.push(resource)
+    for (const [resource, own] of byResource.entries()) {
       const candidates = new Set<RemoteAccessAction>()
-      for (const binding of bindings) {
-        if (!sameResource(binding.resource, resource)) continue
+      for (const binding of own) {
         for (const action of binding.role.actions) {
           if (!action.startsWith('event:')) candidates.add(action)
         }
       }
-      const actions = [...candidates].filter(action => this.evaluate(entry, bindings, action, resource, undefined).kind === 'allow').sort()
+      const actions = [...candidates].filter(action => evaluate(failed, own, action, resource, undefined).kind === 'allow').sort()
       if (actions.length > 0) grants.push(Object.freeze({ resource, actions: Object.freeze(actions) }))
     }
     return grants
@@ -519,6 +508,69 @@ function sameResource(
   right: { readonly kind: string; readonly id?: unknown },
 ): boolean {
   return left.kind === right.kind && left.id === right.id
+}
+
+/**
+ * Find a binding on `resource` whose role lists `action` and whose condition, if any, allows. A plain function: a
+ * snapshot asks it for every action of every resource, and a method would pass the service's Context tracking each time.
+ */
+function evaluate(
+  failed: ConditionFailed,
+  bindings: readonly ErasedBinding[],
+  action: RemoteAccessAction,
+  resource: RemoteAccessResource,
+  args: Readonly<Record<string, unknown>> | undefined,
+): Evaluation {
+  let refusal: Refusal | undefined
+  for (const binding of bindings) {
+    if (!sameResource(binding.resource, resource) || !binding.role.actions.includes(action)) continue
+    if (binding.condition === undefined) return ALLOWED
+    let decision: RemoteAccessDecision
+    try {
+      decision = binding.condition(args === undefined ? { action, resource } : { action, resource, args })
+    } catch (error) {
+      failed(action, error)
+      return FAILED
+    }
+    if (decision.kind === 'allow') return ALLOWED
+    refusal ??= decision
+  }
+  return { kind: 'refuse', refusal }
+}
+
+/** A map keyed by resource, equal as in {@link sameResource}; iterates in the order the resources were first set. */
+class ResourceMap<Value> {
+  private readonly kinds = new Map<string, Map<unknown, [RemoteAccessResource, Value]>>()
+  private readonly order: [RemoteAccessResource, Value][] = []
+
+  get(resource: RemoteAccessResource): Value | undefined {
+    return this.kinds.get(resource.kind)?.get(idOf(resource))?.[1]
+  }
+
+  /** Add a resource that is not in the map yet. */
+  set(resource: RemoteAccessResource, value: Value): void {
+    let ids = this.kinds.get(resource.kind)
+    if (ids === undefined) this.kinds.set(resource.kind, ids = new Map())
+    const entry: [RemoteAccessResource, Value] = [resource, value]
+    ids.set(idOf(resource), entry)
+    this.order.push(entry)
+  }
+
+  entries(): readonly (readonly [RemoteAccessResource, Value])[] {
+    return this.order
+  }
+}
+
+/** The id of a resource; `undefined` for `global`, which carries none. */
+function idOf(resource: { readonly kind: string; readonly id?: unknown }): unknown {
+  return resource.id
+}
+
+/** Index a snapshot, which holds one grant per resource. */
+function grantsByResource(grants: readonly RemoteAccessGrant[]): ResourceMap<RemoteAccessGrant> {
+  const index = new ResourceMap<RemoteAccessGrant>()
+  for (const grant of grants) index.set(grant.resource, grant)
+  return index
 }
 
 function sameActions(left: readonly string[], right: readonly string[]): boolean {
