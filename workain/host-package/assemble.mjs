@@ -21,7 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFi
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { checkLock, packedManifest, writeLock } from './outside-packages.mjs'
+import { checkInstalled, checkLock, packedManifest, writeLock } from './outside-packages.mjs'
 import { verifyTreePackages } from './tree-packages.mjs'
 
 function run(cmd, args, cwd, env = process.env) {
@@ -105,6 +105,7 @@ function main() {
   run('npm', ['install', '--package-lock-only', ...npmFlags], out, env)
   console.log(`outside packages as committed: ${checkLock(out)}`)
   run('npm', ['ci', ...npmFlags], out, env)
+  console.log(`outside packages installed as committed: ${checkInstalled(out)}`)
   run('rm', ['-rf', join(out, '.npm-cache')], out)
 
   const bin = join(out, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
