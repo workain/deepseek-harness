@@ -1571,7 +1571,7 @@ The package also serves the six `terminal_*` tools from Web sidebar terminals. `
 
 ### `create_goal`
 
-Create a persisted goal that keeps this session working across automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say "goal"; not for single-turn work.
+Create a persisted goal that keeps this session working across automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say "goal"; not for single-turn work. It also replaces a goal that is stopped (paused, blocked, or active but disarmed) when a person asks for a new or changed goal; to continue the same goal, use update_goal action resume.
 
 ```json
 {

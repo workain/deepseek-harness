@@ -29,7 +29,7 @@ Mount `dsh-goal` whenever a session should remember one long-running completion 
 
 ### When to use it
 
-A goal suits one long-running completion objective that should continue across autonomous goal rounds — for example shipping a migration or fixing every failing documentation gate. Routine single-turn work should not create a goal. The service keeps at most one current goal per session: an unfinished goal must be edited, paused, resumed, blocked, or cleared before another takes its place, while a completed goal can be replaced directly.
+A goal suits one long-running completion objective that should continue across autonomous goal rounds — for example shipping a migration or fixing every failing documentation gate. Routine single-turn work should not create a goal. The service keeps at most one current goal per session: a running goal must be stopped or cleared before another takes its place. `create()` replaces only a completed goal; `replaceStopped()` also replaces a paused, blocked, or disarmed one, and the new goal keeps neither its rounds nor its setters.
 
 ### Set up the service
 

@@ -22,6 +22,7 @@ import {
   completionAuthority,
   goalToolExecution,
   requireDirectHuman,
+  requirePersonsRequest,
 } from './authority.ts'
 import { renderWrapupContext } from './wrapup.ts'
 
@@ -51,7 +52,8 @@ const UPDATE_ACTIONS: UpdateAction[] = ['edit', 'pause', 'resume', 'complete', '
 const CREATE_DESCRIPTION =
   'Create a persisted goal that keeps this session working across automatic continuation rounds. '
   + 'Use it when the direct human request is a long-running objective, even if the user did not say "goal"; '
-  + 'not for single-turn work.'
+  + 'not for single-turn work. It also replaces a goal that is stopped (paused, blocked, or active but disarmed) when a '
+  + 'person asks for a new or changed goal; to continue the same goal, use update_goal action resume.'
 
 const GET_DESCRIPTION = 'Read the current session goal, including the id and revision that update_goal requires.'
 
@@ -221,11 +223,17 @@ export function apply(ctx: Context, config: Config): void {
     output: GOAL_OUTPUT,
     execute(args, exec) {
       const execution = goalToolExecution(ctx, exec)
-      requireDirectHuman(ctx, execution)
-      const goal = ctx.goals.create(execution.agent, {
+      const request = {
         objective: args.objective,
         ...args.max_goal_rounds === undefined ? {} : { maxGoalRounds: args.max_goal_rounds },
-      })
+      }
+      const current = ctx.goals.get(execution.agent)
+      const replaces = current !== undefined && current.phase !== 'complete'
+      if (replaces) requirePersonsRequest(ctx, execution)
+      else requireDirectHuman(ctx, execution)
+      const goal = replaces
+        ? ctx.goals.replaceStopped(execution.agent, { id: current.id, revision: current.revision }, request)
+        : ctx.goals.create(execution.agent, request)
       return Promise.resolve(goalValue(goal))
     },
     presentCall: args => present('Create goal', 'other', args.objective),

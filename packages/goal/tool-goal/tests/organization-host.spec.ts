@@ -9,7 +9,7 @@ vi.hoisted(() => { process.env.WORKAIN_TENANT_ADMISSION = '1' })
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import GoalService from '@deepseek-ai/dsh-goal'
+import GoalService, { GoalId } from '@deepseek-ai/dsh-goal'
 import * as goalRoundDriver from '@deepseek-ai/dsh-goal-round-driver'
 import { createUserMessage, LlmAdapter, ToolCallId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -41,6 +41,8 @@ class ScriptedModel extends LlmAdapter {
     yield { type: 'finish', reason: { kind: 'tool-calls' } }
   }
 }
+
+const alice = { kind: 'tenant', tenantId: 'org', subjectId: 'alice', roles: ['tenant-member'] }
 
 it('blocks the goal after an unanswered question, and lets the model resume it once the user has written', async () => {
   const ctx = new Context()
@@ -81,4 +83,54 @@ it('blocks the goal after an unanswered question, and lets the model resume it o
   await agent.whenIdle()
   expect(rounds()).toEqual([1, 2])
   expect(model.requests).toHaveLength(6)
+})
+
+/** The real loop on an organization's Host with a goal from an older build, which names nobody who set it. */
+async function olderGoal(replies: (() => Reply)[]) {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(GoalService)
+  await ctx.plugin(goalRoundDriver)
+  await ctx.plugin(toolGoal)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  ctx.llm.registerAdapter(['mock'], new ScriptedModel(replies))
+  const agent = await ctx.agentLoop.create(SessionId('older'), { provider: 'mock', model: 'mock' })
+  const goal = { id: GoalId('goal-older'), revision: 1, objective: 'watch the build', phase: 'active' as const, maxGoalRounds: 30 }
+  agent.session.append('goal/change', { kind: 'goal/change', version: 1, operation: 'create', goal, roundsStarted: 0, createdAt: 1, updatedAt: 1 })
+  const say = (source: object) => {
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Please watch the build and then publish it.' }], source: source as never }))
+  }
+  const rounds = () => agent.session.snapshotEvents().flatMap(event =>
+    event.type === 'user/message' && event.data.source.kind === 'goal' ? [event.data.source] : [])
+  return { ctx, agent, goal, say, rounds }
+}
+const create = (): Reply => ({ name: 'create_goal', arguments: { objective: 'watch the build and publish it', max_goal_rounds: 1 } })
+
+it('replaces a goal from an older build when a person asks in ordinary words', async () => {
+  const { ctx, agent, say, rounds } = await olderGoal([create, () => 'I set it anew.', () => 'Working.'])
+  say({ kind: 'user', rpcId: 'rpc-1', principal: alice })
+  await vi.waitFor(() => { expect(ctx.goals.get(agent)?.blockedReason?.code).toBe('round-limit') })
+  expect(ctx.goals.get(agent)).toMatchObject({ objective: 'watch the build and publish it', roundsStarted: 1 })
+  // The round stands on the turn of the person's request and on nothing of the old goal.
+  expect(rounds()).toEqual([expect.objectContaining({ round: 1, setBy: [{ sessionId: 'older', turn: 1 }] })])
+  expect(rounds()[0]).not.toHaveProperty('settersUnknown')
+})
+
+it.each([
+  ['another agent', { kind: 'agent-message', senderSessionId: 'other' }],
+  ['another agent in a person\'s name', { kind: 'user', principal: alice, via: 'agent' }],
+  ['an automatic notice in a person\'s name', { kind: 'user', principal: alice, rpcId: 'workflow-notice-1' }],
+  ['somebody without a principal', { kind: 'user' }],
+  ['a sender who is no member', { kind: 'user', principal: { kind: 'other', id: '1' } }],
+  ['a timer', { kind: 'schedule' }],
+])('keeps the goal when %s asks to replace it', async (_who, source) => {
+  const { ctx, agent, goal, say } = await olderGoal([create, () => 'Not allowed.'])
+  say(source)
+  await vi.waitFor(() => { expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/result')).toHaveLength(1) })
+  await agent.whenIdle()
+  expect(ctx.goals.get(agent)).toMatchObject({ ...goal, activation: 'disarmed' })
+  for (const event of agent.session.snapshotEvents()) {
+    if (event.type === 'tool/result') expect(event.data.error).toMatchObject({ code: 'GOAL_TOOL_AUTHORITY_REQUIRED' })
+  }
 })

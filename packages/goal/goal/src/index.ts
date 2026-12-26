@@ -338,6 +338,27 @@ export class GoalService extends TypertRemoteService {
   }
 
   /**
+   * Put a new goal in the place of a stopped one: paused, blocked, complete, or active without automatic continuation.
+   * The old goal is cleared and the new one created in one synchronous step, so nothing can act on the state between.
+   * The new goal keeps nothing of the old one, neither its rounds nor its setters.
+   * @param agent - owning live agent.
+   * @param ref - expected current revision.
+   * @param request - objective and optional round cap.
+   * @returns the created live view.
+   */
+  replaceStopped(agent: Agent, ref: GoalRef, request: CreateGoalRequest): GoalView {
+    // Checked before the old goal goes, so that a refused request leaves it as it is.
+    const { objective, maxGoalRounds } = resolveCreateGoal(request, this.resolved.defaultMaxGoalRounds)
+    const [state, runtime] = this.prepareMutation(agent)
+    const { goal: current } = this.expectCurrent(state, ref)
+    if (current.phase === 'active' && runtime.activation === 'armed') {
+      throw new GoalError(`goal "${current.id}" is still running; edit it, or pause it first and then replace it`, 'GOAL_ALREADY_EXISTS')
+    }
+    if (current.phase !== 'complete') this.clear(agent, ref)
+    return this.create(agent, { objective, maxGoalRounds })
+  }
+
+  /**
    * Edit objective and/or round cap without changing phase.
    * @param agent - owning live agent.
    * @param ref - expected current revision.

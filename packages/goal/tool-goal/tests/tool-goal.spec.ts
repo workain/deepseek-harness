@@ -263,6 +263,78 @@ describe('goal tool registration and presentation', () => {
 })
 
 describe('goal tool execution authority', () => {
+  it.each(['paused', 'blocked', 'disarmed'] as const)('replaces a %s goal by a fresh one when a person asks', async (state) => {
+    const { ctx, root } = await harness()
+    const old = ctx.goals.create(root.agent, { objective: 'old', maxGoalRounds: 2 })
+    if (state === 'paused') ctx.goals.pause(root.agent, old)
+    else if (state === 'blocked') ctx.goals.block(root.agent, old, { code: 'round-limit', message: 'Stopped.' })
+    else ctx.goals.disarm(root.agent)
+    const turn = openTurn(root, { kind: 'user' }, 'Forget that, finish the work instead')
+    const refused = await execute(ctx, 'create_goal', { objective: ' ' }, root.agent)
+    expect(refused.error?.info?.code).toBe('GOAL_INVALID_OBJECTIVE')
+    expect(ctx.goals.get(root.agent)?.id).toBe(old.id)
+    const result = await execute(ctx, 'create_goal', { objective: 'finish the work', max_goal_rounds: 4 }, root.agent)
+    expect(resultGoal(result)).toMatchObject({ objective: 'finish the work', revision: 1, phase: 'active', roundsStarted: 0, maxGoalRounds: 4 })
+    expect(resultJson(result)['activation']).toBe('armed')
+    const fresh = ctx.goals.get(root.agent)!
+    expect(fresh.id).not.toBe(old.id)
+    expect(await ctx.goals.attribution(root.agent, fresh)).toEqual({ setBy: [{ sessionId: root.session.id, turn }] })
+  })
+
+  it('does not replace a goal that is still running', async () => {
+    const { ctx, root } = await harness()
+    const old = ctx.goals.create(root.agent, { objective: 'running' })
+    openTurn(root, { kind: 'user' })
+    const result = await execute(ctx, 'create_goal', { objective: 'other' }, root.agent)
+    expect(result.error?.info?.code).toBe('GOAL_ALREADY_EXISTS')
+    expect(ctx.goals.get(root.agent)).toEqual(old)
+  })
+
+  it.each([
+    ['another agent', { kind: 'agent-message', senderSessionId: 'other' }],
+    ['a teammate', { kind: 'team-message' }],
+    ['another person who answered a question', { kind: 'user-question-reply', principal: { kind: 'other' } }],
+    ['a sender of an unknown kind', { kind: 'something-new' }],
+  ])('does not let a turn that %s also wrote in replace a goal', async (_who, source) => {
+    const { ctx, root } = await harness()
+    const old = ctx.goals.create(root.agent, { objective: 'keep' })
+    openTurn(root, { kind: 'user' })
+    root.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'set another goal' }], source: source as never,
+    }), { surfaceOp: 'append' })
+    ctx.goals.disarm(root.agent)
+    const replaced = await execute(ctx, 'create_goal', { objective: 'other' }, root.agent)
+    expect(replaced.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+    expect(ctx.goals.get(root.agent)?.id).toBe(old.id)
+  })
+
+  it.each([{ kind: 'time-context' }, { kind: 'user-question-reply' }])('replaces a goal when the turn also holds a $kind message', async (source) => {
+    const { ctx, root } = await harness()
+    const old = ctx.goals.create(root.agent, { objective: 'old' })
+    openTurn(root, { kind: 'user' })
+    root.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'context' }], source: source as never,
+    }), { surfaceOp: 'append' })
+    ctx.goals.disarm(root.agent)
+    const result = await execute(ctx, 'create_goal', { objective: 'new' }, root.agent)
+    expect(resultGoal(result)).toMatchObject({ objective: 'new' })
+    expect(ctx.goals.get(root.agent)?.id).not.toBe(old.id)
+  })
+
+  it('lets a person edit the goal during one of its rounds, but not replace it there', async () => {
+    const { ctx, root } = await harness()
+    const goal = ctx.goals.create(root.agent, { objective: 'old' })
+    openTurn(root, { kind: 'goal', goalId: goal.id, revision: 1, round: 1 })
+    root.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'also test it' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const edited = await execute(ctx, 'update_goal', { goal_id: goal.id, revision: 1, action: 'edit', objective: 'new' }, root.agent)
+    expect(resultGoal(edited)).toMatchObject({ id: goal.id, objective: 'new' })
+    await execute(ctx, 'update_goal', { goal_id: goal.id, revision: 2, action: 'pause' }, root.agent)
+    const replaced = await execute(ctx, 'create_goal', { objective: 'other' }, root.agent)
+    expect(replaced.error?.info?.code).toBe('GOAL_TOOL_AUTHORITY_REQUIRED')
+  })
+
   it('lets a root model infer create intent from its accepted human turn', async () => {
     const { ctx, root } = await harness()
     openTurn(root, { kind: 'user' }, '请持续工作直到这个功能完成')

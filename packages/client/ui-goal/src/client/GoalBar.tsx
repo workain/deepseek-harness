@@ -137,6 +137,7 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
         <span className={css.goalGlyph}><IconGoalOutlineRegular size={14} /></span>
         <span className={css.label}>{label}</span>
         <span className={css.objective}>{goal.objective}</span>
+        {title !== undefined && <span className={css.reason}>{title}</span>}
         {actionError !== null && <span className={css.error} role="alert">{actionError}</span>}
         <div className={css.actions}>
           <Tooltip portal label={t('action.edit')} side="bottom" delayMs={500}>
