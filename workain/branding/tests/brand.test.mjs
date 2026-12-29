@@ -83,7 +83,7 @@ test('the brand plugin registers its occupants below upstream priority and overr
   const ctx = {
     effect: (fn) => fn(),
     slots: { inject: (_name, fn) => fn(), register: (options, component) => { registrations.push({ options, component }); return () => {} } },
-    inject: (deps, fn) => { assert.deepEqual([...deps], ['theme']); fn({ effect: (f) => f(), theme: { overrideTokens: (source, tokens) => { overrides = { source, tokens } } } }) },
+    inject: (deps, fn) => { if (deps[0] === 'locale') return; assert.deepEqual([...deps], ['theme']); fn({ effect: (f) => f(), theme: { overrideTokens: (source, tokens) => { overrides = { source, tokens } } } }) },
   }
   assert.deepEqual([...plugin.inject], ['slots']) // the module runs in its own realm: compare by value
   plugin.apply(ctx)
@@ -105,10 +105,11 @@ test('the brand plugin registers its occupants below upstream priority and overr
 })
 
 /** Load the plugin with a fake DOM and React whose `open` state is `open`; returns the account row component. */
-function accountRow({ badge, open = false, lang = 'ru' }) {
+function accountRow({ badge, open = false, lang = 'ru', locale, browser = {} }) {
   let loaded
   const doc = { body: { tag: 'body' }, documentElement: { lang }, getElementById: id => (id === '__hc_door_id' ? badge : null), head: { appendChild() {} }, createElement: () => ({ setAttribute() {}, remove() {} }), addEventListener() {}, removeEventListener() {} }
-  vm.runInNewContext(readFileSync(join(here, '../plugin/client.js'), 'utf8'), { window: { __ModuleLoader__: { load: (m) => { loaded = m } } }, document: doc })
+  vm.runInNewContext(readFileSync(join(here, '../plugin/client.js'), 'utf8'), { window: { __ModuleLoader__: { load: (m) => { loaded = m } }, ...browser }, document: doc })
+  browser.document = doc
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
     useState: init => [typeof init === 'function' ? init() : (init === false ? open : init === null && open ? { left: 64, bottom: 8, maxWidth: 300 } : init), () => {}],
@@ -117,7 +118,7 @@ function accountRow({ badge, open = false, lang = 'ru' }) {
   }
   const plugin = loaded.factory(name => (name === 'react' ? react : { createPortal: (el, target) => ({ type: 'portal', props: { target }, children: [el] }) }))
   let row
-  plugin.apply({ effect: fn => fn(), slots: { inject: (_n, fn) => fn(), register: (o, c) => { if (o.id === 'workain-account') row = c; return () => {} } }, inject() {} })
+  plugin.apply({ effect: fn => fn(), slots: { inject: (_n, fn) => fn(), register: (o, c) => { if (o.id === 'workain-account') row = c; return () => {} } }, inject(deps, fn) { if (locale && deps[0] === 'locale') fn({ effect: f => f(), locale }) } })
   return row
 }
 function find(node, pred, out = []) {
@@ -175,6 +176,23 @@ test('the account row shows the door badge user and organization, and its menu s
   assert.equal(find(en, n => n.props && n.props['data-testid'] === 'workain-account-switch').length, 0)
   assert.match(text(en), /Sign out/)
   assert.equal(find(en, n => n.props && n.props.className === 'wk-acct-txt').length, 0)
+})
+
+test('the account menu switches the language and keeps the choice where the start page and the login page read it', () => {
+  const chosen = []
+  const kept = new Map()
+  const locale = { getLocale: () => ({ active: 'ru' }), setLocale: id => chosen.push(id) }
+  const browser = { localStorage: { setItem: (k, v) => kept.set(k, v) } }
+  const tree = accountRow({ badge: fakeBadge(), open: true, locale, browser })({ wide: true })
+  const items = find(tree, n => n.props && n.props['data-testid'] === 'workain-account-language')
+  assert.deepEqual(items.map(n => [text(n), n.props['aria-checked']]), [['Русский', 'true'], ['English', 'false']])
+  items[1].props.onClick()
+  assert.deepEqual(chosen, ['en'])
+  assert.equal(kept.get('workain.language'), 'en')
+  assert.match(browser.document.cookie, /^workain_lang=en;/)
+  // Without dsh's locale service there is nothing to switch.
+  const bare = accountRow({ badge: fakeBadge(), open: true })({ wide: true })
+  assert.equal(find(bare, n => n.props && n.props['data-testid'] === 'workain-account-language').length, 0)
 })
 
 test('the account row ignores a badge without its sign-out form', () => {

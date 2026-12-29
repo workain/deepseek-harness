@@ -44,8 +44,8 @@ window.__ModuleLoader__.load({
     // submits those same forms, so no second auth path exists. The badge is hidden only while this row is
     // mounted: without the plugin, or without a door, nothing changes.
     const ACCOUNT_TEXT = {
-      en: { switchTo: 'Switch organization', signOut: 'Sign out', account: 'Account' },
-      ru: { switchTo: 'Сменить организацию', signOut: 'Выйти', account: 'Аккаунт' },
+      en: { switchTo: 'Switch organization', language: 'Language', signOut: 'Sign out', account: 'Account' },
+      ru: { switchTo: 'Сменить организацию', language: 'Язык', signOut: 'Выйти', account: 'Аккаунт' },
     }
     const ACCOUNT_CSS = '#__hc_door_id{display:none!important}'
       + '.wk-acct{position:relative;flex:1;min-width:0;padding:2px 8px 4px}'
@@ -62,6 +62,9 @@ window.__ModuleLoader__.load({
       + '.wk-acct-item{border:0;background:transparent;font:inherit;font-size:13px;color:inherit;text-align:left;padding:7px 8px;border-radius:6px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
       + '.wk-acct-item:hover{background:var(--dsw-alias-interactive-bg-hover)}'
       + '.wk-acct-sep{height:1px;margin:4px 2px;background:rgba(127,127,127,.18)}'
+      + '.wk-acct-langs{display:flex;gap:2px}'
+      + '.wk-acct-langs .wk-acct-item{flex:1}'
+      + '.wk-acct-item[aria-checked="true"]{background:var(--dsw-alias-interactive-bg-active);font-weight:600}'
     const LOGOUT_ACTION = '/_frontdoor/logout'
 
     /** What the door's badge says, or null when this page did not come through the door. */
@@ -81,6 +84,17 @@ window.__ModuleLoader__.load({
     function submitForm(form) {
       if (typeof form.requestSubmit === 'function') form.requestSubmit()
       else form.submit()
+    }
+    // The interface language (operator 2026-12-29): chosen in this menu and on the door's login page. Both keep it
+    // in the cookie, which the start page plugin reads; `locale` is dsh's own service, so all of dsh follows.
+    const LANGUAGES = [['ru', 'Русский'], ['en', 'English']]
+    let locale = null
+    function chooseLanguage(id) {
+      try {
+        document.cookie = 'workain_lang=' + id + '; Path=/; Max-Age=31536000; SameSite=Lax'
+        window.localStorage.setItem('workain.language', id)
+      } catch { /* A browser that keeps nothing: the choice lasts as long as the page. */ }
+      locale.setLocale(id)
     }
     function accountText() {
       const lang = String((document.documentElement && document.documentElement.lang) || '').toLowerCase()
@@ -142,6 +156,10 @@ window.__ModuleLoader__.load({
         door.orgs.length > 0 ? h('div', { className: 'wk-acct-sec' }, t.switchTo) : null,
         ...door.orgs.map((o, i) => h('button', { key: 'org' + i, type: 'button', className: 'wk-acct-item', title: o.label, 'data-testid': 'workain-account-switch', onClick: () => submitForm(o.form) }, o.label)),
         h('div', { className: 'wk-acct-sep' }),
+        locale ? h('div', { className: 'wk-acct-sec' }, t.language) : null,
+        locale ? h('div', { className: 'wk-acct-langs', role: 'group', 'aria-label': t.language },
+          ...LANGUAGES.map(([id, name]) => h('button', { key: id, type: 'button', role: 'menuitemradio', lang: id, className: 'wk-acct-item', 'aria-checked': locale.getLocale().active === id ? 'true' : 'false', 'data-testid': 'workain-account-language', onClick: () => { setOpen(false); chooseLanguage(id) } }, name))) : null,
+        locale ? h('div', { className: 'wk-acct-sep' }) : null,
         h('button', { type: 'button', className: 'wk-acct-item', 'data-testid': 'workain-account-signout', onClick: () => submitForm(door.signOut) }, t.signOut)) : null
       const menu = menuEl && document.body && ReactDom && ReactDom.createPortal ? ReactDom.createPortal(menuEl, document.body) : menuEl
       return h('div', { ref: box, className: wide ? 'wk-acct' : 'wk-acct wk-acct-narrow', 'data-testid': 'workain-account' },
@@ -160,6 +178,12 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.slots.inject('conversation.hero.frame', () => ctx.slots.register({ name: 'conversation.hero.frame', id: 'pixel-whale', priority: PRIORITY }, QuietFrame)))
       ctx.effect(() => ctx.slots.inject('settings.onboarding', () => ctx.slots.register({ name: 'settings.onboarding', id: 'welcome-notice', order: -100, priority: PRIORITY }, SkipNotice)))
       ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({ name: 'sidebar.footer.action', id: 'workain-account' }, AccountRow)))
+      ctx.inject(['locale'], (scope) => {
+        scope.effect(() => {
+          locale = scope.locale
+          return () => { locale = null }
+        })
+      })
       ctx.inject(['theme'], (scope) => {
         scope.effect(() => scope.theme.overrideTokens('@workain/dsh-brand', TOKENS))
       })
