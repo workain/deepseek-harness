@@ -58,14 +58,16 @@ Windows 普通子进程通过 `windowsHide` 启动私有 Job runner，并为原�
   config:
     outputDirectory: /absolute/path/to/output
     cleanupPeriodDays: 30
+    maxTotalBytes: 2147483648
 ```
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `outputDirectory` | OS 临时目录中的私有文件夹 | 为每个进程保存一个私有文件夹的目录；不存在时以 `0700` 模式创建 |
-| `cleanupPeriodDays` | `30` | `outputDirectory` 中的输出文件在启动时被一次性删除前需经过的天数；`0` 禁用清理 |
+| `cleanupPeriodDays` | `30` | `outputDirectory` 中的输出文件被删除前需经过的天数，在启动时及此后每天检查一次；`0` 禁用清理 |
+| `maxTotalBytes` | `2147483648`（2 GiB） | `outputDirectory` 中全部输出文件合计最多占用的字节数；`0` 表示没有上限 |
 
-如果文件夹的位置是符号链接，或者文件夹属于其他用户或可被其他用户修改，则会被拒绝：命令照常运行，输出保持缩短，并记录一条错误。清理只删除使用本包自有名称的文件和文件夹，绝不跟随或删除链接，也不会触碰 OS 临时目录。
+如果文件夹的位置是符号链接，或者文件夹属于其他用户或可被其他用户修改，则会被拒绝：命令照常运行，输出保持缩短，并记录一条错误。目录已满时，会删除已写完且至少一天前的最旧文件。如果仍然不够，新的输出不再保存：命令照常结束，其结果会说明完整输出未保留。读取已删除的文件时，会说明该输出不再保留。清理只删除使用本包自有名称的文件和文件夹，绝不跟随或删除链接，也不会触碰 OS 临时目录。
 
 ### 控制传输
 
@@ -110,7 +112,7 @@ Linux 普通进程和终端进程即使在 bootstrap 消费启动请求前被取
 |---|---|
 | [`src/index.ts`](src/index.ts) | 服务接线：存活句柄集合、dispose、宿主退出最终清理、可执行文件查找 |
 | [`src/spawn.ts`](src/spawn.ts) | 共享进程管道：直接结果、保尾收集、spill 文件与 fallback spawn |
-| [`src/output-directory.ts`](src/output-directory.ts) | 已配置的输出目录：私有文件夹、检查与启动清理 |
+| [`src/output-directory.ts`](src/output-directory.ts) | 已配置的输出目录：私有文件夹、检查与清理 |
 | [`src/managed-owner.ts`](src/managed-owner.ts) | 每个普通句柄使用的私有信号与等待 owner |
 | [`src/linux-scope.ts`](src/linux-scope.ts) | Linux user-systemd 能力检查、scope 启动、信号发送与完全停稳 |
 | [`src/linux-execve.ts`](src/linux-execve.ts) | Linux libc 进程映像替换与继承标准文件描述符保留 |
@@ -174,6 +176,7 @@ spill 文件以 `0600` 权限、`O_EXCL` 与随机名称在 `0700` 每进程目�
 - **fallback 终端 ownership 仍依赖观察**——在 macOS 或缺少可用 user-systemd 的 Linux 上，子进程如果在任何前台检查快照之前重新设定父进程，或离开自有终端会话，就可能逃出进程表扫描。本地提供方不会新增持续进程表监视器；受支持的 Linux native 模式改由 scope membership 持有这些后代。
 - **进程内清理要求退出阶段仍能执行 JavaScript**——直接 `process.exit()`、默认未捕获异常和默认未处理 rejection 会发出 Node 同步 `exit` 事件。未安装 handler 时，`SIGTERM`、`SIGINT` 或 `SIGHUP` 的默认 OS 处置不会发出该事件；应用只有安装执行正常 dispose 或调用 `process.exit()` 的 handler 才能覆盖这些信号。`SIGKILL`、fatal OOM、`process.abort()`、native crash、断电，以及任何无法运行 JavaScript 的故障，都需要外部 supervisor、容器 init 或等价的 OS owner 负责。
 - **凭据清除依赖名称启发式规则**——只匹配 `*KEY*`／`*PASSWORD*`／`*SECRET*`／`*TOKEN*`；名称不同的 secret（例如 `*PASSPHRASE*`）会继续传递，对误删变量引入白名单属于已记录的后续工作。
+- **大小上限只覆盖 `outputDirectory`**——命令仍可能在其他位置（例如工作区）写满磁盘。重启前的文件在首次扫描读完目录后才会计入。
 - **不会删除 OS tmpdir 中已完成的 spill 文件**——未设置 `outputDirectory` 时，有界的完整输出恢复文件会在其中累积，直到外部机制进行清理；每进程私有 spill 目录仅在未持有任何已完成 spill 文件时于 JavaScript 可观察的退出阶段删除。
 - **OS tmpdir 中被删除的 spill 目录不会重建**——每进程私有目录只创建一次；被外部清理工具删除后，该进程内之后的每次 spill 都降级为内存尾部并记录一条 `error`，直到宿主重启。在 `ENOENT` 时重新创建一个新的随机目录是待办工作。
 

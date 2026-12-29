@@ -11,7 +11,7 @@
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
@@ -254,6 +254,44 @@ function active(path: string): SweepRoot {
   return { path, pruneWhenEmpty: false }
 }
 
+describe('the size limit of a configured root', () => {
+  it('refuses new text when full, deletes old files for it, and counts files from before a restart', async () => {
+    const dir = sessionDir(root, 'earlier'); mkdirSync(dir, { mode: 0o700 })
+    const old = join(dir, '000000000000-a.txt'); writeAged(old, 'x'.repeat(10), 2)
+    const young = join(dir, '000000000000-b.txt'); writeAged(young, 'x'.repeat(10), 0.5)
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSpillStore, { root, cleanupPeriodDays: 0, maxTotalBytes: 30 })
+    await expect(ctx.spillStore.saveText(request({ content: 'y'.repeat(21) }))).rejects.toBeInstanceOf(SpillRefusedError)
+    expect(existsSync(old)).toBe(true)
+    const saved = await ctx.spillStore.saveText(request({ content: 'y'.repeat(20) }))
+    expect(readFileSync(saved.locator, 'utf8')).toBe('y'.repeat(20))
+    expect([existsSync(old), existsSync(young)]).toEqual([false, true])
+    await expect(ctx.spillStore.saveText(request({ content: 'y' }))).rejects.toBeInstanceOf(SpillRefusedError)
+    await fiber.dispose()
+  })
+
+  it('takes back the room of a save that failed', async () => {
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSpillStore, { root, cleanupPeriodDays: 0, maxTotalBytes: 30 })
+    writeFileSync(sessionDir(root, 'sess-1'), '')
+    await expect(ctx.spillStore.saveText(request({ content: 'y'.repeat(20) }))).rejects.toThrow()
+    rmSync(sessionDir(root, 'sess-1'))
+    await ctx.spillStore.saveText(request({ content: 'y'.repeat(20) }))
+    await fiber.dispose()
+  })
+
+  it('knows the place and the name of its files, and nothing else', async () => {
+    const ctx = new Context()
+    const fiber = await ctx.plugin(LocalSpillStore, { root, cleanupPeriodDays: 0 })
+    const { locator } = await ctx.spillStore.saveText(request())
+    const known = (path: string) => ctx.spillStore.isStoredText(path)
+    expect(known(locator)).toBe(true)
+    for (const path of [join(root, basename(locator)), join(root, 'other', basename(locator)), join(dirname(locator), 'notes.txt'),
+      join(root, 'below', basename(dirname(locator)), basename(locator))]) expect(known(path), path).toBe(false)
+    await fiber.dispose()
+  })
+})
+
 describe('startup cleanup sweep', () => {
   it('deletes files older than the cutoff and keeps fresh ones', async () => {
     const dir = sessionDir(root, 'sess-1')
@@ -298,12 +336,18 @@ describe('startup cleanup sweep', () => {
     expect(existsSync(kept)).toBe(true)
   })
 
+  /** Make the link itself old, so that its age alone does not protect it. */
+  function ageLink(link: string): void {
+    const time = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000)
+    lutimesSync(link, time, time)
+  }
+
   it('skips a symlink INSIDE a session dir and non-session siblings', async () => {
     const dir = sessionDir(root, 'sess-1')
     mkdirSync(dir, { recursive: true })
     // A symlink pointing at an old target must NOT be followed or deleted.
     const target = join(root, 'target.txt'); writeAged(target, 'keep', 40)
-    const link = join(dir, 'link.txt'); symlinkSync(target, link)
+    const link = join(dir, 'link.txt'); symlinkSync(target, link); ageLink(link)
     // A non-session sibling directory under a shared root is untouched.
     const unrelated = join(root, 'not-a-session'); mkdirSync(unrelated)
     const unrelatedOld = join(unrelated, 'old.txt'); writeAged(unrelatedOld, 'x', 40)
@@ -322,7 +366,7 @@ describe('startup cleanup sweep', () => {
     const victimDir = join(root, 'victim'); mkdirSync(victimDir, { recursive: true })
     const victimOld = join(victimDir, 'old.txt'); writeAged(victimOld, 'x', 40)
     const linkName = `session-${'a'.repeat(12)}`
-    const link = join(root, linkName); symlinkSync(victimDir, link)
+    const link = join(root, linkName); symlinkSync(victimDir, link); ageLink(link)
     await runSweep([active(root)])
     expect(existsSync(victimOld)).toBe(true)
     expect(existsSync(link)).toBe(true)
@@ -504,6 +548,15 @@ describe('startup cleanup sweep', () => {
       chmodSync(sessionDir(root, 'sess-1'), 0o777)
       await expect(save({ root })).rejects.toBeInstanceOf(SpillRefusedError)
       expect(readdirSync(sessionDir(root, 'sess-1'))).toEqual([])
+    })
+
+    it('loads when its folder cannot exist, and only the save fails', async () => {
+      writeFileSync(join(root, 'file'), 'x')
+      const ctx = new Context()
+      const fiber = await ctx.plugin(LocalSpillStore, { root: join(root, 'file', 'below'), cleanupPeriodDays: 0 })
+      const input = { owner: { sessionId: SessionId('sess-1') }, source: { kind: 'test' }, suggestedName: 'r.txt', content: 'x' } as unknown as SaveTextSpill
+      await expect(ctx.spillStore.saveText(input)).rejects.toMatchObject({ code: 'ENOTDIR' })
+      await fiber.dispose()
     })
 
     it('refuses a link that replaces the root after the plugin loaded', async () => {

@@ -16,10 +16,13 @@ import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sand
 
 /* jscpd:ignore-start -- deliberate twin of dsh-tool-bash/render.ts (Agent Note). */
 
+/** Said in place of a path when no complete copy of the output exists. */
+const NOT_KEPT = 'the full output was not kept'
+
 /** Append the truncation notice (with the full-output spill path) to a stream's text. */
 function streamText(output: CollectedOutput): string {
   if (!output.truncated) return output.text
-  return `${output.text}\n[output truncated; full output: ${output.spillPath ?? '(unavailable)'}]`
+  return `${output.text}\n[output truncated; ${output.spillPath === undefined ? NOT_KEPT : `full output: ${output.spillPath}`}]`
 }
 
 /** The renderable foreground result shape (the schema-derived value, no `kind`). */
@@ -123,7 +126,7 @@ export function renderPwshJobRead(
 ): string {
   const notices: string[] = []
   if (lossy) {
-    notices.push(`[some output was dropped from memory; full output: ${spillPaths.length > 0 ? spillPaths.join(', ') : '(unavailable)'}]`)
+    notices.push(`[some output was dropped from memory; ${spillPaths.length > 0 ? `full output: ${spillPaths.join(', ')}` : NOT_KEPT}]`)
   }
   if (sandbox?.runnerFailed) {
     notices.push(`[sandbox: the sandbox runner itself failed under ${sandbox.mode} mode — the command did not run; this is a sandbox problem, not a command failure]`)

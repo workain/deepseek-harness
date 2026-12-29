@@ -42,7 +42,7 @@ declare module '@deepseek-ai/cordis' {
  * - `saveText` REJECTS on a real storage failure (permissions, ENOSPC, backend
  *   unavailable); the caller decides how to degrade (the spill policy treats a
  *   rejection as best-effort and keeps the inline result). It rejects with
- *   {@link SpillRefusedError} when the storage location was replaced; the policy
+ *   {@link SpillRefusedError} when the storage location was replaced or is full; the policy
  *   then shortens the result without a locator.
  */
 export abstract class SpillStore extends Service {
@@ -56,6 +56,16 @@ export abstract class SpillStore extends Service {
    * @returns the saved artifact's {@link SpillRef}; rejects on a storage failure.
    */
   abstract saveText(input: SaveTextSpill): Promise<SpillRef>
+
+  /**
+   * Whether `path` has the place and name of a file this backend stores. Such files are deleted after a while, so a
+   * reader that finds none there can say so. Purely textual: the answer never tells whether one exists.
+   * @param _path - an absolute path.
+   * @returns false unless the backend keeps its files in a configured directory and the path fits it.
+   */
+  isStoredText(_path: string): boolean {
+    return false
+  }
 }
 
 export default SpillStore

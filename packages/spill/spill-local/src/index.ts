@@ -10,15 +10,18 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
-import { lstatSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { lstatSync, statSync } from 'node:fs'
+import { lstat, readdir } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import z from '@deepseek-ai/schemastery'
 import { SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
-import { gatherSweepRoots, sweepSpillRoots } from './cleanup.ts'
+import { DEFAULT_MAX_BYTES, runDaily, StoredFiles } from '@deepseek-ai/dsh-stored-files'
+import type { FoundFile } from '@deepseek-ai/dsh-stored-files'
+import { gatherSweepRoots, isTrustedDirectory, resolveRoot, SESSION_DIR_RE, sweepSpillRoots } from './cleanup.ts'
 import type { SweepRoot, WarnFn } from './cleanup.ts'
-import { privateRoot, saveTextFile } from './store.ts'
+import { isErrno, privateRoot, saveTextFile } from './store.ts'
 
 export { discoverDefaultRoots, sweepSpillRoots } from './cleanup.ts'
 export type { SweepOptions, SweepRoot, WarnFn } from './cleanup.ts'
@@ -27,6 +30,17 @@ export type { SavedText, SaveTextOptions } from './store.ts'
 
 /** Milliseconds in one day — converts the `cleanupPeriodDays` config to the sweep cutoff. */
 const MS_PER_DAY = 24 * 60 * 60 * 1000
+/** A file name `saveTextFile` makes: random hex, then the encoded suggested name. */
+const STORED_FILE = /^[0-9a-f]{12}-[A-Za-z0-9._~-]+$/
+
+/** Whether `path` is a symbolic link now. False when it cannot be looked at: then each save reports why it failed. */
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
 
 /** Plugin config (all optional — `static Config` supplies the defaults). */
 export interface Config {
@@ -39,8 +53,8 @@ export interface Config {
    */
   root?: string
   /**
-   * Age in days after which a spill file is eligible for the one-shot startup
-   * cleanup sweep. Defaults to `30`; `0` disables cleanup entirely. Files whose
+   * Age in days after which a spill file is eligible for the cleanup sweep at
+   * startup and, with a configured `root`, once a day. Defaults to `30`; `0` disables cleanup entirely. Files whose
    * `mtime` is strictly older than the cutoff are deleted and emptied
    * directories are pruned; fresh files, symlinks, and unrelated entries are
    * left untouched. On POSIX, cleanup skips roots and session directories that
@@ -49,6 +63,14 @@ export interface Config {
    * ages out.
    */
   cleanupPeriodDays?: number
+  /**
+   * Most bytes a configured `root` may hold, all its spill files together.
+   * Defaults to 2 GiB; `0` means no limit. When it is full, the oldest files
+   * that are at least one day old are deleted. If that is not enough, new text
+   * is refused, and the result says that it could not be stored. Without `root`
+   * there is no limit.
+   */
+  maxTotalBytes?: number
 }
 
 /** The shape after schemastery applied the defaults. */
@@ -69,6 +91,7 @@ export class LocalSpillStore extends SpillStore {
   static Config: z<Config> = z.object({
     root: z.string(),
     cleanupPeriodDays: z.number().step(1).min(0).default(30),
+    maxTotalBytes: z.number().step(1).min(0).default(DEFAULT_MAX_BYTES),
   })
 
   /** Resolved absolute spill root (config `root`, else the private default), fixed at construction. */
@@ -80,11 +103,11 @@ export class LocalSpillStore extends SpillStore {
   /** Validated config (schemastery applied the `cleanupPeriodDays` default before construction). */
   readonly config: ResolvedConfig
 
-  /**
-   * The in-flight (or settled) startup cleanup sweep. Held so disposal can await
-   * it; `undefined` when cleanup is disabled (`cleanupPeriodDays === 0`).
-   */
-  private cleanup: Promise<void> | undefined
+  /** The files in a configured root and their total size; undefined for the per-process root. */
+  private readonly files: StoredFiles | undefined
+
+  /** The first count of a configured root. A save waits for it, so files from before a restart count too. */
+  private counted: Promise<void> | undefined
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -92,25 +115,40 @@ export class LocalSpillStore extends SpillStore {
     // cast records that runtime fact for exactOptionalPropertyTypes.
     this.config = config as ResolvedConfig
     this.root = config.root !== undefined ? resolve(config.root) : privateRoot()
-    this.refuseRootLink = config.root === undefined
-      || lstatSync(this.root, { throwIfNoEntry: false })?.isSymbolicLink() !== true
+    this.refuseRootLink = config.root === undefined || !isLink(this.root)
 
-    // One best-effort startup sweep, owned by the fiber. The generator body runs
-    // at activation but does NOT await the sweep — it launches it and yields an
-    // async disposer that awaits the SAME promise, so service availability is
+    const warn: WarnFn = (message) => { this.ctx.logger.warn(message) }
+    const files = this.files = config.root === undefined ? undefined : new StoredFiles({
+      maxBytes: this.config.maxTotalBytes,
+      isPrivate: folder => !(this.refuseRootLink && isLink(this.root))
+        && isTrustedDirectory(statSync(this.root)) && isTrustedDirectory(lstatSync(folder)),
+      warn: (message) => { warn(`spill-local: ${message}`) },
+    })
+
+    // Best-effort sweeps, owned by the fiber. The generator body runs at
+    // activation but does NOT await the first sweep — it launches it and yields
+    // an async disposer that awaits a running one, so service availability is
     // never delayed yet a fiber unload reaches quiescence (no sweep I/O outlives
-    // the fiber). Disabled (`cleanupPeriodDays === 0`) yields a no-op disposer.
+    // the fiber). A configured root is swept and counted again once a day.
     ctx.effect(function* (this: LocalSpillStore) {
-      if (this.config.cleanupPeriodDays > 0) {
-        const warn: WarnFn = (message) => { this.ctx.logger.warn(message) }
-        this.cleanup = this.runCleanup(warn)
+      const sweep = (): Promise<void> => this.config.cleanupPeriodDays > 0 ? this.runCleanup(warn) : Promise.resolve()
+      if (files === undefined) {
+        const once = sweep()
+        yield () => once
+        return
       }
-      yield async () => { await this.cleanup }
+      const count = (): Promise<void> => files.reload(() => this.findFiles(warn))
+      const counted = this.counted = count()
+      yield runDaily(async () => {
+        await counted
+        await sweep()
+        await count()
+      })
     }.bind(this), 'spill-local cleanup sweep')
   }
 
   /**
-   * Run the one-shot cleanup: gather the roots to sweep (see {@link gatherRoots})
+   * Run one cleanup: gather the roots to sweep (see {@link gatherRoots})
    * and sweep all of them at the age cutoff. Best-effort —
    * {@link sweepSpillRoots} contains every filesystem failure, so this never
    * rejects and cannot fail activation or a concurrent spill write.
@@ -154,13 +192,53 @@ export class LocalSpillStore extends SpillStore {
     return tmpdir()
   }
 
+  /**
+   * List the spill files in the configured root. Links are not followed.
+   * @param warn - sink for a contained filesystem failure.
+   * @returns every regular file in a session directory of this backend; never rejects.
+   */
+  private async findFiles(warn: WarnFn): Promise<FoundFile[]> {
+    const found: FoundFile[] = []
+    const attempt = async <T>(action: () => Promise<T>): Promise<T | undefined> => {
+      try {
+        return await action()
+      } catch (error: unknown) {
+        /* v8 ignore next -- an entry that was just listed fails only by a race or a host-specific fault. */
+        if (!isErrno(error, 'ENOENT')) warn(`spill-local: could not count stored files: ${String(error)}`)
+        return undefined
+      }
+    }
+    if (await resolveRoot(this.root, !this.refuseRootLink, warn) === undefined) return found
+    for (const name of await attempt(() => readdir(this.root)) ?? []) {
+      if (!SESSION_DIR_RE.test(name)) continue
+      const dir = join(this.root, name)
+      const folder = await attempt(() => lstat(dir))
+      if (folder === undefined || !isTrustedDirectory(folder)) continue
+      for (const file of await attempt(() => readdir(dir)) ?? []) {
+        const path = join(dir, file)
+        const stats = await attempt(() => lstat(path))
+        if (stats?.isFile() === true) found.push({ path, size: stats.size, modifiedMs: stats.mtimeMs })
+      }
+    }
+    return found
+  }
+
+  /** @inheritdoc */
+  override isStoredText(path: string): boolean {
+    const folder = dirname(path)
+    return this.files !== undefined && dirname(folder) === this.root
+      && SESSION_DIR_RE.test(basename(folder)) && STORED_FILE.test(basename(path))
+  }
+
   async saveText(input: SaveTextSpill): Promise<SpillRef> {
+    await this.counted
     const saved = await saveTextFile({
       root: this.root,
       sessionId: input.owner.sessionId,
       suggestedName: input.suggestedName,
       content: input.content,
       refuseRootLink: this.refuseRootLink,
+      files: this.files,
     })
     return {
       locator: SpillLocator(saved.path),

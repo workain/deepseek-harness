@@ -20,7 +20,7 @@ const DEFAULT_ROOT_RE = new RegExp(`^${DEFAULT_ROOT_PREFIX}[A-Za-z0-9]{6}$`)
  * only descends into entries of this EXACT shape, so an unrelated
  * `session-backup` directory under a shared configured root is never swept.
  */
-const SESSION_DIR_RE = /^session-[0-9a-f]{12}$/
+export const SESSION_DIR_RE = /^session-[0-9a-f]{12}$/
 
 /** An existing root resolved to one stable filesystem identity. */
 interface ResolvedRoot {
@@ -44,7 +44,7 @@ function warnSafely(warn: WarnFn, message: string): void {
 }
 
 /** Whether another local OS user cannot replace children of this directory. */
-function isTrustedDirectory(stats: Stats): boolean {
+export function isTrustedDirectory(stats: Stats): boolean {
   if (!stats.isDirectory()) return false
   /* v8 ignore next -- POSIX ownership and mode bits have no Windows equivalent. */
   if (process.platform === 'win32' || process.geteuid === undefined) return true
@@ -105,7 +105,7 @@ async function hasProtectedAncestors(path: string): Promise<boolean> {
  * @param warn Sink for skipped or failed inspection.
  * @returns The trusted canonical root, or `undefined` when it is absent or unsafe.
  */
-async function resolveRoot(path: string, allowSymlink: boolean, warn: WarnFn): Promise<ResolvedRoot | undefined> {
+export async function resolveRoot(path: string, allowSymlink: boolean, warn: WarnFn): Promise<ResolvedRoot | undefined> {
   let initial: Stats
   try {
     initial = await lstat(path)

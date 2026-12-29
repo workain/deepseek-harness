@@ -292,6 +292,14 @@ Implementations must honor these semantics:
 abstract resolveExecutable( command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal, ): Promise<string>
 
 /**
+ * Whether `path` has the place and name of a stored output file of this provider. Such files are deleted after a
+ * while, so a reader that finds none there can say so. Purely textual: the answer never tells whether one exists.
+ * @param _path - an absolute path.
+ * @returns false unless the provider keeps output in a configured directory and the path fits it.
+ */
+isStoredOutput(_path: string): boolean
+
+/**
  * Inspect shell-selection facts in the provider's execution environment.
  * @param signal - cancellation of remote environment inspection.
  * @returns platform and preferred shell; executable lookup and allocation remain separate operations.

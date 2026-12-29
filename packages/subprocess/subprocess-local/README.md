@@ -58,14 +58,16 @@ By default the private folder lies in the OS temp dir, which sandboxed commands 
   config:
     outputDirectory: /absolute/path/to/output
     cleanupPeriodDays: 30
+    maxTotalBytes: 2147483648
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `outputDirectory` | private folder in the OS temp dir | Directory that holds one private folder per process; created with mode `0700` when absent |
-| `cleanupPeriodDays` | `30` | Age in days after which output files in `outputDirectory` are deleted, once at startup; `0` disables it |
+| `cleanupPeriodDays` | `30` | Age in days after which output files in `outputDirectory` are deleted, at startup and once a day; `0` disables it |
+| `maxTotalBytes` | `2147483648` (2 GiB) | Most bytes `outputDirectory` may hold, all output files together; `0` means no limit |
 
-A symbolic link in place of a folder, or a folder that other users own or can change, is refused: the command runs, its output stays shortened, and one error is logged. The cleanup deletes only files and folders with this package's own names, and never follows or deletes links. It does not touch the OS temp dir.
+A symbolic link in place of a folder, or a folder that other users own or can change, is refused: the command runs, its output stays shortened, and one error is logged. When the directory is full, the oldest finished files that are at least one day old are deleted. If that is not enough, new output is not stored: the command still ends normally, and its result says that the full output was not kept. Reading a file that was deleted reports that the output is no longer kept. The cleanup deletes only files and folders with this package's own names, and never follows or deletes links. It does not touch the OS temp dir.
 
 ### Control transport
 
@@ -110,7 +112,7 @@ Each spawn selects one owner for both signalling and quiescence. Supported Linux
 |---|---|
 | [`src/index.ts`](src/index.ts) | Service wiring: live-handle sets, disposal, host-exit finalization, executable lookup |
 | [`src/spawn.ts`](src/spawn.ts) | Shared process plumbing: direct outcomes, tail-keep collection, spill files, and fallback spawning |
-| [`src/output-directory.ts`](src/output-directory.ts) | The configured output directory: private folders, checks, and startup cleanup |
+| [`src/output-directory.ts`](src/output-directory.ts) | The configured output directory: private folders, checks, and cleanup |
 | [`src/managed-owner.ts`](src/managed-owner.ts) | Private signal-and-wait owner used by each ordinary handle |
 | [`src/linux-scope.ts`](src/linux-scope.ts) | Linux user-systemd capability checks, scope launch, signalling, and quiescence |
 | [`src/linux-execve.ts`](src/linux-execve.ts) | Linux libc image replacement and inherited-standard-descriptor preservation |
@@ -174,6 +176,7 @@ These limits define when the provider is a poor fit or needs special operational
 - **Fallback terminal ownership remains observational** — on macOS or Linux without usable user-systemd, a child that reparents before any foreground-inspection snapshot or leaves the owned terminal session can escape the process-table scan. The local provider does not add a continuous process-table monitor; supported Linux native mode instead retains these descendants through scope membership.
 - **In-process cleanup requires a JavaScript-observable exit** — direct `process.exit()`, default uncaught exceptions, and default unhandled rejections emit Node's synchronous `exit` event. The default OS disposition for an unhandled `SIGTERM`, `SIGINT`, or `SIGHUP` bypasses that event; an application covers those signals only by installing a handler that performs normal disposal or calls `process.exit()`. `SIGKILL`, fatal OOM, `process.abort()`, native crashes, power loss, and any failure that cannot run JavaScript require an external supervisor, container init, or equivalent OS owner.
 - **The credential scrub is a name heuristic** — `*KEY*`/`*PASSWORD*`/`*SECRET*`/`*TOKEN*` only; differently named secrets (for example `*PASSPHRASE*`) pass through, and a whitelist for over-scrubbed variables is noted future work.
+- **The size limit covers only `outputDirectory`** — commands can still fill the disk elsewhere, for example in their workspace. Files from before a restart count once the first pass has read the directory.
 - **Completed spill files in the OS tmpdir are not deleted** — without `outputDirectory`, bounded full-output recovery files accumulate there until something external cleans them; the private per-process spill directory is removed at a JavaScript-observable exit only when it holds no completed spill file.
 - **A removed spill directory in the OS tmpdir is not recreated** — the private per-process directory is created once; after an external cleaner removes it, every later spill in that process degrades to the in-memory tail with an `error` log until the host restarts. Recreating a fresh random directory on `ENOENT` is deferred work.
 

@@ -62,7 +62,7 @@ The policy accepts text/image sequences. Results within budget, `read`, blocked 
 
 ### Best-effort failure behavior
 
-A missing owner or spill backend, failed storage, missing route image pricing, or unavailable execution-world image path logs a warning and keeps the original content. If the backend refuses its folder because something replaced it, the result is still shortened: the notice says that the full result could not be stored, and an error is logged. The policy never substitutes an unreadable path for an image.
+A missing owner or spill backend, failed storage, missing route image pricing, or unavailable execution-world image path logs a warning and keeps the original content. If the backend refuses because something replaced its folder, or because its folder is full, the result is still shortened: the notice says that the full result could not be stored, and an error is logged. The policy never substitutes an unreadable path for an image.
 
 ### The durable log copy
 

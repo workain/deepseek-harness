@@ -58,6 +58,12 @@
     },
     {
       "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../spill/spill"
+    },
+    {
+      "path": "../../subprocess/subprocess"
     }
   ]
 }

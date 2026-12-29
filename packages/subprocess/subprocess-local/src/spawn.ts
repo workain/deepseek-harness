@@ -12,6 +12,7 @@ import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from 'node:chi
 import type { Readable } from 'node:stream'
 import { setTimeout as sleepMs } from 'node:timers/promises'
 import { scrubbedParentEnv, SubprocessError } from '@deepseek-ai/dsh-subprocess'
+import type { StoredFiles } from '@deepseek-ai/dsh-stored-files'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type {
   SubprocessCollect,
@@ -61,6 +62,8 @@ export interface SpawnInternals {
   spillDir?: string
   /** Receives spill open/write failures; the runtime supplies its plugin logger, bare callers get a stderr line. */
   onSpillFailure?: SpillFailureReporter
+  /** The size limit of a configured spill directory. */
+  spillFiles?: StoredFiles | undefined
   /** Windows tree-termination runner (defaults to `taskkill /PID <pid> /T /F`). */
   taskkill?: (pid: number) => void
   /** Host platform override for signalling decisions. */
@@ -275,9 +278,9 @@ function fallbackOwner(
 export function bindManagedProcess(
   spec: SubprocessSpawnSpec,
   launch: ManagedProcessLaunch,
-  internals: Pick<SpawnInternals, 'spillDir' | 'onSpillFailure'> = {},
+  internals: Pick<SpawnInternals, 'spillDir' | 'onSpillFailure' | 'spillFiles'> = {},
 ): LocalSubprocessHandle {
-  const { spillDir, onSpillFailure } = prepareManagedProcessBinding(internals)
+  const { spillDir, onSpillFailure, spillFiles } = prepareManagedProcessBinding(internals)
   const { stdin, stdout, stderr } = launch
 
   const isCollect = (mode: SubprocessOutputMode): mode is SubprocessCollect =>
@@ -291,7 +294,9 @@ export function bindManagedProcess(
     const collector = new OutputCollector(
       mode.maxBytes,
       label,
-      mode.spill === undefined ? undefined : { maxBytes: mode.spill.maxBytes, dir: spillDir, onFailure: onSpillFailure },
+      mode.spill === undefined ? undefined : {
+        maxBytes: mode.spill.maxBytes, dir: spillDir, onFailure: onSpillFailure, files: spillFiles,
+      },
     )
     stream.on('data', (chunk: Buffer) => { collector.push(chunk) })
     return collector

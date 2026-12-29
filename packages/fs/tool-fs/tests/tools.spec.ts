@@ -337,6 +337,19 @@ describe('read tool', () => {
     expect(fs.editIntents).toEqual([{ version: 'v1' }])
   })
 
+  it('says that a stored output is no longer kept, only for a path a store knows', async () => {
+    const { ctx } = await setup()
+    const gone = '/stored/a.log'
+    ctx.provide('subprocess', { isStoredOutput: (path: string) => path === gone } as never)
+    ctx.provide('spillStore', { isStoredText: (path: string) => path === `${gone}.txt` } as never)
+    for (const path of [gone, `${gone}.txt`]) {
+      const result = await call(ctx, 'read', { file_path: path })
+      expect(result.error).toMatchObject({ info: { code: 'FS_NOT_FOUND' } })
+      expect(text(result)).toContain('this stored output is no longer kept')
+    }
+    expect(text(await call(ctx, 'read', { file_path: '/elsewhere/a.log' }))).toContain('not found')
+  })
+
   it('propagates FS_NOT_FOUND for an absent file', async () => {
     const { ctx } = await setup()
     const result = await call(ctx, 'read', { file_path: 'missing.txt' })

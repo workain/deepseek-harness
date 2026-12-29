@@ -193,7 +193,7 @@ describe('multimodal recovery through real providers', () => {
     await rm(locator)
     const gone = await execute('read', { file_path: locator })
     expect(gone.isError).toBe(true)
-    expect(textOf(gone.content)).toContain(`cannot read "${locator}": not found`)
+    expect(textOf(gone.content)).toContain(`cannot read "${locator}": this stored output is no longer kept`)
   })
 
   it.each(['sequential', 'parallel'] as const)('keeps budgets and image identities separate across %s Node PTC calls', async (mode) => {

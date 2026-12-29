@@ -973,9 +973,9 @@ describe('renderJobRead', () => {
       .toBe('out\n[some output was dropped from memory; full output: /spill/out.log, /spill/err.log]')
   })
 
-  it('reports (unavailable) when a lossy read has no safe spill path', () => {
+  it('says that nothing was kept when a lossy read has no safe spill path', () => {
     expect(renderJobRead('out\n', true, []))
-      .toBe('out\n[some output was dropped from memory; full output: (unavailable)]')
+      .toBe('out\n[some output was dropped from memory; the full output was not kept]')
   })
 
   it('an empty lossy delta is the notice alone', () => {
@@ -985,9 +985,9 @@ describe('renderJobRead', () => {
 
   it('inserts the separating newline only when the delta lacks one', () => {
     expect(renderJobRead('tail', true, []))
-      .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
+      .toBe('tail\n[some output was dropped from memory; the full output was not kept]')
     expect(renderJobRead('tail\n', true, []))
-      .toBe('tail\n[some output was dropped from memory; full output: (unavailable)]')
+      .toBe('tail\n[some output was dropped from memory; the full output was not kept]')
   })
 
   it('appends settled sandbox denial and runner-failure facts', () => {
@@ -1144,7 +1144,7 @@ describe('renderResult', () => {
 
   it('notes truncation with a fallback when the spill path is missing', () => {
     expect(renderResult({ ...base, stdout: { text: 'tail', truncated: true } }))
-      .toBe('tail\n[output truncated; full output: (unavailable)]')
+      .toBe('tail\n[output truncated; the full output was not kept]')
   })
 
   it('reports sandbox denials before exit status and hints only when escalation is advertised', () => {
