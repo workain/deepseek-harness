@@ -1,6 +1,6 @@
 {
   "name": "@workain/dsh-brand",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Workain brand for the dsh web UI: mark, wordmark, palette, and DeepSeek's own account UI switched off",
   "private": true,
   "repository": {
@@ -30,6 +30,7 @@
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-theme"
