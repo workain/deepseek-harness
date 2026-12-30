@@ -3098,15 +3098,16 @@ export interface Config {
    */
   argumentsPreviewChars?: number
   /**
-   * Consecutive calls with identical arguments AND an identical result after
-   * which the turn is cancelled (default 10; `0` turns the stop off). A
+   * Consecutive model-requested calls of one turn with identical arguments AND
+   * an identical result after which the turn is cancelled (default 10; `0`
+   * turns the stop off). A
    * successful call that ran for {@link Config.waitingCallMs} or longer is
    * waiting, not looping, and does not count.
    */
   hardStopAt?: number
   /** Tool-name patterns that never stop a turn; polling tools by default. */
   hardStopExclude?: string[]
-  /** Duration from which a successful call counts as waiting (default 30000). */
+  /** Duration from which a successful call counts as waiting (default 30000, at least 1). */
   waitingCallMs?: number
 }
 ```

@@ -43,7 +43,7 @@ When you want to change when reminders fire or which tools they cover, mount the
     exclude: [todo_write]        # never track these tools
     argumentsPreviewChars: 500   # cap on arguments shown in the detailed reminder
     hardStopAt: 10               # cancel the turn at this many unchanged results; 0 = never
-    hardStopExclude: [job_output, wait_agent, list_agents]
+    hardStopExclude: [job_output, job_list, wait_agent, list_agents, team_task_list, terminal_read, terminal_list, user_terminal_read, user_terminal_list]
     waitingCallMs: 30000         # a successful call this long is waiting, not looping
 ```
 
@@ -53,15 +53,15 @@ When you want to change when reminders fire or which tools they cover, mount the
 | `include` | `[]` | Only these tools are tracked; empty means every tool |
 | `exclude` | `[]` | These tools are never tracked; calls to them neither count nor reset |
 | `argumentsPreviewChars` | `500` | How many characters of the repeated arguments the detailed reminder shows |
-| `hardStopAt` | `10` | Consecutive identical calls with an identical result that cancel the turn; `0` turns this off |
-| `hardStopExclude` | `[job_output, wait_agent, list_agents]` | Tools that never cancel a turn |
-| `waitingCallMs` | `30000` | A successful call that ran at least this long does not count toward the stop |
+| `hardStopAt` | `10` | Consecutive identical calls with an identical result, within one turn, that cancel it; `0` turns this off |
+| `hardStopExclude` | `[job_output, job_list, wait_agent, list_agents, team_task_list, terminal_read, terminal_list, user_terminal_read, user_terminal_list]` | Tools that never cancel a turn |
+| `waitingCallMs` | `30000` | A successful call that ran at least this long does not count toward the stop; at least 1 |
 
-Invalid configuration fails at startup with a clear error — an empty `thresholds` list, a repeat count below 2, or a duplicate — never a silent change of behavior. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-repeat-tool-reminder) documents every accepted value.
+Invalid configuration fails at startup with a clear error — an empty `thresholds` list, a repeat count below 2, a duplicate, or a `waitingCallMs` below 1 — never a silent change of behavior. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-repeat-tool-reminder) documents every accepted value.
 
 ### What you get
 
-With the defaults, a model that repeats the same call with identical arguments receives a short reminder on the third repeat — to analyze the previous result before calling again — and detailed reminders on the fifth and eighth, naming the tool and the repeated arguments so it can decide whether to change approach, gather more evidence, or finish. A new user message clears the count, so a fresh instruction is never treated as a loop. At `hardStopAt` unchanged results the turn ends as cancelled with a `hook` reason naming the tool, before another model request; queued input is kept and a running goal pauses. For `bash`, `pwsh` and `run_code` the `description` argument is display text and is ignored when comparing calls. Reminders appear in the conversation after the repeated call's result, attributed to the plugin, so the model reads them like any other message.
+With the defaults, a model that repeats the same call with identical arguments receives a short reminder on the third repeat — to analyze the previous result before calling again — and detailed reminders on the fifth and eighth, naming the tool and the repeated arguments so it can decide whether to change approach, gather more evidence, or finish. A new user message clears the count, so a fresh instruction is never treated as a loop. At `hardStopAt` unchanged results in one turn, the turn ends as cancelled with a `hook` reason naming the tool, before another model request; the input already taken for that request returns to the inbox, queued input is kept, and a running goal pauses. A new turn starts this count again. Only calls the model requests count toward the stop, so the calls `run_code` makes itself do not interrupt it. For `bash`, `pwsh` and `run_code` the `description` argument is display text and is ignored when comparing calls. Reminders appear in the conversation after the repeated call's result, attributed to the plugin, so the model reads them like any other message.
 
 -----
 
@@ -173,8 +173,10 @@ These limits define when the guard is a poor fit. They are current package const
 
 - **Exact-match detection only** — canonicalization is a deep key-sort, so near-identical variants (a tweaked path, extra whitespace inside a value) evade the chain; fuzzy matching is rejected pending evidence of need.
 - **Compaction does not reset chains** — a chain spanning a compaction checkpoint keeps counting.
+- **The stop sees one turn** — a loop that makes one call per turn is not stopped.
+- **Alternating calls evade it** — two calls repeated in turn never form a run.
 - **The stop needs an unchanged result** — a loop whose output varies each time (timestamps, spill file paths) draws reminders only.
-- **Fast polling can be stopped** — a poll that returns the same text in under `waitingCallMs` ten times in a row is treated as a loop.
+- **Fast polling can be stopped** — a poll by a tool not listed in `hardStopExclude` that returns the same text in under `waitingCallMs` ten times in a row is treated as a loop.
 - **No subagent chain-sharing** — chains stay isolated per agent; a parent and its subagent repeating the same call never combine.
 - **Legitimate idempotent polling still draws nudges** past the thresholds — the pressure valves are the `thresholds`/`exclude` config.
 - **Past the highest threshold a chain goes silent** — reminders fire only at exact configured counts, never beyond them.

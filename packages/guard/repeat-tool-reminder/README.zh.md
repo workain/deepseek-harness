@@ -43,7 +43,7 @@ kind: "package-reference"
     exclude: [todo_write]        # never track these tools
     argumentsPreviewChars: 500   # cap on arguments shown in the detailed reminder
     hardStopAt: 10               # cancel the turn at this many unchanged results; 0 = never
-    hardStopExclude: [job_output, wait_agent, list_agents]
+    hardStopExclude: [job_output, job_list, wait_agent, list_agents, team_task_list, terminal_read, terminal_list, user_terminal_read, user_terminal_list]
     waitingCallMs: 30000         # a successful call this long is waiting, not looping
 ```
 
@@ -53,15 +53,15 @@ kind: "package-reference"
 | `include` | `[]` | 只跟踪这些工具；空表示所有工具 |
 | `exclude` | `[]` | 绝不跟踪这些工具；对它们的调用既不计数也不重置 |
 | `argumentsPreviewChars` | `500` | 详细提醒中显示多少字符的重复参数 |
-| `hardStopAt` | `10` | 参数与结果都相同的连续调用达到此次数时取消轮次；`0` 表示关闭 |
-| `hardStopExclude` | `[job_output, wait_agent, list_agents]` | 这些工具绝不取消轮次 |
-| `waitingCallMs` | `30000` | 运行时间不少于此值的成功调用不计入强制停止 |
+| `hardStopAt` | `10` | 同一轮次内参数与结果都相同的连续调用达到此次数时取消该轮次；`0` 表示关闭 |
+| `hardStopExclude` | `[job_output, job_list, wait_agent, list_agents, team_task_list, terminal_read, terminal_list, user_terminal_read, user_terminal_list]` | 这些工具绝不取消轮次 |
+| `waitingCallMs` | `30000` | 运行时间不少于此值的成功调用不计入强制停止；不小于 1 |
 
-无效配置会在启动时以清晰错误失败——空的 `thresholds` 列表、小于 2 的重复次数或重复值——绝不会静默改变行为。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-repeat-tool-reminder)记录每个受支持的值。
+无效配置会在启动时以清晰错误失败——空的 `thresholds` 列表、小于 2 的重复次数、重复值或小于 1 的 `waitingCallMs`——绝不会静默改变行为。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-repeat-tool-reminder)记录每个受支持的值。
 
 ### 你会得到什么
 
-按默认值，以相同参数重复同一调用的模型会在第三次重复时收到简短提醒——先分析上一次结果再调用——并在第五次和第八次收到详细提醒，列出工具与重复参数，使其决定改变方法、收集更多证据还是结束任务。新的用户消息会清零计数，因此全新指令绝不会被当作循环。结果连续不变达到 `hardStopAt` 次时，轮次会在下一次模型请求之前以带 `hook` 原因（写明工具名）的取消状态结束；排队的输入保留，正在运行的 goal 会暂停。比较调用时，`bash`、`pwsh` 和 `run_code` 的 `description` 参数只是展示文本，会被忽略。提醒出现在重复调用的结果之后、归属于插件，模型像阅读任何其他消息一样阅读它。
+按默认值，以相同参数重复同一调用的模型会在第三次重复时收到简短提醒——先分析上一次结果再调用——并在第五次和第八次收到详细提醒，列出工具与重复参数，使其决定改变方法、收集更多证据还是结束任务。新的用户消息会清零计数，因此全新指令绝不会被当作循环。同一轮次内结果连续不变达到 `hardStopAt` 次时，轮次会在下一次模型请求之前以带 `hook` 原因（写明工具名）的取消状态结束；已为该请求取出的输入放回收件箱，排队的输入保留，正在运行的 goal 会暂停。新轮次重新计数。只有模型发起的调用计入强制停止，因此 `run_code` 自己发起的调用不会打断计数。比较调用时，`bash`、`pwsh` 和 `run_code` 的 `description` 参数只是展示文本，会被忽略。提醒出现在重复调用的结果之后、归属于插件，模型像阅读任何其他消息一样阅读它。
 
 -----
 
@@ -173,8 +173,10 @@ The repeated calls are not making progress. Do not call this tool with these exa
 
 - **仅精确匹配检测**——规范化是深度键排序，因此近似变体（稍作修改的路径、值内多余的空白）会绕过链；在没有需求证据前，不采用模糊匹配。
 - **压缩（compaction）不会重置链**——跨越压缩检查点的链会继续计数。
+- **强制停止只看单个轮次**——每个轮次只调用一次的循环不会被停止。
+- **交替调用可避开它**——两个调用轮流重复永远不会形成连续序列。
 - **强制停止要求结果不变**——每次输出都不同的循环（时间戳、溢出文件路径）只会收到提醒。
-- **快速轮询可能被停止**——在短于 `waitingCallMs` 的时间内连续十次返回相同文本的轮询会被视为循环。
+- **快速轮询可能被停止**——在短于 `waitingCallMs` 的时间内连续十次返回相同文本、且其工具未列入 `hardStopExclude` 的轮询会被视为循环。
 - **subagent 之间不共享链**——链始终按 agent 隔离；父 agent 与其 subagent 重复相同调用也绝不合并。
 - **合理的幂等轮询超过阈值后仍会收到提醒**——可通过 `thresholds`／`exclude` 配置释放压力。
 - **超过最高阈值后链不再提醒**——提醒只在精确达到所配置的次数时触发，超过后不会继续发送。

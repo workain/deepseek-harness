@@ -1,8 +1,8 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, ToolCallId  } from '@deepseek-ai/dsh-llm'
-import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -11,6 +11,8 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import * as RepeatToolGuard from '@deepseek-ai/dsh-repeat-tool-reminder'
 import type { Config } from '@deepseek-ai/dsh-repeat-tool-reminder'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import GoalService from '../../../goal/goal/src/index.ts'
+import * as goalRoundDriver from '../../../goal/goal-round-driver/src/index.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -381,6 +383,13 @@ describe('hard stop', () => {
     const ctx = await harness(config)
     let outputs = 0
     ctx.tools.register(defineContentToolFixture({ name: 'bash', description: 'b', parameters: {}, async execute() { return [{ type: 'text', text: 'same' }] } }))
+    ctx.tools.register(defineContentToolFixture({
+      name: 'slow', description: 's', parameters: {},
+      async execute() {
+        await new Promise(resolve => setTimeout(resolve, 5))
+        return [{ type: 'text', text: 'same' }]
+      },
+    }))
     ctx.tools.register(defineContentToolFixture({ name: 'changing', description: 'c', parameters: {}, async execute() { return [{ type: 'text', text: String(outputs++) }] } }))
     const adapter = new MockAdapter([...calls.map((call, i) => toolCallResponse(`c${i}`, call.name, call.args)), textResponse('done')])
     ctx.llm.registerAdapter(['mock'], adapter)
@@ -410,7 +419,7 @@ describe('hard stop', () => {
 
   it.each([
     ['the result changes', { hardStopAt: 3 }, 'changing'],
-    ['the call waits', { hardStopAt: 3, waitingCallMs: 0 }, 'probe'],
+    ['the call waits', { hardStopAt: 3, waitingCallMs: 1 }, 'slow'],
     ['the tool is exempt', { hardStopAt: 3, hardStopExclude: ['probe'] }, 'probe'],
     ['the stop is off', { hardStopAt: 0 }, 'probe'],
   ] as const)('lets the turn finish when %s', async (_case, config, name) => {
@@ -420,6 +429,121 @@ describe('hard stop', () => {
 
   it('rejects an invalid hardStopAt', async () => {
     await expect(harness({ hardStopAt: 1 })).rejects.toThrow(/hardStopAt/)
+  })
+
+  it.each([-1, 0, Number.NaN])('rejects waitingCallMs %s', async (waitingCallMs) => {
+    await expect(harness({ waitingCallMs })).rejects.toThrow(/waitingCallMs/)
+  })
+
+  const note = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'test' } })
+  const prompt = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const probe = (id: string) => toolCallResponse(id, 'probe', { q: 'same' })
+  const endings = (agent: Agent) => agent.session.snapshotEvents()
+    .filter((e): e is SessionEvent<'turn/end'> => e.type === 'turn/end').map(e => e.data.reason.kind)
+
+  /** Loop `probe` on one agent; `onCall` runs after each result with its ordinal. */
+  async function looping(script: StreamChunk[][], onCall: (agent: Agent, call: number) => void = () => {}) {
+    const ctx = await harness({ hardStopAt: 3 })
+    ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
+    const agent = await ctx.agentLoop.create(SessionId('loop'), { provider: 'mock', model: 'mock' })
+    let call = 0
+    ctx.on('tools/post-execute', (_exec, _result, next) => {
+      onCall(agent, ++call)
+      return next()
+    })
+    return { ctx, agent }
+  }
+
+  it('does not carry the run into the next turn', async () => {
+    const { ctx, agent } = await looping(Array.from({ length: 4 }, (_, i) => [probe(`c${i}`), textResponse('done')]).flat())
+    for (let turn = 0; turn < 4; turn++) {
+      agent.followup(note('tick'))
+      await waitForIdle(ctx, agent)
+    }
+    expect(endings(agent)).toEqual(['completed', 'completed', 'completed', 'completed'])
+  })
+
+  it('restarts the run on a user message steered into the turn', async () => {
+    const { ctx, agent } = await looping(
+      [probe('c0'), probe('c1'), probe('c2'), probe('c3'), textResponse('done')],
+      (subject, call) => { if (call === 3) subject.steer(prompt('keep going')) },
+    )
+    agent.followup(prompt('go'))
+    await waitForIdle(ctx, agent)
+    expect(endings(agent)).toEqual(['completed'])
+  })
+
+  it('keeps the input of the stopped step and the queued turn', async () => {
+    const steered = note('steered')
+    const queued = note('queued')
+    const { ctx, agent } = await looping(
+      [probe('c0'), probe('c1'), probe('c2')],
+      (subject, call) => {
+        if (call !== 3) return
+        subject.steer(steered)
+        subject.followup(queued)
+      },
+    )
+    agent.followup(prompt('go'))
+    await waitForIdle(ctx, agent)
+    expect(endings(agent)).toEqual(['aborted'])
+    expect(agent.inbox.nextStep.map(message => message.id)).toContain(steered.id)
+    expect(agent.inbox.nextTurn.map(message => message.id)).toEqual([queued.id])
+  })
+
+  it('counts identical calls of one parallel batch', async () => {
+    const batch = ['a', 'b', 'c'].flatMap((id, index) => probe(id)
+      .filter(chunk => 'index' in chunk).map(chunk => ({ ...chunk, index })))
+    const { ctx, agent } = await looping([[...batch, { type: 'finish', reason: { kind: 'tool-calls' } }]])
+    agent.followup(prompt('go'))
+    await waitForIdle(ctx, agent)
+    expect(endings(agent)).toEqual(['aborted'])
+  })
+
+  it('stops a repeated call that dispatches tools of its own', async () => {
+    const ctx = await harness({ hardStopAt: 3 })
+    ctx.tools.register(defineContentToolFixture({
+      name: 'compose', description: 'r', parameters: {},
+      async execute(_args, exec) {
+        await executeToolFixture(ctx, {
+          signal: exec.signal, callId: ToolCallId(`${exec.callId}:inner`), rootCallId: exec.rootCallId,
+          parent: exec.token, name: 'probe', arguments: {}, ...exec.agent ? { agent: exec.agent } : {},
+        })
+        return [{ type: 'text', text: 'same' }]
+      },
+    }))
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([0, 1, 2].map(i => toolCallResponse(`c${i}`, 'compose', { code: 'x' }))))
+    const agent = await ctx.agentLoop.create(SessionId('code'), { provider: 'mock', model: 'mock' })
+    agent.followup(prompt('go'))
+    await waitForIdle(ctx, agent)
+    expect(endings(agent)).toEqual(['aborted'])
+  })
+
+  it('stops only the looping agent', async () => {
+    const ctx = await harness({ hardStopAt: 3 })
+    ctx.llm.registerAdapter(['mock-a'], new MockAdapter([probe('a0'), probe('a1'), probe('a2')]))
+    ctx.llm.registerAdapter(['mock-b'], new MockAdapter([probe('b0'), probe('b1'), textResponse('done')]))
+    const a = await ctx.agentLoop.create(SessionId('a'), { provider: 'mock-a', model: 'm' })
+    const b = await ctx.agentLoop.create(SessionId('b'), { provider: 'mock-b', model: 'm' })
+    a.followup(prompt('go'))
+    b.followup(prompt('go'))
+    await Promise.all([waitForIdle(ctx, a), waitForIdle(ctx, b)])
+    expect([endings(a), endings(b)]).toEqual([['aborted'], ['completed']])
+  })
+
+  it('pauses a running goal', async () => {
+    const ctx = new Context()
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(GoalService)
+    await ctx.plugin(goalRoundDriver)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(RepeatToolGuard, { hardStopAt: 3 })
+    ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'p', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] } }))
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([probe('c0'), probe('c1'), probe('c2')]))
+    const agent = await ctx.agentLoop.create(SessionId('goal'), { provider: 'mock', model: 'mock' })
+    ctx.goals.create(agent, { objective: 'finish', maxGoalRounds: 4 })
+    await vi.waitFor(() => { expect(ctx.goals.get(agent)?.phase).toBe('paused') })
+    expect(endings(agent)).toEqual(['aborted'])
   })
 })
 

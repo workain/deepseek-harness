@@ -49,15 +49,16 @@ export interface Config {
    */
   argumentsPreviewChars?: number
   /**
-   * Consecutive calls with identical arguments AND an identical result after
-   * which the turn is cancelled (default 10; `0` turns the stop off). A
+   * Consecutive model-requested calls of one turn with identical arguments AND
+   * an identical result after which the turn is cancelled (default 10; `0`
+   * turns the stop off). A
    * successful call that ran for {@link Config.waitingCallMs} or longer is
    * waiting, not looping, and does not count.
    */
   hardStopAt?: number
   /** Tool-name patterns that never stop a turn; polling tools by default. */
   hardStopExclude?: string[]
-  /** Duration from which a successful call counts as waiting (default 30000). */
+  /** Duration from which a successful call counts as waiting (default 30000, at least 1). */
   waitingCallMs?: number
 }
 
@@ -67,7 +68,10 @@ export const Config: z<Config> = z.object({
   exclude: z.array(z.string()).default([]),
   argumentsPreviewChars: z.number().default(500),
   hardStopAt: z.number().default(10),
-  hardStopExclude: z.array(z.string()).default(['job_output', 'wait_agent', 'list_agents']),
+  hardStopExclude: z.array(z.string()).default([
+    'job_output', 'job_list', 'wait_agent', 'list_agents', 'team_task_list',
+    'terminal_read', 'terminal_list', 'user_terminal_read', 'user_terminal_list',
+  ]),
   waitingCallMs: z.number().default(30_000),
 })
 
@@ -188,7 +192,11 @@ function prependContext(ours: UserMessage, theirs: UserMessage[] | undefined): U
 interface Chain {
   key: string
   count: number
-  /** Outcome of the last counted call, and how many in a row returned it. */
+}
+
+/** One turn's run of model-requested calls that keep returning one outcome. */
+interface StopRun {
+  key: string
   outcome: string
   unchanged: number
   toolName: string
@@ -216,14 +224,34 @@ export function apply(ctx: Context, config: Config): void {
   }
   const hardStopExcludePatterns = (config.hardStopExclude as string[]).map(wildcardToRegExp)
   const waitingCallMs = config.waitingCallMs as number
+  if (!Number.isFinite(waitingCallMs) || waitingCallMs < 1) {
+    throw new Error(`repeat-tool-reminder: invalid waitingCallMs ${waitingCallMs} — must be a number >= 1`)
+  }
 
   const chains = new WeakMap<Agent, Chain>()
+  const stopRuns = new WeakMap<Agent, StopRun>()
   const durations = new WeakMap<Agent, Map<string, number>>()
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
   function tracked(toolName: string): boolean {
     if (includePatterns.length > 0 && !includePatterns.some(pattern => pattern.test(toolName))) return false
     return !excludePatterns.some(pattern => pattern.test(toolName))
+  }
+
+  /**
+   * Advance the run the hard stop reads. Only model-requested calls take part:
+   * calls a tool dispatches itself (`run_code`) would otherwise replace the run
+   * of the call that made them.
+   */
+  function advanceStopRun(agent: Agent, key: string, exec: ToolExecution, result: Readonly<ToolExecutionResult>): void {
+    const ran = durations.get(agent)
+    const waited = !result.isError && (ran?.get(exec.callId) ?? 0) >= waitingCallMs
+    ran?.delete(exec.callId)
+    if (exec.parent !== undefined) return
+    const outcome = JSON.stringify([result.isError, result.content])
+    const run = stopRuns.get(agent)
+    const same = run !== undefined && run.key === key && run.outcome === outcome
+    stopRuns.set(agent, { key, outcome, unchanged: waited ? 0 : same ? run.unchanged + 1 : 1, toolName: exec.name })
   }
 
   /**
@@ -242,14 +270,9 @@ export function apply(ctx: Context, config: Config): void {
     const canonical = canonicalize(effectiveArguments(exec.name, exec.arguments))
     const key = JSON.stringify([exec.name, canonical])
     const chain = chains.get(exec.agent)
-    const same = chain !== undefined && chain.key === key
-    const count = same ? chain.count + 1 : 1
-    const outcome = JSON.stringify([result.isError, result.content])
-    const ran = durations.get(exec.agent)
-    const waited = !result.isError && (ran?.get(exec.callId) ?? 0) >= waitingCallMs
-    ran?.delete(exec.callId)
-    const unchanged = waited ? 0 : same && chain.outcome === outcome ? chain.unchanged + 1 : 1
-    chains.set(exec.agent, { key, count, outcome, unchanged, toolName: exec.name })
+    const count = chain !== undefined && chain.key === key ? chain.count + 1 : 1
+    chains.set(exec.agent, { key, count })
+    advanceStopRun(exec.agent, key, exec, result)
     if (!thresholdSet.has(count)) return undefined
     const text = count === thresholds[0]
       ? GENTLE_REMINDER
@@ -284,19 +307,27 @@ export function apply(ctx: Context, config: Config): void {
     return { ...downstream, additionalContexts: prependContext(reminder, downstream.additionalContexts) }
   })
 
-  // A user interjection changes the context; repetition across it is not a
-  // loop. Otherwise a chain at the limit cancels the turn before the next model
-  // request. Cancelling, not only rejecting, also stops automatic continuation
-  // (a running goal pauses); queued input is kept.
-  ctx.on('agent/pre-step', ({ agent, messages }, next): Promise<PreStepDecision> => {
-    if (messages.some(message => message.source.kind === 'user')) chains.delete(agent)
-    const chain = chains.get(agent)
-    if (chain === undefined || hardStopAt === 0 || chain.unchanged < hardStopAt
-      || hardStopExcludePatterns.some(pattern => pattern.test(chain.toolName))) return next()
-    chains.delete(agent)
-    const reason = `repeated tool call: ${chain.toolName} returned the same result ${chain.unchanged} times in a row`
+  // The stop judges one turn; a user interjection also restarts it, and clears
+  // the reminder chain, because repetition across it is not a loop. A run at the
+  // limit cancels the turn before the next model request. Cancelling, not only
+  // rejecting, also stops automatic continuation (a running goal pauses). The
+  // input this step claimed goes back to the inbox, and queued input is kept.
+  ctx.on('agent/pre-step', ({ agent, messages, step }, next): Promise<PreStepDecision> => {
+    const fromUser = messages.some(message => message.source.kind === 'user')
+    if (fromUser) chains.delete(agent)
+    if (fromUser || step === 1) {
+      stopRuns.delete(agent)
+      durations.delete(agent)
+    }
+    const run = stopRuns.get(agent)
+    if (run === undefined || hardStopAt === 0 || run.unchanged < hardStopAt
+      || hardStopExcludePatterns.some(pattern => pattern.test(run.toolName))) return next()
+    stopRuns.delete(agent)
+    const reason = `repeated tool call: ${run.toolName} returned the same result ${run.unchanged} times in a row`
     ctx.logger.warn(`repeat-tool-reminder: stopping agent "${agent.id}": ${reason}`)
     agent.cancel({ kind: 'hook', reason }, { keepInbox: true })
+    // Only a later step can be stopped, and it claims next-step input alone.
+    for (const message of messages.toReversed()) agent.inbox.prepend('next-step', message)
     return Promise.resolve({ kind: 'reject' })
   })
 }
