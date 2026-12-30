@@ -26,7 +26,7 @@ import type { SandboxMode } from './index.ts'
 /**
  * Every {@link SandboxEscalationError} code:
  * - `SANDBOX_ESCALATION_INVALID_ARGUMENT` — the escalation fields are unpaired, the justification is blank, or the
- *   target is not strictly wider than the call's effective mode; the model corrects the request.
+ *   target is neither covered by nor wider than the call's effective mode; the model corrects the request.
  * - `SANDBOX_ESCALATION_UNAVAILABLE` — the composition cannot ask for approval: no sandboxing executor, no approval
  *   service, no calling Agent, or no approval channel; or this Host does not allow the target mode at all.
  * - `SANDBOX_ESCALATION_REJECTED` — the user declined the escalation; the operation stays denied.
@@ -66,6 +66,22 @@ export class SandboxEscalationError extends HarnessError {
 export const WIDER_MODES: Record<string, readonly SandboxMode[]> = {
   'read-only': ['workspace-write', 'danger-full-access'],
   'workspace-write': ['danger-full-access'],
+}
+
+/**
+ * Whether a request is already covered by the call's effective mode, so it
+ * needs no approval: the same mode, or a narrower escalation target (a session
+ * switched to `danger-full-access` whose model still asks for
+ * `workspace-write`). Such a call runs in the effective mode. Refusing it left
+ * models repeating the identical refused call.
+ * @param requestedMode - the raw `sandbox_permissions` value.
+ * @param effectiveMode - the call's effective mode.
+ * @returns whether the call may proceed in its effective mode.
+ */
+export function coversEscalation(requestedMode: string, effectiveMode: string): boolean {
+  if (requestedMode === effectiveMode) return true
+  // `read-only` is not an escalation target; asking for it stays invalid.
+  return requestedMode === 'workspace-write' && effectiveMode === 'danger-full-access'
 }
 
 /**
@@ -212,9 +228,10 @@ export interface EscalationRequest {
 }
 
 /**
- * Resolve a sandbox permission request before execution. Repeating the call's
- * effective mode returns it without approval. A strictly wider mode requires
- * approval and applies only to this call. Narrower or unsupported targets,
+ * Resolve a sandbox permission request before execution. A request the call's
+ * effective mode already covers ({@link coversEscalation}) returns the effective
+ * mode without approval. A strictly wider mode requires approval and applies
+ * only to this call. Unsupported targets,
  * missing approval services or agents for widening, and non-grant outcomes
  * throw {@link SandboxEscalationError} before execution; a `cancelled`
  * outcome while `approval.signal` is aborted rethrows the signal's reason.
@@ -224,7 +241,7 @@ export interface EscalationRequest {
  */
 export async function approveEscalation<A, C>(request: EscalationRequest, approval: EscalationApproval<A, C>): Promise<SandboxMode> {
   const { requestedMode: mode, effectiveMode, justification, subject } = request
-  if (mode === effectiveMode) return effectiveMode
+  if (coversEscalation(mode, effectiveMode)) return effectiveMode
   // Strict widening is an EXECUTION check against the call's effective mode —
   // deliberately not a schema constraint (the enum is the closed target
   // vocabulary; the effective mode is per-call truth).

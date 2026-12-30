@@ -14,7 +14,7 @@ export {
   SANDBOX_ESCALATION_ERROR_CODES,
   SandboxEscalationError,
   WIDER_MODES,
-  approveEscalation,
+  approveEscalation, coversEscalation,
   escalationHintMarker,
   sandboxDenialMarker,
   sandboxPermissionsDescription,

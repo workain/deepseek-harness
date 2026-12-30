@@ -2823,6 +2823,19 @@ describe('per-program execution controls', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it.each([undefined, '', 'why'])('runs a narrower request in the current full access without asking (justification: %j)', async (justification) => {
+    const { ctx, runtime, session, execute } = await controlledSetup()
+    const ask = vi.fn(() => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    ctx.on('approval/request', ask)
+    try {
+      setSandboxMode(session, 'danger-full-access')
+      const result = await execute({ sandbox_permissions: 'workspace-write', ...justification === undefined ? {} : { justification } })
+      expect(result.isError).toBe(false)
+      expect(runtime.lastRequest).toBeDefined()
+      expect(ask).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('fails closed when no approval service is mounted', async () => {
     const { ctx, runtime, execute } = await controlledSetup(false)
     try {
