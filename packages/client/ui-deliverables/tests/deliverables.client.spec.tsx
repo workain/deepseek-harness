@@ -1124,7 +1124,8 @@ it.each(['opening', 'error'] as const)('shows the %s state and permits retries a
 })
 
 
-it('explains a missing desktop and retries failed Host metadata', () => {
+it('keeps previews without a desktop banner and retries failed Host metadata', () => {
+  const openFile = vi.fn()
   const controller = new PresentedOpenController()
   const props = openProps(controller)
   const matched = { changes: null, presented: [{ path: 'file.txt', seq: 2, index: 0 }] }
@@ -1134,8 +1135,11 @@ it('explains a missing desktop and retries failed Host metadata', () => {
   fireEvent.click(view.getByRole('button', { name: 'Retry' }))
   expect(props.reloadPresentedHost).toHaveBeenCalledOnce()
   controller.host.set({ name: 'server', available: false, fileManager: null })
-  view.rerender(<Deliverables {...props} matched={matched} openFile={() => {}} sessionId={SessionId('session')} t={makeTranslate(en)} />)
-  expect(view.getByText(en['presented.unavailable'])).toBeTruthy()
+  view.rerender(<Deliverables {...props} matched={matched} openFile={openFile} sessionId={SessionId('session')} t={makeTranslate(en)} />)
+  expect(view.queryByText(en['presented.unavailable'])).toBeNull()
+  expect(view.queryByRole('button', { name: 'Native file action' })).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: 'Preview file.txt in sidebar' }))
+  expect(openFile).toHaveBeenCalledWith('file.txt')
 })
 
 
