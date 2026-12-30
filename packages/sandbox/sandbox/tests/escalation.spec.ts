@@ -123,12 +123,20 @@ describe('approveEscalation', () => {
       .resolves.toBe(mode)
   })
 
+  it('a narrower escalation target runs in the wider current mode without asking', async () => {
+    const seen: unknown[] = []
+    const request = req({ requestedMode: 'workspace-write', effectiveMode: 'danger-full-access' })
+    await expect(approveEscalation(request, ingredients({ approver: approver('rejected', r => seen.push(r)) })))
+      .resolves.toBe('danger-full-access')
+    expect(seen).toEqual([])
+  })
+
   it('a narrower or unsupported target fails closed without asking', async () => {
     const seen: unknown[] = []
     const spy = ingredients({ approver: approver('allowed-once', r => seen.push(r)) })
     await expect(approveEscalation(req({ requestedMode: 'read-only', effectiveMode: 'workspace-write' }), spy))
       .rejects.toThrow(/not strictly wider than this call's current "workspace-write" mode/)
-    await expect(approveEscalation(req({ requestedMode: 'workspace-write', effectiveMode: 'danger-full-access' as never }), spy))
+    await expect(approveEscalation(req({ requestedMode: 'read-only', effectiveMode: 'danger-full-access' }), spy))
       .rejects.toThrow(/not strictly wider/)
     await expect(approveEscalation(req({ requestedMode: 'unknown-mode' }), spy))
       .rejects.toThrow(/not strictly wider/)

@@ -797,7 +797,7 @@ describe('sandbox escalation through the generic task producer', () => {
     }
   })
 
-  it('rejects injected escalation without a sandbox and narrower escalation without prompting', async () => {
+  it('rejects injected escalation without a sandbox and an unknown effective mode without prompting', async () => {
     const plain = await setup()
     const unavailable = await call(plain, 'bash', escalate)
     expect(text(unavailable)).toContain('not available in this composition')
@@ -806,10 +806,6 @@ describe('sandbox escalation through the generic task producer', () => {
     const { ctx } = await setupSandboxed(true)
     const prompted = vi.fn()
     ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
-    const result = await call(ctx, 'bash', { ...escalate, sandbox_permissions: 'workspace-write' }, sandboxAgent('danger-full-access'))
-    expect(text(result)).toContain('not strictly wider')
-    expect(prompted).not.toHaveBeenCalled()
-
     const malformed = sandboxAgent()
     ;(malformed.session.snapshotEvents() as unknown as Array<{ type: string; data: { mode: string }; seq: number }>).push({
       type: 'sandbox/mode',
@@ -817,6 +813,14 @@ describe('sandbox escalation through the generic task producer', () => {
       seq: malformed.session.seq,
     })
     expect(text(await call(ctx, 'bash', escalate, malformed))).toContain('not strictly wider')
+  })
+
+  it.each([true, false])('runs a narrower request in the current full access (justification: %s)', async (withReason) => {
+    const { ctx, bash } = await setupSandboxed(true)
+    const args = { command: escalate.command, description: escalate.description, sandbox_permissions: 'workspace-write', ...withReason ? { justification: escalate.justification } : {} }
+    const result = await call(ctx, 'bash', args, sandboxAgent('danger-full-access'))
+    expect(result.isError).toBe(false)
+    expect(bash.modes).toEqual(['danger-full-access'])
   })
 
   it.each(['workspace-write', 'danger-full-access'] as const)('runs a repeated %s request without approval', async (mode) => {
