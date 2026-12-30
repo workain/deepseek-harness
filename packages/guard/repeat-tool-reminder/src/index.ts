@@ -1,6 +1,7 @@
 /**
- * Advisory per-agent repeat-call detector. It enriches post-execute decisions
- * with logged model context without vetoing or rewriting calls. Configuration
+ * Per-agent repeat-call guard. It enriches post-execute decisions with logged
+ * model context without vetoing or rewriting calls, and ends the turn when the
+ * same call keeps returning the same result. Configuration
  * and chain semantics live in the package README; rationale lives in the
  * repeat-tool-reminder Agent Note.
  * @module @deepseek-ai/dsh-repeat-tool-reminder
@@ -19,7 +20,7 @@ declare module '@deepseek-ai/dsh-llm' {
 
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
-import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 
 export const name = 'repeat-tool-reminder'
 
@@ -47,6 +48,17 @@ export interface Config {
    * always compares the FULL canonical string).
    */
   argumentsPreviewChars?: number
+  /**
+   * Consecutive calls with identical arguments AND an identical result after
+   * which the turn is cancelled (default 10; `0` turns the stop off). A
+   * successful call that ran for {@link Config.waitingCallMs} or longer is
+   * waiting, not looping, and does not count.
+   */
+  hardStopAt?: number
+  /** Tool-name patterns that never stop a turn; polling tools by default. */
+  hardStopExclude?: string[]
+  /** Duration from which a successful call counts as waiting (default 30000). */
+  waitingCallMs?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -54,7 +66,24 @@ export const Config: z<Config> = z.object({
   include: z.array(z.string()).default([]),
   exclude: z.array(z.string()).default([]),
   argumentsPreviewChars: z.number().default(500),
+  hardStopAt: z.number().default(10),
+  hardStopExclude: z.array(z.string()).default(['job_output', 'wait_agent', 'list_agents']),
+  waitingCallMs: z.number().default(30_000),
 })
+
+/**
+ * Tools whose `description` argument is display text only. Models reword it on
+ * every call, which would hide an otherwise identical loop.
+ */
+const DISPLAY_DESCRIPTION_TOOLS: ReadonlySet<string> = new Set(['bash', 'pwsh', 'run_code'])
+
+/** The arguments that decide what a call does. */
+function effectiveArguments(toolName: string, argumentsValue: unknown): unknown {
+  if (!DISPLAY_DESCRIPTION_TOOLS.has(toolName)) return argumentsValue
+  if (argumentsValue === null || typeof argumentsValue !== 'object' || Array.isArray(argumentsValue)) return argumentsValue
+  const { description: _description, ...rest } = argumentsValue as Record<string, unknown>
+  return rest
+}
 
 /**
  * The `{kind:'repeat-tool-reminder'}` producer source stamped on every reminder
@@ -159,6 +188,10 @@ function prependContext(ours: UserMessage, theirs: UserMessage[] | undefined): U
 interface Chain {
   key: string
   count: number
+  /** Outcome of the last counted call, and how many in a row returned it. */
+  outcome: string
+  unchanged: number
+  toolName: string
 }
 
 /**
@@ -177,7 +210,15 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`repeat-tool-reminder: invalid argumentsPreviewChars ${argumentsPreviewChars} — must be an integer >= 1`)
   }
 
+  const hardStopAt = config.hardStopAt as number
+  if (!Number.isInteger(hardStopAt) || (hardStopAt !== 0 && hardStopAt < 2)) {
+    throw new Error(`repeat-tool-reminder: invalid hardStopAt ${hardStopAt} — must be 0 or an integer >= 2`)
+  }
+  const hardStopExcludePatterns = (config.hardStopExclude as string[]).map(wildcardToRegExp)
+  const waitingCallMs = config.waitingCallMs as number
+
   const chains = new WeakMap<Agent, Chain>()
+  const durations = new WeakMap<Agent, Map<string, number>>()
 
   /** Whether a tool participates in the chain (untracked calls are transparent: they neither count nor reset). */
   function tracked(toolName: string): boolean {
@@ -193,16 +234,22 @@ export function apply(ctx: Context, config: Config): void {
    * same pipeline), and a model hammering a denied call is exactly the loop
    * worth breaking.
    */
-  function observe(exec: ToolExecution): UserMessage | undefined {
+  function observe(exec: ToolExecution, result: Readonly<ToolExecutionResult>): UserMessage | undefined {
     // A direct `ctx.tools.execute()` caller has no model to remind and no id
     // to key on; only agent-loop calls participate.
     if (!exec.agent) return undefined
     if (!tracked(exec.name)) return undefined
-    const canonical = canonicalize(exec.arguments)
+    const canonical = canonicalize(effectiveArguments(exec.name, exec.arguments))
     const key = JSON.stringify([exec.name, canonical])
     const chain = chains.get(exec.agent)
-    const count = chain !== undefined && chain.key === key ? chain.count + 1 : 1
-    chains.set(exec.agent, { key, count })
+    const same = chain !== undefined && chain.key === key
+    const count = same ? chain.count + 1 : 1
+    const outcome = JSON.stringify([result.isError, result.content])
+    const ran = durations.get(exec.agent)
+    const waited = !result.isError && (ran?.get(exec.callId) ?? 0) >= waitingCallMs
+    ran?.delete(exec.callId)
+    const unchanged = waited ? 0 : same && chain.outcome === outcome ? chain.unchanged + 1 : 1
+    chains.set(exec.agent, { key, count, outcome, unchanged, toolName: exec.name })
     if (!thresholdSet.has(count)) return undefined
     const text = count === thresholds[0]
       ? GENTLE_REMINDER
@@ -213,22 +260,43 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
 
+  ctx.on('tools/execute', async (exec, next) => {
+    const started = performance.now()
+    try {
+      return await next()
+    } finally {
+      if (exec.agent) {
+        const ran = durations.get(exec.agent) ?? new Map<string, number>()
+        ran.set(exec.callId, performance.now() - started)
+        durations.set(exec.agent, ran)
+      }
+    }
+  })
+
   // Observe-and-enrich, never veto: count first (state advances regardless of
   // the downstream outcome), DELEGATE so a later listener can still block or
   // replace, then fold the reminder onto whatever came back — additionalContexts
   // rides both decision variants, so a blocked call still gets the nudge.
-  ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
-    const reminder = observe(exec)
+  ctx.on('tools/post-execute', async (exec, result, next): Promise<PostToolDecision> => {
+    const reminder = observe(exec, result)
     const downstream = await next()
     if (!reminder) return downstream
     return { ...downstream, additionalContexts: prependContext(reminder, downstream.additionalContexts) }
   })
 
   // A user interjection changes the context; repetition across it is not a
-  // loop. Pure reset hook: always delegates (attaching nothing, vetoing
-  // nothing).
+  // loop. Otherwise a chain at the limit cancels the turn before the next model
+  // request. Cancelling, not only rejecting, also stops automatic continuation
+  // (a running goal pauses); queued input is kept.
   ctx.on('agent/pre-step', ({ agent, messages }, next): Promise<PreStepDecision> => {
     if (messages.some(message => message.source.kind === 'user')) chains.delete(agent)
-    return next()
+    const chain = chains.get(agent)
+    if (chain === undefined || hardStopAt === 0 || chain.unchanged < hardStopAt
+      || hardStopExcludePatterns.some(pattern => pattern.test(chain.toolName))) return next()
+    chains.delete(agent)
+    const reason = `repeated tool call: ${chain.toolName} returned the same result ${chain.unchanged} times in a row`
+    ctx.logger.warn(`repeat-tool-reminder: stopping agent "${agent.id}": ${reason}`)
+    agent.cancel({ kind: 'hook', reason }, { keepInbox: true })
+    return Promise.resolve({ kind: 'reject' })
   })
 }

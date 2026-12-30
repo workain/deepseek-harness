@@ -376,6 +376,53 @@ describe('fold onto the downstream decision', () => {
   })
 })
 
+describe('hard stop', () => {
+  async function run(config: Config, calls: { name: string; args: Record<string, unknown> }[]) {
+    const ctx = await harness(config)
+    let outputs = 0
+    ctx.tools.register(defineContentToolFixture({ name: 'bash', description: 'b', parameters: {}, async execute() { return [{ type: 'text', text: 'same' }] } }))
+    ctx.tools.register(defineContentToolFixture({ name: 'changing', description: 'c', parameters: {}, async execute() { return [{ type: 'text', text: String(outputs++) }] } }))
+    const adapter = new MockAdapter([...calls.map((call, i) => toolCallResponse(`c${i}`, call.name, call.args)), textResponse('done')])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('hard'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    const events = agent.session.snapshotEvents()
+    return {
+      calls: events.filter(e => e.type === 'tool/call').length,
+      end: events.filter((e): e is SessionEvent<'turn/end'> => e.type === 'turn/end').at(-1)!.data.reason,
+    }
+  }
+  const repeat = (name: string, times: number) => Array.from({ length: times }, () => ({ name, args: { q: 'same' } }))
+
+  it('cancels the turn after the same call returns the same result, ignoring a reworded bash description', async () => {
+    const calls = Array.from({ length: 6 }, (_, i) => ({ name: 'bash', args: { command: 'git status', description: `try ${i}` } }))
+    const result = await run({ hardStopAt: 4 }, calls)
+    expect(result.calls).toBe(4)
+    expect(result.end).toMatchObject({ kind: 'aborted', reason: { kind: 'hook' } })
+  })
+
+  it('counts a failing call', async () => {
+    const result = await run({ hardStopAt: 3 }, repeat('missing', 6))
+    expect(result.calls).toBe(3)
+    expect(result.end.kind).toBe('aborted')
+  })
+
+  it.each([
+    ['the result changes', { hardStopAt: 3 }, 'changing'],
+    ['the call waits', { hardStopAt: 3, waitingCallMs: 0 }, 'probe'],
+    ['the tool is exempt', { hardStopAt: 3, hardStopExclude: ['probe'] }, 'probe'],
+    ['the stop is off', { hardStopAt: 0 }, 'probe'],
+  ] as const)('lets the turn finish when %s', async (_case, config, name) => {
+    const result = await run(config as Config, repeat(name, 5))
+    expect(result).toMatchObject({ calls: 5, end: { kind: 'completed' } })
+  })
+
+  it('rejects an invalid hardStopAt', async () => {
+    await expect(harness({ hardStopAt: 1 })).rejects.toThrow(/hardStopAt/)
+  })
+})
+
 describe('config validation fails loud', () => {
   async function spine(): Promise<Context> {
     const ctx = new Context()
