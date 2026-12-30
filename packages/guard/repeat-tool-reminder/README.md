@@ -1,5 +1,5 @@
 ---
-description: "Advisory loop-hygiene guard that nudges the model out of identical tool-call loops, for users and maintainers choosing, configuring, or debugging the plugin."
+description: "Loop-hygiene guard that nudges the model out of identical tool-call loops and ends a turn that stays in one, for users and maintainers choosing, configuring, or debugging the plugin."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package helps a model escape loops in which it calls the same tool with identical arguments without making progress. At configured repeat counts, it asks the model to inspect the previous result and change approach or finish. The reminder is advisory: it never blocks or delays a legitimate repeated call. Repeats are tracked separately for each agent and cleared by a new user message. The `dsh` base bundle enables the package with reminders at 3, 5, and 8 repeats.
+This package helps a model escape loops in which it calls the same tool with identical arguments without making progress. At configured repeat counts, it asks the model to inspect the previous result and change approach or finish. A reminder is advisory. When the same call keeps returning the same result, the guard also cancels the turn. Repeats are tracked separately for each agent and cleared by a new user message. The `dsh` base bundle enables the package with reminders at 3, 5, and 8 repeats.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Mount this plugin when the model should catch itself looping on identical tool c
 
 ### When to choose it
 
-Choose it when the model works autonomously for long stretches and a stuck loop is the failure you want to break with advice rather than force. Avoid it when identical repeats are legitimate and must run undisturbed — the guard only reminds, and a reminder is a small extra message after the repeated call — and when near-identical variants must be caught, because only exact repeats (same tool, same arguments regardless of property order) are detected.
+Choose it when the model works autonomously for long stretches and a stuck loop is the failure you want to break with advice rather than force. Avoid the hard stop when quick calls with unchanged results are legitimate (set `hardStopAt: 0` or list the tool in `hardStopExclude`), and avoid the package when near-identical variants must be caught, because only exact repeats (same tool, same arguments regardless of property order) are detected.
 
 ### Setting the thresholds and scope
 
@@ -42,6 +42,9 @@ When you want to change when reminders fire or which tools they cover, mount the
     include: []                  # track every tool; list patterns to track only some
     exclude: [todo_write]        # never track these tools
     argumentsPreviewChars: 500   # cap on arguments shown in the detailed reminder
+    hardStopAt: 10               # cancel the turn at this many unchanged results; 0 = never
+    hardStopExclude: [job_output, job_list, wait_agent, list_agents, team_task_list, terminal_read, terminal_list, user_terminal_read, user_terminal_list]
+    waitingCallMs: 30000         # a successful call this long is waiting, not looping
 ```
 
 | Field | Default | Meaning |
@@ -50,12 +53,15 @@ When you want to change when reminders fire or which tools they cover, mount the
 | `include` | `[]` | Only these tools are tracked; empty means every tool |
 | `exclude` | `[]` | These tools are never tracked; calls to them neither count nor reset |
 | `argumentsPreviewChars` | `500` | How many characters of the repeated arguments the detailed reminder shows |
+| `hardStopAt` | `10` | Consecutive identical calls with an identical result, within one turn, that cancel it; `0` turns this off |
+| `hardStopExclude` | `[job_output, job_list, wait_agent, list_agents, team_task_list, terminal_read, terminal_list, user_terminal_read, user_terminal_list]` | Tools that never cancel a turn |
+| `waitingCallMs` | `30000` | A successful call that ran at least this long does not count toward the stop; at least 1 |
 
-Invalid configuration fails at startup with a clear error — an empty `thresholds` list, a repeat count below 2, or a duplicate — never a silent change of behavior. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-repeat-tool-reminder) documents every accepted value.
+Invalid configuration fails at startup with a clear error — an empty `thresholds` list, a repeat count below 2, a duplicate, or a `waitingCallMs` below 1 — never a silent change of behavior. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-repeat-tool-reminder) documents every accepted value.
 
 ### What you get
 
-With the defaults, a model that repeats the same call with identical arguments receives a short reminder on the third repeat — to analyze the previous result before calling again — and detailed reminders on the fifth and eighth, naming the tool and the repeated arguments so it can decide whether to change approach, gather more evidence, or finish. A new user message clears the count, so a fresh instruction is never treated as a loop. Reminders appear in the conversation after the repeated call's result, attributed to the plugin, so the model reads them like any other message.
+With the defaults, a model that repeats the same call with identical arguments receives a short reminder on the third repeat — to analyze the previous result before calling again — and detailed reminders on the fifth and eighth, naming the tool and the repeated arguments so it can decide whether to change approach, gather more evidence, or finish. A new user message clears the count, so a fresh instruction is never treated as a loop. At `hardStopAt` unchanged results in one turn, the turn ends as cancelled with a `hook` reason naming the tool, before another model request; the input already taken for that request returns to the inbox, queued input is kept, and a running goal pauses. A new turn starts this count again. Only calls the model requests count toward the stop, so the calls `run_code` makes itself do not interrupt it. For `bash`, `pwsh` and `run_code` the `description` argument is display text and is ignored when comparing calls. Reminders appear in the conversation after the repeated call's result, attributed to the plugin, so the model reads them like any other message.
 
 -----
 
@@ -71,7 +77,7 @@ This section explains how the guard detects repeats and delivers reminders, and 
 
 The guard is built on four commitments:
 
-- **Advisory, not veto.** The guard enriches post-execute decisions with model context; it never blocks or rewrites a call, so `PostToolDecision` blocking stays a later listener's job.
+- **No per-call veto.** The guard enriches post-execute decisions with model context; it never blocks or rewrites a call. The hard stop acts between steps: `agent/pre-step` cancels the agent and rejects the step.
 - **Count in post-execute.** Detection runs on `tools/post-execute`, which also fires for denied calls; counting there lets one listener cover every attempt with no cross-event state.
 - **Exact-match canonicalization.** Arguments reach the guard as the loop's `JSON.parse` output (or its raw-string fallback), so JSON's value domain is the whole input domain and a deep key-sort plus `JSON.stringify` is a complete, deterministic identity — no bigint, cycle, or `undefined` handling exists because no input path can produce them.
 - **Fail loud at load.** `thresholds` and `argumentsPreviewChars` validate in `apply` and throw, never falling back to defaults.
@@ -167,7 +173,10 @@ These limits define when the guard is a poor fit. They are current package const
 
 - **Exact-match detection only** — canonicalization is a deep key-sort, so near-identical variants (a tweaked path, extra whitespace inside a value) evade the chain; fuzzy matching is rejected pending evidence of need.
 - **Compaction does not reset chains** — a chain spanning a compaction checkpoint keeps counting.
-- **Advisory only** — escalating to a blocking form at a high threshold is not implemented, though `PostToolDecision` already supports blocking.
+- **The stop sees one turn** — a loop that makes one call per turn is not stopped.
+- **Alternating calls evade it** — two calls repeated in turn never form a run.
+- **The stop needs an unchanged result** — a loop whose output varies each time (timestamps, spill file paths) draws reminders only.
+- **Fast polling can be stopped** — a poll by a tool not listed in `hardStopExclude` that returns the same text in under `waitingCallMs` ten times in a row is treated as a loop.
 - **No subagent chain-sharing** — chains stay isolated per agent; a parent and its subagent repeating the same call never combine.
 - **Legitimate idempotent polling still draws nudges** past the thresholds — the pressure valves are the `thresholds`/`exclude` config.
 - **Past the highest threshold a chain goes silent** — reminders fire only at exact configured counts, never beyond them.

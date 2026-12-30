@@ -500,7 +500,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-client-connection`
 
 - `inject`: `credentials`
-- `source`: [`packages/client/connection/src/index.ts:104`](../packages/client/connection/src/index.ts)
+- `source`: [`packages/client/connection/src/index.ts:105`](../packages/client/connection/src/index.ts)
 
 ```ts config-catalog
 /** Browser authentication, request limits, and connection recovery configuration. */
@@ -2769,7 +2769,7 @@ export interface Config {
 
 - `inject`: `shell` · `approval` · `sessions` · `agents` · `sessionProjections`
 - `refs`: [`ApprovalPolicy`](subsystems/approval.zh.md) · [`SandboxMode`](subsystems/sandbox.zh.md) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/interaction/permission-presets/src/index.ts:153`](../packages/interaction/permission-presets/src/index.ts)
+- `source`: [`packages/interaction/permission-presets/src/index.ts:171`](../packages/interaction/permission-presets/src/index.ts)
 
 ```ts config-catalog
 /** The {@link PermissionPresetService} config: preset table and composition default. */
@@ -3070,7 +3070,7 @@ export type Config = LocalConfig
 
 ## `@deepseek-ai/dsh-repeat-tool-reminder`
 
-- `source`: [`packages/guard/repeat-tool-reminder/src/index.ts:35`](../packages/guard/repeat-tool-reminder/src/index.ts)
+- `source`: [`packages/guard/repeat-tool-reminder/src/index.ts:36`](../packages/guard/repeat-tool-reminder/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -3097,6 +3097,18 @@ export interface Config {
    * always compares the FULL canonical string).
    */
   argumentsPreviewChars?: number
+  /**
+   * Consecutive model-requested calls of one turn with identical arguments AND
+   * an identical result after which the turn is cancelled (default 10; `0`
+   * turns the stop off). A
+   * successful call that ran for {@link Config.waitingCallMs} or longer is
+   * waiting, not looping, and does not count.
+   */
+  hardStopAt?: number
+  /** Tool-name patterns that never stop a turn; polling tools by default. */
+  hardStopExclude?: string[]
+  /** Duration from which a successful call counts as waiting (default 30000, at least 1). */
+  waitingCallMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->
@@ -3818,7 +3830,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 - `inject`: `workingDirectory` · `sessionProjections`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/subagent/src/index.ts:186`](../packages/subagent/subagent/src/index.ts)
+- `source`: [`packages/subagent/subagent/src/index.ts:187`](../packages/subagent/subagent/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
@@ -4312,7 +4324,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-bash-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:448`](../packages/shell/tool-bash-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-bash-persistent/src/index.ts:459`](../packages/shell/tool-bash-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent Bash tool. */
@@ -4423,7 +4435,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-goal`
 
 - `inject`: `agents` · `goals` · `tools` · `systemPrompt`
-- `source`: [`packages/goal/tool-goal/src/index.ts:32`](../packages/goal/tool-goal/src/index.ts)
+- `source`: [`packages/goal/tool-goal/src/index.ts:33`](../packages/goal/tool-goal/src/index.ts)
 
 ```ts config-catalog
 /** Model policy and hard lower bounds for goal-state updates. */
@@ -4577,7 +4589,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-pwsh-persistent`
 
 - `inject`: `tools` · `terminals` · `workingDirectory`
-- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:458`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+- `source`: [`packages/shell/tool-pwsh-persistent/src/index.ts:470`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the persistent pwsh tool. */
@@ -4826,7 +4838,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-workflow`
 
 - `inject`: `tools` · `workflowEngine` · `systemPrompt`
-- `source`: [`packages/workflow/tool-workflow/src/index.ts:44`](../packages/workflow/tool-workflow/src/index.ts)
+- `source`: [`packages/workflow/tool-workflow/src/index.ts:45`](../packages/workflow/tool-workflow/src/index.ts)
 
 ```ts config-catalog
 /** Config: the model-facing tool name plus result rendering caps. */
@@ -5119,7 +5131,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-workain-identity`
 
 - `inject`: `connection`
-- `source`: [`packages/experimental/workain-identity/src/index.ts:108`](../packages/experimental/workain-identity/src/index.ts)
+- `source`: [`packages/experimental/workain-identity/src/index.ts:118`](../packages/experimental/workain-identity/src/index.ts)
 
 ```ts config-catalog
 /** Deployment configuration. */
@@ -5135,6 +5147,8 @@ export interface Config {
   readonly membersSettleMs?: number
   /** How long a connection lasts without a new assertion for its person, in milliseconds. Default: 15 minutes. */
   readonly maxUnconfirmedMs?: number
+  /** harness-control base URL, asked about every view. Without it no view is admitted. */
+  readonly hcUrl?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workain-identity -->
@@ -5145,7 +5159,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-workain-org-scope`
 
 - `inject`: `tenantScope` · `tenantBindings` · `workainIdentity`
-- `source`: [`packages/experimental/workain-org-scope/src/index.ts:95`](../packages/experimental/workain-org-scope/src/index.ts)
+- `source`: [`packages/experimental/workain-org-scope/src/index.ts:109`](../packages/experimental/workain-org-scope/src/index.ts)
 
 ```ts config-catalog
 /** Deployment configuration. */
