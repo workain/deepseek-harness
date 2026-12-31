@@ -1,6 +1,6 @@
 {
   "name": "@workain/dsh-brand",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Workain brand for the dsh web UI: mark, wordmark, palette, and DeepSeek's own account UI switched off",
   "private": true,
   "repository": {
