@@ -44,8 +44,8 @@ window.__ModuleLoader__.load({
     // submits those same forms, so no second auth path exists. The badge is hidden only while this row is
     // mounted: without the plugin, or without a door, nothing changes.
     const ACCOUNT_TEXT = {
-      en: { switchTo: 'Switch organization', language: 'Language', signOut: 'Sign out', account: 'Account' },
-      ru: { switchTo: 'Сменить организацию', language: 'Язык', signOut: 'Выйти', account: 'Аккаунт' },
+      en: { settings: 'My settings', switchTo: 'Switch organization', language: 'Language', signOut: 'Sign out', account: 'Account' },
+      ru: { settings: 'Мои настройки', switchTo: 'Сменить организацию', language: 'Язык', signOut: 'Выйти', account: 'Аккаунт' },
     }
     const ACCOUNT_CSS = '#__hc_door_id{display:none!important}'
       + '.wk-acct{position:relative;flex:1;min-width:0;padding:2px 8px 4px}'
@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
       + '.wk-acct-row:hover,.wk-acct-row[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-hover)}'
       + '.wk-acct-narrow .wk-acct-row{justify-content:center;padding:6px 0}'
       + '.wk-acct-av{flex:none;width:24px;height:24px;border-radius:50%;background:#1B1A16;color:#E8A94A;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;line-height:1}'
+      + '.wk-acct-av img{width:100%;height:100%;border-radius:50%;object-fit:cover}'
       + '.wk-acct-txt{display:flex;flex-direction:column;min-width:0;line-height:1.25}'
       + '.wk-acct-name{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
       + '.wk-acct-org{font-size:12px;color:var(--dsw-alias-label-secondary,#8a8f98);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
@@ -79,7 +80,17 @@ window.__ModuleLoader__.load({
         return { label: button ? button.textContent.trim() : '', form }
       }).filter(o => o.label)
       if (!signOut || bold.length < 1) return null
-      return { user: bold[0].textContent.trim(), org: bold[1] ? bold[1].textContent.trim() : '', signOut, orgs }
+      // What a settings plugin adds to the badge; each is absent without one, and the row looks as before.
+      const said = name => (badge.getAttribute && badge.getAttribute(name)) || ''
+      const login = bold[0].textContent.trim()
+      const photo = said('data-wk-photo')
+      const settings = said('data-wk-settings')
+      return {
+        user: said('data-wk-name') || login,
+        photo: photo.indexOf('data:image/') === 0 ? photo : '',
+        settings: settings.indexOf('#/') === 0 ? settings : '',
+        org: bold[1] ? bold[1].textContent.trim() : '', signOut, orgs,
+      }
     }
     function submitForm(form) {
       if (typeof form.requestSubmit === 'function') form.requestSubmit()
@@ -95,6 +106,8 @@ window.__ModuleLoader__.load({
         window.localStorage.setItem('workain.language', id)
       } catch { /* A browser that keeps nothing: the choice lasts as long as the page. */ }
       locale.setLocale(id)
+      // For a plugin that keeps the choice with the account.
+      try { window.dispatchEvent(new window.CustomEvent('workain:language', { detail: id })) } catch { /* No events here. */ }
     }
     function accountText() {
       const lang = String((document.documentElement && document.documentElement.lang) || '').toLowerCase()
@@ -102,7 +115,13 @@ window.__ModuleLoader__.load({
     }
 
     function AccountRow({ wide }) {
-      const [door] = React.useState(() => readDoorBadge(document))
+      const [door, setDoor] = React.useState(() => readDoorBadge(document))
+      React.useEffect(() => {
+        const again = () => setDoor(readDoorBadge(document))
+        window.addEventListener('workain:profile', again)
+        again()
+        return () => window.removeEventListener('workain:profile', again)
+      }, [])
       const [open, setOpen] = React.useState(false)
       const [place, setPlace] = React.useState(null)
       const box = React.useRef(null)
@@ -114,7 +133,7 @@ window.__ModuleLoader__.load({
         style.textContent = ACCOUNT_CSS
         document.head.appendChild(style)
         return () => { style.remove() }
-      }, [door])
+      }, [!!door])
       React.useEffect(() => {
         if (!open) return undefined
         const inside = (node, target) => !!(node && node.contains(target))
@@ -133,6 +152,7 @@ window.__ModuleLoader__.load({
       const t = accountText()
       const initial = (door.user.charAt(0) || '?').toUpperCase()
       const title = door.org ? door.user + ' · ' + door.org : door.user
+      const avatar = door.photo ? h('img', { src: door.photo, alt: '' }) : initial
       // The menu is portalled to <body> with fixed placement from the row's rect: the sidebar column clips
       // (overflow:hidden), so a menu inside it is cut to the 56px rail or the 280px column (ROAST R1 B1).
       // Wide: above the row, left-aligned with it. Rail: to the right of the rail, bottom-aligned with the row.
@@ -152,6 +172,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'wk-acct-head' },
           h('span', { className: 'wk-acct-name' }, door.user),
           door.org ? h('span', { className: 'wk-acct-org' }, door.org) : null),
+        door.settings ? h('button', { type: 'button', className: 'wk-acct-item', 'data-testid': 'workain-account-settings', onClick: () => { setOpen(false); window.location.hash = door.settings } }, t.settings) : null,
         door.orgs.length > 0 ? h('div', { className: 'wk-acct-sep' }) : null,
         door.orgs.length > 0 ? h('div', { className: 'wk-acct-sec' }, t.switchTo) : null,
         ...door.orgs.map((o, i) => h('button', { key: 'org' + i, type: 'button', className: 'wk-acct-item', title: o.label, 'data-testid': 'workain-account-switch', onClick: () => submitForm(o.form) }, o.label)),
@@ -165,7 +186,7 @@ window.__ModuleLoader__.load({
       return h('div', { ref: box, className: wide ? 'wk-acct' : 'wk-acct wk-acct-narrow', 'data-testid': 'workain-account' },
         menu,
         h('button', { type: 'button', className: 'wk-acct-row', title, 'aria-label': t.account + ': ' + title, 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', onClick: toggle },
-          h('span', { className: 'wk-acct-av', 'aria-hidden': 'true' }, initial),
+          h('span', { className: 'wk-acct-av', 'aria-hidden': 'true' }, avatar),
           wide ? h('span', { className: 'wk-acct-txt' },
             h('span', { className: 'wk-acct-name' }, door.user),
             door.org ? h('span', { className: 'wk-acct-org' }, door.org) : null) : null))

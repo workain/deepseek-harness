@@ -195,6 +195,27 @@ test('the account menu switches the language and keeps the choice where the star
   assert.equal(find(bare, n => n.props && n.props['data-testid'] === 'workain-account-language').length, 0)
 })
 
+test('the account row shows what a settings plugin adds to the badge, and the menu leads to its page', () => {
+  const added = { 'data-wk-name': 'Maxim L', 'data-wk-photo': 'data:image/jpeg;base64,AA==', 'data-wk-settings': '#/me/settings' }
+  const badge = { ...fakeBadge(), getAttribute: name => added[name] ?? null }
+  const browser = { location: { hash: '' } }
+  const tree = accountRow({ badge, open: true, browser })({ wide: true })
+  assert.match(text(tree), /Maxim L/)
+  assert.equal(find(tree, n => n.type === 'img')[0].props.src, added['data-wk-photo'])
+  const [item] = find(tree, n => n.props && n.props['data-testid'] === 'workain-account-settings')
+  assert.equal(text(item), 'Мои настройки')
+  item.props.onClick()
+  assert.equal(browser.location.hash, '#/me/settings')
+  // Without one there is no item and no picture.
+  const plain = accountRow({ badge: fakeBadge(), open: true })({ wide: true })
+  assert.equal(find(plain, n => n.props && n.props['data-testid'] === 'workain-account-settings').length, 0)
+  assert.equal(find(plain, n => n.type === 'img').length, 0)
+  // An address that leaves the page, or a picture that is not inline, is not taken.
+  Object.assign(added, { 'data-wk-photo': 'https://elsewhere.example/p.png', 'data-wk-settings': 'https://elsewhere.example/' })
+  const odd = accountRow({ badge, open: true })({ wide: true })
+  assert.equal(find(odd, n => n.type === 'img' || (n.props && n.props['data-testid'] === 'workain-account-settings')).length, 0)
+})
+
 test('the account row ignores a badge without its sign-out form', () => {
   const badge = fakeBadge()
   badge.querySelectorAll = () => []
