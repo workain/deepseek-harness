@@ -81,25 +81,3 @@ describe('api-session/added for tenants', () => {
     expect(receives(ctx, MEMBER, 'in-scope', 'error')).toBe('deny')
   })
 })
-
-// harness-control#3034: the Session controller keeps a search hit only when `session/search` is allowed on it.
-describe('session/search per-hit filtering for tenants', () => {
-  function finds(ctx: Context, principal: TenantPrincipal, id: string): string {
-    return ctx.remoteAccess.decide({ principal, action: 'session/search', resources: [{ kind: 'session', id } as never] }).kind
-  }
-
-  it('admits a hit in the tenant scope, for every tenant role, and no other', async () => {
-    const ctx = await host()
-    for (const principal of [MEMBER, ADMIN, VIEWER]) {
-      expect(finds(ctx, principal, 'in-scope')).toBe('allow')
-      expect(finds(ctx, principal, 'elsewhere')).toBe('deny')
-    }
-    expect(finds(ctx, OTHER, 'in-scope')).toBe('deny')
-  })
-
-  it('finds no hidden session, also one in scope', async () => {
-    const ctx = await host()
-    ctx.tenantScope.put({ tenantId: 't1', sessionIds: ['hidden-step'], workspaceIds: ['w1'], roles: {}, fetchedAtMs: Date.now() })
-    expect(finds(ctx, ADMIN, 'hidden-step')).toBe('deny')
-  })
-})

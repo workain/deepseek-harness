@@ -43,12 +43,6 @@
   disabled: true
 - id: desktop-product-telemetry
   disabled: true
-# hc#3034: search in the text of sessions, which the shipped layers leave off (`openAt: never`). The index is in memory
-# and opens at the first search. Who finds what is the tenancy policy's to say.
-- id: session-query-sqlite
-  config:
-    path: ':memory:'
-    openAt: first-search
 # DeepSeek's own account: sign-in, the model route that needs it, Settings -> Account with the feedback form, and the
 # platform's notices. DeepSeek stays available as a model provider with an API key (llm-deepseek).
 - id: deepseek-account

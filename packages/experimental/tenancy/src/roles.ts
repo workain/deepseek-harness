@@ -86,21 +86,6 @@ export const TENANT_SESSION_READ_ROLE: RemoteAccessRole<'session'> = {
 }
 
 /**
- * Finding one session the tenant may see by its text.
- *
- * `session/search` on `global` only says the person may search: the Session controller then keeps the hits
- * `allows({kind:'session', id})` admits under that same action. Without this role every hit was dropped.
- *
- * A role of its own because it is not bound on `hidden-` sessions, a plugin's internal steps: their text must not
- * become easier to find than it already is.
- */
-export const TENANT_SESSION_SEARCH_ROLE: RemoteAccessRole<'session'> = {
-  name: 'tenancy:session-search',
-  resource: 'session',
-  actions: ['session/search'],
-}
-
-/**
  * Driving one session the tenant may see: prompting it and cancelling its turn.
  *
  * `session/prompt` is "resume" in the acceptance criteria's vocabulary — admitting a prompt resumes
@@ -248,7 +233,6 @@ export const TENANT_WORKSPACE_ADMIN_ROLE: RemoteAccessRole<'workspace'> = {
 export const TENANT_ROLES = [
   TENANT_GLOBAL_ROLE,
   TENANT_SESSION_READ_ROLE,
-  TENANT_SESSION_SEARCH_ROLE,
   TENANT_SESSION_WRITE_ROLE,
   TENANT_SESSION_ADMIN_ROLE,
   TENANT_SESSION_SPAWN_ROLE,

@@ -37,7 +37,6 @@ import {
   TENANT_GLOBAL_ROLE,
   TENANT_SESSION_ADMIN_ROLE,
   TENANT_SESSION_READ_ROLE,
-  TENANT_SESSION_SEARCH_ROLE,
   TENANT_SESSION_SPAWN_ROLE,
   TENANT_SESSION_WRITE_ROLE,
   TENANT_WORKSPACE_ADMIN_ROLE,
@@ -117,7 +116,6 @@ export function createTenantAccessPolicy(
         // store is a wider change than making this package compile.
         const resource = { kind: 'session', id: sessionId as SessionId } as const
         bindings.push({ role: TENANT_SESSION_READ_ROLE, resource })
-        if (!sessionId.startsWith('hidden-')) bindings.push({ role: TENANT_SESSION_SEARCH_ROLE, resource })
         bindings.push({
           role: TENANT_SESSION_WRITE_ROLE,
           resource,
