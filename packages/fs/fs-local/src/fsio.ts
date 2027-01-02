@@ -1,7 +1,7 @@
 /**
  * Cordis-free local filesystem mechanics. This provider layer returns validated UTF-8 text,
  * streams large files, and rejects binary data; line windows belong to `dsh-tool-fs`. Writes
- * stage an exclusive owner-only file in a private sibling directory and atomically publish it.
+ * stage an exclusive file in a private sibling directory and atomically publish it.
  * @module @deepseek-ai/dsh-fs-local/fsio
  */
 
@@ -586,13 +586,15 @@ function writeIoError(path: string, error: unknown): unknown {
 
 /**
  * Atomically replace a file through a private, synced staging file in the same directory.
- * POSIX protects the staging directory and file with `0o700` and `0o600`. A new Windows file
+ * POSIX protects the staging directory with `0o700`, and the staged replacement of an existing file with
+ * `0o600` until its mode is applied. A new POSIX file gets what any new file in that directory gets: the
+ * umask or the directory's default access list decides. A new Windows file
  * inherits the destination directory's DACL; a replacement copies the existing target's DACL
  * onto the empty temp before writing and preserves the target descriptor at publication.
  * Node write errors become FsError; permission refusals use FS_PERMISSION_DENIED and other I/O uses FS_IO_ERROR.
  * @param absolutePath - destination; missing parent directories are created.
  * @param content - the full UTF-8 text to write.
- * @param mode - POSIX mode to apply, or undefined to retain the new-file default.
+ * @param mode - POSIX mode to apply; undefined creates a new file as described above, so pass `0o600` for a secret.
  * @param signal - cancellation checked before final publication.
  * @param internals - Test hook for pinning temp names and observing the staged file.
  * @param options - `displayPath` names the target in diagnostics (defaults to `absolutePath`);
@@ -635,8 +637,10 @@ export async function writeFileAtomic(
     stagingCreated = true
     await chmod(stagingDir, 0o700)
 
-    handle = await open(tempPath, 'wx', 0o600)
-    await handle.chmod(0o600)
+    // A chmod on a new file would overwrite the mask of an access list the folder hands down.
+    const inheritsFolderMode = mode === undefined && platform !== 'win32'
+    handle = await open(tempPath, 'wx', inheritsFolderMode ? 0o666 : 0o600)
+    if (!inheritsFolderMode) await handle.chmod(0o600)
     if (platform === 'win32' && existingDestination) {
       await copyFileDacl(absolutePath, tempPath)
     }

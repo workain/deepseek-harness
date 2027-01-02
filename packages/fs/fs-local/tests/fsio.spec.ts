@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmod, mkdtemp, readFile, rename, rm, stat, symlink, unlink, writeFile, mkdir, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, parse, relative, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import {
   applyLiteralEdit,
@@ -894,10 +895,44 @@ describe('writeFileAtomic — temp-file safety', () => {
     expect(await readFile(file, 'utf8')).toBe('ours')
   })
 
-  it.skipIf(!posixModes)('creates new files owner-only by default', async () => {
-    const file = join(dir, 'a.txt')
+  it.skipIf(!posixModes)('creates a new file with the mode any new file in that directory gets', async () => {
+    const plain = join(dir, 'plain.txt')
+    await writeFile(plain, 'hello')
+    const expected = (await stat(plain)).mode & 0o777
+    for (const createIfAbsent of [false, true]) {
+      const file = join(dir, `new-${createIfAbsent}.txt`)
+      await writeFileAtomic(file, 'hello', undefined, undefined, {
+        inspectTemp: async ({ stagingDir }) => { expect((await stat(stagingDir)).mode & 0o777).toBe(0o700) },
+      }, { createIfAbsent })
+      expect((await stat(file)).mode & 0o777).toBe(expected)
+    }
+  })
+
+  it.skipIf(!posixModes)('keeps a new file owner-only when the caller asks for 0600, and an existing 0600 file as it is', async () => {
+    const secret = join(dir, 'secret')
+    await writeFileAtomic(secret, 'one', 0o600, undefined)
+    expect((await stat(secret)).mode & 0o777).toBe(0o600)
+    await writeFileAtomic(secret, 'two', (await stat(secret)).mode, undefined)
+    expect((await stat(secret)).mode & 0o777).toBe(0o600)
+  })
+
+  // A default access list `user::rwx user:<uid>:rwx group::r-x mask::rwx other::r-x`, as the kernel stores it.
+  it.skipIf(process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0)('leaves the access list a folder hands down in force', async (test) => {
+    const folder = join(dir, 'shared')
+    await mkdir(folder)
+    const set = spawnSync('python3', ['-c', `
+import os, struct, sys
+acl = struct.pack('<I', 2) + b''.join(struct.pack('<HHI', *e) for e in
+  [(1, 7, 0xffffffff), (2, 7, os.getuid() + 1), (4, 5, 0xffffffff), (16, 7, 0xffffffff), (32, 5, 0xffffffff)])
+os.setxattr(sys.argv[1], 'system.posix_acl_default', acl)`, folder], { encoding: 'utf8' })
+    if (set.status !== 0) { test.skip(`no access lists here: ${set.stderr}`); return }
+    const file = join(folder, 'new.txt')
     await writeFileAtomic(file, 'hello', undefined, undefined)
-    expect((await stat(file)).mode & 0o777).toBe(0o600)
+    // With an access list the group bits are its mask: rw- lets the named user and group in, --- shuts them out.
+    expect((await stat(file)).mode & 0o777).toBe(0o664)
+    await chmod(file, 0o640)
+    await writeFileAtomic(file, 'edited', (await stat(file)).mode, undefined)
+    expect((await stat(file)).mode & 0o777).toBe(0o640)
   })
 
   it('opens staging paths exclusively — a pre-existing path is never clobbered', async () => {
