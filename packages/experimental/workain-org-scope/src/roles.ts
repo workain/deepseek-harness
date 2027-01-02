@@ -246,6 +246,9 @@ export const ORG_ADMIN_HOST_REFUSED: Readonly<Partial<Record<RemoteAccessAction,
  * - `extendedSchedules/invoke`: one method carrying every operation; granted whole. The plugin
  *   itself still refuses non-owner callers until `workain/dsh-automation-plugins` changes that.
  * - `betterWorkspaceTitles/read`: titles of sessions; also bound per in-scope session below.
+ * - `officeKit/generation`: a random id of this Host's running document renderer, which the page reads
+ *   before every Office preview. It names no session or file, so it is granted here and not in
+ *   {@link ORG_MEMBER_FILES_ROLE}; the preview itself (`officeKit/render`) stays under that role's condition.
  */
 export const ORG_MEMBER_PLUGIN_ROLE: RemoteAccessRole<'global'> = {
   name: 'workain:org-member-plugins',
@@ -259,6 +262,7 @@ export const ORG_MEMBER_PLUGIN_ROLE: RemoteAccessRole<'global'> = {
     'schedule/run',
     'extendedSchedules/invoke',
     'betterWorkspaceTitles/read',
+    'officeKit/generation',
   ],
 }
 

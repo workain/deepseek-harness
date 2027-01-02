@@ -255,11 +255,11 @@ describe('folders and workspaces: inside the organization\'s roots only (admin)'
   })
 })
 
-describe('members are unchanged except a session-only model pick', () => {
-  it('refuses members every full-rights action except session/selectModel on their own session', async () => {
+describe('members are unchanged except a session-only model pick and the id of the document renderer', () => {
+  it('refuses members every full-rights action except session/selectModel on their own session and officeKit/generation', async () => {
     const ctx = await host()
     for (const action of ORG_ADMIN_FULL_ACTIONS) {
-      expect(decide(ctx, MEMBER, action, [GLOBAL]), action).toBe('deny:tenant-action-not-granted')
+      expect(decide(ctx, MEMBER, action, [GLOBAL]), action).toBe(action === 'officeKit/generation' ? 'allow' : 'deny:tenant-action-not-granted')
       expect(decide(ctx, MEMBER, action, [S]), action).toBe(action === 'session/selectModel' ? 'allow' : 'deny:tenant-action-not-granted')
     }
   })
